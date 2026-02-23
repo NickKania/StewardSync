@@ -223,6 +223,9 @@ export default defineSchema({
     isEdited: v.optional(v.boolean()),
     videoTimestamp: v.optional(v.string()),
     reportId: v.optional(v.number()),
+    selfReportMessageId: v.optional(v.string()),
+    selfReportMessageUrl: v.optional(v.string()),
+    selfReportParsedAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })

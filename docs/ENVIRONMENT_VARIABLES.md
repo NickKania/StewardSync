@@ -19,8 +19,10 @@ The StewardSync application now reads environment variables directly from the sy
 - `PUBLIC_ENABLE_DEV_LOGIN`: Enable/disable the developer login page (`true`/`false`)
 - `DISCORD_CLIENT_ID`: Discord OAuth 2.0 client ID
 - `DISCORD_CLIENT_SECRET`: Discord OAuth 2.0 client secret
-- `DISCORD_BOT_TOKEN`: Discord bot token used for race ban review meeting notifications
+- `DISCORD_BOT_TOKEN`: Discord bot token used for race ban review meeting notifications and self-report message fetching
 - `DISCORD_RACE_REVIEW_CHANNEL_ID`: Parent Discord **text channel** ID used to create private meeting threads
+- `DISCORD_SELF_REPORT_CHANNEL_ID`: Discord **text channel** ID where drivers submit self-reports for incident linking
+- `ZAI_API_KEY`: Z.AI API key for GLM-5 AI-powered self-report matching
 
 ## Using with Docker
 
@@ -47,9 +49,15 @@ DISCORD_CLIENT_ID=your-discord-client-id
 DISCORD_CLIENT_SECRET=your-discord-client-secret
 DISCORD_BOT_TOKEN=your-discord-bot-token
 DISCORD_RACE_REVIEW_CHANNEL_ID=your-discord-text-channel-id
+DISCORD_SELF_REPORT_CHANNEL_ID=your-self-report-channel-id
+ZAI_API_KEY=your-zai-api-key
 ```
 
 `DISCORD_RACE_REVIEW_CHANNEL_ID` must point to a guild text channel that allows private thread creation. Forum channels are not supported for race ban review notifications.
+
+`DISCORD_SELF_REPORT_CHANNEL_ID` must point to a text channel where drivers submit self-reports in the standard format. The bot requires "Read Message History" permission in this channel.
+
+`ZAI_API_KEY` is required for AI-powered self-report matching. Get your API key from [Z.AI API Platform](https://z.ai/manage-apikey/apikey-list). The GLM-5 model is used to intelligently match self-reports to existing incident reports.
 
 ## Angular Build Configurations
 
