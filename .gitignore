@@ -33,6 +33,7 @@ coverage/
 
 # Verification evidence (proof screenshots are never committed)
 screenshots/
+/smoke-test-report-2026-11-29.md
 
 # Misc
 *.log
