@@ -1,5 +1,8 @@
 import {
   Component,
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  inject,
   Input,
   forwardRef,
   signal,
@@ -12,6 +15,7 @@ import { ControlValueAccessor, NG_VALUE_ACCESSOR, FormsModule } from "@angular/f
 import { SelectOption } from "../select/select.component";
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: "app-search-select",
   standalone: true,
   imports: [CommonModule, FormsModule],
@@ -31,7 +35,7 @@ import { SelectOption } from "../select/select.component";
         >
           {{ label }}
           @if (required) {
-            <span class="text-red-500 dark:text-red-400">*</span>
+            <span class="text-danger">*</span>
           }
         </label>
       }
@@ -97,12 +101,13 @@ import { SelectOption } from "../select/select.component";
       }
 
       @if (error) {
-        <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+        <p class="mt-1 text-sm text-danger">{{ error }}</p>
       }
     </div>
   `,
 })
 export class SearchSelectComponent implements ControlValueAccessor {
+  private readonly changeDetector = inject(ChangeDetectorRef);
   @Input() id = `search-select-${Math.random().toString(36).substr(2, 9)}`;
   @Input() label = "";
   @Input() placeholder = "";
@@ -153,6 +158,7 @@ export class SearchSelectComponent implements ControlValueAccessor {
     } else {
       this.searchTerm = "";
     }
+    this.changeDetector.markForCheck();
   }
 
   private syncSearchTermWithValue(): void {
@@ -179,6 +185,7 @@ export class SearchSelectComponent implements ControlValueAccessor {
 
   setDisabledState(isDisabled: boolean): void {
     this.disabled = isDisabled;
+    this.changeDetector.markForCheck();
   }
 
   selectOption(option: SelectOption): void {
@@ -209,6 +216,7 @@ export class SearchSelectComponent implements ControlValueAccessor {
 
   onBlur(): void {
     setTimeout(() => {
+      this.changeDetector.markForCheck();
       this.isOpen.set(false);
       this.onTouched();
 
@@ -327,7 +335,7 @@ export class SearchSelectComponent implements ControlValueAccessor {
     const base =
       "block w-full px-3 py-2 border rounded-lg shadow-sm bg-white focus:outline-none focus:ring-2 focus:border-primary-500 transition-colors text-gray-900 dark:bg-gray-900 dark:text-gray-100 dark:border-gray-700";
     const errorClass = this.error
-      ? "border-red-300 focus:ring-red-500 focus:border-red-500 dark:border-red-500/70 dark:focus:ring-red-400 dark:focus:border-red-400"
+      ? "border-danger-border focus:ring-danger-ring focus:border-danger"
       : "border-gray-300 focus:ring-primary-500 dark:border-gray-700 dark:focus:ring-primary-400 dark:focus:border-primary-400";
     const disabledClass = this.disabled
       ? "bg-gray-100 cursor-not-allowed dark:bg-gray-800"
@@ -341,7 +349,7 @@ export class SearchSelectComponent implements ControlValueAccessor {
     const base =
       "px-3 py-2.5 cursor-pointer hover:bg-gray-100 border-b border-gray-100 last:border-0 whitespace-nowrap dark:hover:bg-gray-800 dark:border-gray-800";
     const selectedClass = isSelected
-      ? "bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-200"
+      ? "bg-info-bg text-info-text"
       : "text-gray-900 dark:text-gray-100";
     const disabledClass = option.disabled
       ? "opacity-50 cursor-not-allowed"

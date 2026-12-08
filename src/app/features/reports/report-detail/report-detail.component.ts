@@ -6,11 +6,13 @@ import {
   signal,
   computed,
   Input,
+  viewChild,
 } from "@angular/core";
 import { CommonModule } from "@angular/common";
-import { Router, RouterLink } from "@angular/router";
+import { RouterLink } from "@angular/router";
 import { ConvexService } from "@core/services/convex.service";
 import { AuthService } from "@core/services/auth.service";
+import { NavigationService } from "@core/services/navigation.service";
 import { CardComponent } from "@shared/components/card/card.component";
 import { ButtonComponent } from "@shared/components/button/button.component";
 import { BadgeComponent } from "@shared/components/badge/badge.component";
@@ -19,6 +21,10 @@ import { HasRoleDirective } from "@shared/directives/has-role.directive";
 import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
 import { ModalComponent } from "@shared/components/modal/modal.component";
 import { EditDecisionComponent } from "../edit-decision/edit-decision.component";
+import { EditableReview, EditReviewComponent } from "../../reviews/edit-review.component";
+import {
+  getEffectiveLicensePoints as calculateEffectiveLicensePoints,
+} from "@core/utils/penalties";
 
 @Component({
   selector: "app-report-detail",
@@ -35,6 +41,7 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
     TimeAgoPipe,
     ModalComponent,
     EditDecisionComponent,
+    EditReviewComponent,
   ],
   template: `
     <div class="space-y-6">
@@ -60,7 +67,7 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
             </p>
           </div>
           <div class="flex gap-3">
-            @if (!report()?.isFinalized) {
+            @if (authService.hasRole('league_manager')) {
               <a [routerLink]="['/reports', report()?._id, 'edit']">
                 <app-button variant="secondary">
                   <svg
@@ -169,7 +176,9 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
                     }}
                   </dd>
                   <dd class="text-sm text-gray-500 dark:text-gray-400">
-                    #{{ report()?.reportedDriver?.driverNumber }} -
+                    @if (report()?.reportedDriver?.driverNumber !== undefined) {
+                      #{{ report()?.reportedDriver?.driverNumber }} -
+                    }
                     {{ report()?.reportedDriver?.driverClass }}
                   </dd>
                 </div>
@@ -266,7 +275,9 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
                     <dt class="text-sm text-gray-500 dark:text-gray-400">
                       At Fault Driver
                     </dt>
-                    @if (report()?.atFaultDriver) {
+                    @if (report()?.isNoDriverAtFault) {
+                      <dd class="font-medium text-gray-900 dark:text-gray-100">No Driver</dd>
+                    } @else if (report()?.atFaultDriver) {
                       <dd class="font-medium text-gray-900 dark:text-gray-100">
                         {{
                           report()?.atFaultDriver?.displayName ||
@@ -275,7 +286,9 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
                         }}
                       </dd>
                       <dd class="text-sm text-gray-500 dark:text-gray-400">
-                        #{{ report()?.atFaultDriver?.driverNumber }} -
+                        @if (report()?.atFaultDriver?.driverNumber !== undefined) {
+                          #{{ report()?.atFaultDriver?.driverNumber }} -
+                        }
                         {{ report()?.atFaultDriver?.driverClass }}
                       </dd>
                     } @else {
@@ -302,7 +315,7 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
                         {{
                           report()?.appliedPenaltyObj?.selfReportReduction ?? 0
                         }}s | License Points:
-                        {{ report()?.appliedPenaltyObj?.licensePoints }}
+                        {{ getEffectiveLicensePoints() }}
                       </dd>
                     </div>
                   }
@@ -340,7 +353,7 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
                           track adjustedReview._id
                         ) {
                           <div
-                            class="bg-amber-50 border border-amber-200 rounded-lg p-3"
+                            class="bg-warning-bg border border-warning-border rounded-lg p-3"
                           >
                             <div class="flex items-center justify-between mb-1">
                               <span
@@ -351,7 +364,7 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
                                 }}</span
                               >
                             </div>
-                            <p class="text-sm text-amber-800">
+                            <p class="text-sm text-warning-text">
                               {{ adjustedReview.adjustedReason }}
                             </p>
                           </div>
@@ -422,11 +435,17 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
                             {{ review.reviewDate | timeAgo }}
                           </p>
                         </div>
+                        <div class="flex items-center gap-2">
                         @if (review.recommendedPenaltyObj) {
                           <app-badge variant="info">
                             {{ review.recommendedPenaltyObj.name }}
                           </app-badge>
                         }
+                        <app-button *appHasRole="['league_manager']" variant="secondary" size="sm"
+                          (onClick)="openEditReview(review)">
+                          Edit Review
+                        </app-button>
+                        </div>
                       </div>
                       <div
                         *appHasRole="[
@@ -435,6 +454,16 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
                           'league_manager',
                         ]"
                       >
+                        <p class="text-gray-700 text-sm whitespace-pre-line mb-2 dark:text-gray-300">
+                          {{ review.incidentDescription }}
+                        </p>
+                        <p class="text-sm font-medium text-gray-700 mb-2 dark:text-gray-300">
+                          At-Fault Driver: {{ review.isNoDriverAtFault ? 'No Driver' :
+                            (review.atFaultDriver?.driverName || 'Not assigned') }}
+                          @if (!review.isNoDriverAtFault && review.atFaultDriver && review.atFaultDriver.driverNumber !== undefined) {
+                            (#{{ review.atFaultDriver.driverNumber }})
+                          }
+                        </p>
                         <p class="text-gray-700 text-sm dark:text-gray-300">
                           {{ review.reviewNotes }}
                         </p>
@@ -461,15 +490,15 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
                 <div class="flex items-center gap-3">
                   <div
                     class="w-10 h-10 rounded-full flex items-center justify-center"
-                    [class.bg-amber-100]="report()?.status === 'pending'"
-                    [class.bg-blue-100]="report()?.status === 'reviewed'"
-                    [class.bg-green-100]="report()?.status === 'finalized'"
-                    [class.bg-red-100]="report()?.status === 'rejected'"
+                    [class.bg-warning-bg]="report()?.status === 'pending'"
+                    [class.bg-info-bg]="report()?.status === 'reviewed'"
+                    [class.bg-success-bg]="report()?.status === 'finalized'"
+                    [class.bg-danger-bg]="report()?.status === 'rejected'"
                   >
                     @switch (report()?.status) {
                       @case ("pending") {
                         <svg
-                          class="w-5 h-5 text-amber-600"
+                          class="w-5 h-5 text-warning"
                           fill="none"
                           stroke="currentColor"
                           viewBox="0 0 24 24"
@@ -484,7 +513,7 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
                       }
                       @case ("reviewed") {
                         <svg
-                          class="w-5 h-5 text-blue-600"
+                          class="w-5 h-5 text-info"
                           fill="none"
                           stroke="currentColor"
                           viewBox="0 0 24 24"
@@ -505,7 +534,7 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
                       }
                       @case ("finalized") {
                         <svg
-                          class="w-5 h-5 text-green-600"
+                          class="w-5 h-5 text-success"
                           fill="none"
                           stroke="currentColor"
                           viewBox="0 0 24 24"
@@ -520,7 +549,7 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
                       }
                       @case ("rejected") {
                         <svg
-                          class="w-5 h-5 text-red-600"
+                          class="w-5 h-5 text-danger"
                           fill="none"
                           stroke="currentColor"
                           viewBox="0 0 24 24"
@@ -586,13 +615,27 @@ import { EditDecisionComponent } from "../edit-decision/edit-decision.component"
         <app-card>
           <div class="text-center py-12">
             <p class="text-gray-500 dark:text-gray-400">Report not found</p>
-            <a routerLink="/reports" class="mt-4 inline-block">
-              <app-button variant="primary">Back to Reports</app-button>
-            </a>
+            <app-button
+              class="mt-4 inline-flex"
+              variant="primary"
+              (onClick)="goBackToReports()"
+            >
+              Back to Reports
+            </app-button>
           </div>
         </app-card>
       }
     </div>
+
+    <app-modal [isOpen]="selectedReview() !== null" title="Edit Review" size="lg"
+      [closeOnBackdrop]="!reviewEditor()?.submitting()" [showClose]="!reviewEditor()?.submitting()"
+      (close)="selectedReview.set(null)">
+      @if (selectedReview(); as review) {
+        <app-edit-review [review]="review" [seriesId]="report().event.seriesId"
+          [isFinalized]="report().isFinalized" (success)="selectedReview.set(null)"
+          (close)="selectedReview.set(null)" />
+      }
+    </app-modal>
 
     <!-- Edit decision modal -->
     <app-modal
@@ -616,10 +659,17 @@ export class ReportDetailComponent implements OnInit, OnDestroy {
 
   private convex = inject(ConvexService);
   authService = inject(AuthService);
+  private navigationService = inject(NavigationService);
 
   report = signal<any>(null);
   loading = signal(true);
   showEditDecisionModal = signal(false);
+  readonly selectedReview = signal<EditableReview | null>(null);
+  readonly reviewEditor = viewChild(EditReviewComponent);
+
+  openEditReview(review: EditableReview): void {
+    if (this.authService.hasRole("league_manager")) this.selectedReview.set(review);
+  }
 
   hasUserReviewed = computed(() => {
     const reportData = this.report();
@@ -689,17 +739,12 @@ export class ReportDetailComponent implements OnInit, OnDestroy {
     const reportQuery = this.convex.createReactiveQuery(
       this.convex.api.reports.getById,
       { reportId: this.id as any },
-    );
-    this.unsubscribes.push(reportQuery.unsubscribe);
-
-    const checkReport = setInterval(() => {
-      const data = reportQuery.data();
-      if (data !== undefined) {
+      (data) => {
         this.report.set(data);
         this.loading.set(false);
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkReport));
+    );
+    this.unsubscribes.push(reportQuery.unsubscribe);
   }
 
   getStatusVariant(
@@ -756,5 +801,17 @@ export class ReportDetailComponent implements OnInit, OnDestroy {
     if (race?.sessionName?.trim()) return race.sessionName.trim();
     if (typeof race?.raceNumber === "number") return `Race ${race.raceNumber}`;
     return "Session";
+  }
+
+  getEffectiveLicensePoints(): number {
+    const report = this.report();
+    return calculateEffectiveLicensePoints(
+      report?.appliedPenaltyObj,
+      report?.isSelfReport,
+    );
+  }
+
+  goBackToReports(): void {
+    this.navigationService.goBack(["/reports", "my"]);
   }
 }

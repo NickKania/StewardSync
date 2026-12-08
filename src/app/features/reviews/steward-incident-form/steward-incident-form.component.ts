@@ -17,13 +17,14 @@ import {
 import { ConvexService } from "@core/services/convex.service";
 import { AuthService } from "@core/services/auth.service";
 import { ToastService } from "@core/services/toast.service";
+import { Penalty } from "@core/models/series.model";
+import { getReportingWindow } from "@core/utils/reporting-window";
 import { CardComponent } from "@shared/components/card/card.component";
 import { ButtonComponent } from "@shared/components/button/button.component";
 import { BadgeComponent } from "@shared/components/badge/badge.component";
 import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { SearchSelectComponent } from "@shared/components/search-select/search-select.component";
 import { ToggleComponent } from "@shared/components/toggle/toggle.component";
-import { Penalty } from "@core/models/series.model";
 import { SelectOption } from "@shared/components/select/select.component";
 
 @Component({
@@ -85,8 +86,8 @@ import { SelectOption } from "@shared/components/select/select.component";
         </div>
 
         @if (reportingStatusMessage()) {
-          <div class="mb-4 p-3 rounded-lg bg-blue-50 border border-blue-200">
-            <p class="text-sm text-blue-800 flex items-center gap-2">
+          <div class="mb-4 p-3 rounded-lg bg-info-bg border border-info-border">
+            <p class="text-sm text-info-text flex items-center gap-2">
               <svg
                 class="w-4 h-4"
                 fill="none"
@@ -167,7 +168,7 @@ import { SelectOption } from "@shared/components/select/select.component";
                       form.get("eventId")?.invalid &&
                       form.get("eventId")?.touched
                     ) {
-                      <p class="mt-1 text-sm text-red-600">Event is required</p>
+                      <p class="mt-1 text-sm text-danger">Event is required</p>
                     }
                   </div>
 
@@ -192,7 +193,7 @@ import { SelectOption } from "@shared/components/select/select.component";
                     @if (
                       form.get("raceId")?.invalid && form.get("raceId")?.touched
                     ) {
-                      <p class="mt-1 text-sm text-red-600">Session is required</p>
+                      <p class="mt-1 text-sm text-danger">Session is required</p>
                     }
                   </div>
 
@@ -209,7 +210,7 @@ import { SelectOption } from "@shared/components/select/select.component";
                       min="1"
                     />
                     @if (form.get("lap")?.invalid && form.get("lap")?.touched) {
-                      <p class="mt-1 text-sm text-red-600">Lap is required</p>
+                      <p class="mt-1 text-sm text-danger">Lap is required</p>
                     }
                   </div>
 
@@ -228,7 +229,7 @@ import { SelectOption } from "@shared/components/select/select.component";
                     @if (
                       form.get("turn")?.invalid && form.get("turn")?.touched
                     ) {
-                      <p class="mt-1 text-sm text-red-600">Turn is required</p>
+                      <p class="mt-1 text-sm text-danger">Turn is required</p>
                     }
                   </div>
 
@@ -248,20 +249,38 @@ import { SelectOption } from "@shared/components/select/select.component";
                       form.get("incidentDescription")?.invalid &&
                       form.get("incidentDescription")?.touched
                     ) {
-                      <p class="mt-1 text-sm text-red-600">
+                      <p class="mt-1 text-sm text-danger">
                         Incident description is required (minimum 10 characters)
                       </p>
                     }
                   </div>
 
                   <div>
-                    <label class="label">Review Notes</label>
+                    <label class="label"
+                      >Review Notes
+                      @if (form.get("candidateForStandardization")?.value) {
+                        <span class="text-danger">*</span>
+                      }
+                    </label>
                     <textarea
                       formControlName="reviewNotes"
                       class="input min-h-[120px]"
+                      [class.input-error]="
+                        form.get('reviewNotes')?.invalid &&
+                        form.get('reviewNotes')?.touched
+                      "
                       placeholder="Your assessment of the incident, findings, and observations..."
                       rows="5"
                     ></textarea>
+                    @if (
+                      form.get("reviewNotes")?.invalid &&
+                      form.get("reviewNotes")?.touched
+                    ) {
+                      <p class="mt-1 text-sm text-danger">
+                        Review notes are required when marking for
+                        standardization
+                      </p>
+                    }
                   </div>
 
                   <div>
@@ -288,12 +307,12 @@ import { SelectOption } from "@shared/components/select/select.component";
                       form.get("recommendedPenalty")?.invalid &&
                       form.get("recommendedPenalty")?.touched
                     ) {
-                      <p class="mt-1 text-sm text-red-600">
+                      <p class="mt-1 text-sm text-danger">
                         Recommended penalty is required
                       </p>
                     }
                     @if (availablePenalties().length === 0) {
-                      <p class="text-xs text-yellow-600 mt-1">
+                      <p class="text-xs text-warning mt-1">
                         No penalties configured for this series
                       </p>
                     }
@@ -310,7 +329,12 @@ import { SelectOption } from "@shared/components/select/select.component";
                       }
                       @for (driver of drivers(); track driver._id) {
                         <option [value]="driver._id">
-                          {{ driver.driverName }} ({{ driver.driverNumber }})
+                          {{ driver.driverName
+                          }}{{
+                            driver.driverNumber === undefined
+                              ? ""
+                              : " (#" + driver.driverNumber + ")"
+                          }}
                         </option>
                       }
                     </select>
@@ -522,7 +546,10 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
   driverOptions = computed(() => {
     return this.drivers().map((driver) => ({
       value: driver._id,
-      label: `#${driver.driverNumber} - ${driver.driverName}`,
+      label:
+        (driver.driverNumber === undefined
+          ? ""
+          : "#" + driver.driverNumber + " - ") + driver.driverName,
     }));
   });
   selectedPenaltyAllowsNoDriver = computed(() => {
@@ -613,12 +640,11 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
       return true;
     }
 
-    const eventDate = new Date(event.eventDate);
-    const [hours, minutes] = series.reportingOpenTime.split(":").map(Number);
-
-    const openTime = new Date(eventDate);
-    openTime.setUTCHours(hours, minutes, 0, 0);
-
+    const { openTime } = getReportingWindow(
+      event.eventDate,
+      series.reportingOpenTime,
+      series.reportingCloseDuration,
+    );
     const now = new Date();
 
     return now >= openTime;
@@ -640,12 +666,11 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
       return "";
     }
 
-    const eventDate = new Date(event.eventDate);
-    const [hours, minutes] = series.reportingOpenTime.split(":").map(Number);
-
-    const openTime = new Date(eventDate);
-    openTime.setUTCHours(hours, minutes, 0, 0);
-
+    const { openTime } = getReportingWindow(
+      event.eventDate,
+      series.reportingOpenTime,
+      series.reportingCloseDuration,
+    );
     const now = new Date();
 
     if (now < openTime) {
@@ -751,6 +776,24 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
         atFaultDriverControl.setValue(value);
       }
     });
+
+    this.form
+      .get("candidateForStandardization")
+      ?.valueChanges.subscribe((candidate: boolean) => {
+        this.updateReviewNotesValidation(candidate);
+      });
+  }
+
+  private updateReviewNotesValidation(candidate: boolean): void {
+    const reviewNotesControl = this.form.get("reviewNotes");
+    if (!reviewNotesControl) return;
+
+    if (candidate) {
+      reviewNotesControl.setValidators([Validators.required]);
+    } else {
+      reviewNotesControl.clearValidators();
+    }
+    reviewNotesControl.updateValueAndValidity();
   }
 
   ngOnDestroy(): void {
@@ -761,32 +804,22 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
     const seriesQuery = this.convex.createReactiveQuery(
       this.convex.api.series.listActive,
       {},
-    );
-    this.unsubscribes.push(seriesQuery.unsubscribe);
-
-    const checkSeries = setInterval(() => {
-      const data = seriesQuery.data();
-      if (data) {
+      (data) => {
         this.series.set(data);
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkSeries));
+    );
+    this.unsubscribes.push(seriesQuery.unsubscribe);
 
     const eventsQuery = this.convex.createReactiveQuery(
       this.convex.api.events.list,
       {},
-    );
-    this.unsubscribes.push(eventsQuery.unsubscribe);
-
-    const checkEvents = setInterval(() => {
-      const data = eventsQuery.data();
-      if (data) {
+      (data) => {
         this.events.set(data);
         this.tryPrefillFromSourceReport();
         this.tryLoadPendingPenalties();
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkEvents));
+    );
+    this.unsubscribes.push(eventsQuery.unsubscribe);
 
     this.loadStewards();
     this.loadSavedSeries();
@@ -946,16 +979,11 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
     const stewardsQuery = this.convex.createReactiveQuery(
       this.convex.api.users.listStewards,
       {},
-    );
-    this.unsubscribes.push(stewardsQuery.unsubscribe);
-
-    const checkStewards = setInterval(() => {
-      const data = stewardsQuery.data();
-      if (data !== undefined) {
+      (data) => {
         this.stewards.set(data);
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkStewards));
+    );
+    this.unsubscribes.push(stewardsQuery.unsubscribe);
   }
 
   private loadSavedSteward(): void {
@@ -1290,7 +1318,7 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
       if (this.form.get("createAnother")?.value) {
         this.resetForAnother();
       } else {
-        this.router.navigate(["/reports"]);
+        this.router.navigate(["/reports", "my"]);
       }
     } catch (error: any) {
       this.toast.error(error.message || "Failed to create incident");
@@ -1300,7 +1328,7 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
   }
 
   cancel(): void {
-    this.router.navigate(["/reviews"]);
+    this.router.navigate(["/reviews", "queue"]);
   }
 
   private resetForAnother(): void {

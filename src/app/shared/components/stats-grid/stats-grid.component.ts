@@ -1,4 +1,4 @@
-import { Component, Input } from "@angular/core";
+import { Component, ChangeDetectionStrategy, Input } from "@angular/core";
 import { CommonModule } from "@angular/common";
 
 export interface StatCard {
@@ -9,6 +9,7 @@ export interface StatCard {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: "app-stats-grid",
   standalone: true,
   imports: [CommonModule],
@@ -38,10 +39,10 @@ export class StatsGridComponent {
     const variantClasses: Record<string, string> = {
       default: "text-gray-900 dark:text-gray-100",
       primary: "text-primary-600",
-      success: "text-green-600",
-      warning: "text-amber-600",
-      danger: "text-red-600",
-      info: "text-blue-600",
+      success: "text-success",
+      warning: "text-warning",
+      danger: "text-danger",
+      info: "text-info",
     };
 
     return `${base} ${variantClasses[variant] ?? variantClasses["default"]}`;

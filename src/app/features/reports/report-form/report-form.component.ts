@@ -15,9 +15,11 @@ import {
   Validators,
   ReactiveFormsModule,
 } from "@angular/forms";
+import type { Id } from "@convex/_generated/dataModel";
 import { ConvexService } from "@core/services/convex.service";
 import { ToastService } from "@core/services/toast.service";
 import { AuthService } from "@core/services/auth.service";
+import { getReportingWindow } from "@core/utils/reporting-window";
 import { CardComponent } from "@shared/components/card/card.component";
 import { ButtonComponent } from "@shared/components/button/button.component";
 import { InputComponent } from "@shared/components/input/input.component";
@@ -82,9 +84,15 @@ import { SearchSelectComponent } from "@shared/components/search-select/search-s
         </app-card>
       } @else {
         <form [formGroup]="form" (ngSubmit)="onSubmit()">
+          @if (isFinalized()) {
+            <p class="mb-4 p-3 rounded-lg bg-info-bg border border-info-border text-sm text-info-text">
+              Editing finalized incident details. Series, event, session, and reported driver are locked.
+              To correct the at-fault driver or ruling, use the decision editor on the report.
+            </p>
+          }
           @if (reportingStatusMessage()) {
-            <div class="mb-4 p-3 rounded-lg bg-blue-50 border border-blue-200">
-              <p class="text-sm text-blue-800 flex items-center gap-2">
+            <div class="mb-4 p-3 rounded-lg bg-info-bg border border-info-border">
+              <p class="text-sm text-info-text flex items-center gap-2">
                 <svg
                   class="w-4 h-4"
                   fill="none"
@@ -118,7 +126,7 @@ import { SearchSelectComponent } from "@shared/components/search-select/search-s
                   (change)="onSeriesChange(form.get('seriesId')?.value)"
                 >
                   <option value="">Select series</option>
-                  @for (s of series(); track s._id) {
+                  @for (s of availableSeries(); track s._id) {
                     <option [value]="s._id">
                       {{ s.name }}
                     </option>
@@ -127,7 +135,7 @@ import { SearchSelectComponent } from "@shared/components/search-select/search-s
                 @if (
                   form.get("seriesId")?.invalid && form.get("seriesId")?.touched
                 ) {
-                  <p class="mt-1 text-sm text-red-600">Series is required</p>
+                  <p class="mt-1 text-sm text-danger">Series is required</p>
                 }
               </div>
 
@@ -153,7 +161,7 @@ import { SearchSelectComponent } from "@shared/components/search-select/search-s
                 @if (
                   form.get("eventId")?.invalid && form.get("eventId")?.touched
                 ) {
-                  <p class="mt-1 text-sm text-red-600">Event is required</p>
+                  <p class="mt-1 text-sm text-danger">Event is required</p>
                 }
               </div>
 
@@ -178,7 +186,7 @@ import { SearchSelectComponent } from "@shared/components/search-select/search-s
                 @if (
                   form.get("raceId")?.invalid && form.get("raceId")?.touched
                 ) {
-                  <p class="mt-1 text-sm text-red-600">Session is required</p>
+                  <p class="mt-1 text-sm text-danger">Session is required</p>
                 }
               </div>
 
@@ -196,7 +204,7 @@ import { SearchSelectComponent } from "@shared/components/search-select/search-s
                   min="1"
                 />
                 @if (form.get("lap")?.invalid && form.get("lap")?.touched) {
-                  <p class="mt-1 text-sm text-red-600">Lap is required</p>
+                  <p class="mt-1 text-sm text-danger">Lap is required</p>
                 }
               </div>
 
@@ -214,7 +222,7 @@ import { SearchSelectComponent } from "@shared/components/search-select/search-s
                   min="1"
                 />
                 @if (form.get("turn")?.invalid && form.get("turn")?.touched) {
-                  <p class="mt-1 text-sm text-red-600">Turn is required</p>
+                  <p class="mt-1 text-sm text-danger">Turn is required</p>
                 }
               </div>
 
@@ -252,23 +260,65 @@ import { SearchSelectComponent } from "@shared/components/search-select/search-s
                   form.get("description")?.invalid &&
                   form.get("description")?.touched
                 ) {
-                  <p class="mt-1 text-sm text-red-600">
+                  <p class="mt-1 text-sm text-danger">
                     Description is required (minimum 20 characters)
                   </p>
                 }
               </div>
 
+              <!-- Video link -->
+              <div>
+                <label class="label">
+                  Video Link @if (isVideoEvidenceRequired()) { * }
+                </label>
+                <input
+                  type="text"
+                  formControlName="videoLink"
+                  class="input"
+                  [class.input-error]="
+                    form.get('videoLink')?.invalid &&
+                    form.get('videoLink')?.touched
+                  "
+                  placeholder="https://..."
+                />
+                @if (
+                  form.get("videoLink")?.hasError("required") &&
+                  form.get("videoLink")?.touched
+                ) {
+                  <p class="mt-1 text-sm text-danger">
+                    Video link is required for this series
+                  </p>
+                }
+                <p class="text-xs text-gray-500 mt-1 dark:text-gray-400">
+                  Link to video submission for report
+                </p>
+              </div>
+
               <!-- Video timestamp -->
               <div>
-                <label class="label">Video/Replay Timestamp</label>
+                <label class="label">
+                  Video/Replay Timestamp @if (isVideoEvidenceRequired()) { * }
+                </label>
                 <input
                   type="text"
                   formControlName="videoTimestamp"
                   class="input"
+                  [class.input-error]="
+                    form.get('videoTimestamp')?.invalid &&
+                    form.get('videoTimestamp')?.touched
+                  "
                   placeholder="e.g., 1:23:45 or Lap 15, T3 Entry"
                 />
+                @if (
+                  form.get("videoTimestamp")?.hasError("required") &&
+                  form.get("videoTimestamp")?.touched
+                ) {
+                  <p class="mt-1 text-sm text-danger">
+                    Video timestamp is required for this series
+                  </p>
+                }
                 <p class="text-xs text-gray-500 mt-1 dark:text-gray-400">
-                  Optional: Reference to video evidence
+                  Timestamp of incident
                 </p>
               </div>
             </div>
@@ -335,8 +385,17 @@ export class ReportFormComponent implements OnInit, OnDestroy {
 
   form: FormGroup;
   isEdit = false;
+  readonly isFinalized = signal(false);
+  private readonly editedEvent = signal<{ _id: string; series?: { _id: string; requireVideoEvidence?: boolean } | null } | null>(null);
 
   series = signal<any[]>([]);
+  readonly availableSeries = computed(() => {
+    const series = this.series();
+    const originalSeries = this.editedEvent()?.series;
+    return originalSeries && !series.some(item => item._id === originalSeries._id)
+      ? [...series, originalSeries]
+      : series;
+  });
   drivers = signal<any[]>([]);
   events = signal<any[]>([]);
   races = signal<any[]>([]);
@@ -348,7 +407,10 @@ export class ReportFormComponent implements OnInit, OnDestroy {
   driverOptions = computed<SelectOption[]>(() => {
     return this.drivers().map((driver) => ({
       value: driver._id,
-      label: `#${driver.driverNumber} - ${driver.driverName}`,
+      label:
+        (driver.driverNumber === undefined
+          ? ""
+          : "#" + driver.driverNumber + " - ") + driver.driverName,
     }));
   });
 
@@ -357,7 +419,10 @@ export class ReportFormComponent implements OnInit, OnDestroy {
     if (!selectedSeriesId) {
       return [];
     }
-    const filtered = this.events().filter((event) => {
+    const events = [...this.events()];
+    const originalEvent = this.editedEvent();
+    if (originalEvent && !events.some(event => event._id === originalEvent._id)) events.push(originalEvent);
+    const filtered = events.filter((event) => {
       const match = String(event.seriesId) === String(selectedSeriesId);
       return match;
     });
@@ -365,6 +430,7 @@ export class ReportFormComponent implements OnInit, OnDestroy {
   });
 
   isReportingOpen = computed(() => {
+    if (this.isEdit && this.isFinalized() && this.authService.hasRole("league_manager")) return true;
     const event = this.selectedEvent();
     if (!event || !event.series) {
       return true;
@@ -380,18 +446,18 @@ export class ReportFormComponent implements OnInit, OnDestroy {
       return true;
     }
 
-    const eventDate = new Date(event.eventDate);
-    const [hours, minutes] = series.reportingOpenTime.split(":").map(Number);
-
-    const openTime = new Date(eventDate);
-    openTime.setUTCHours(hours, minutes, 0, 0);
-
+    const { openTime, closeTime } = getReportingWindow(
+      event.eventDate,
+      series.reportingOpenTime,
+      series.reportingCloseDuration,
+    );
     const now = new Date();
 
-    return now >= openTime;
+    return now >= openTime && now <= closeTime;
   });
 
   reportingStatusMessage = computed(() => {
+    if (this.isEdit && this.isFinalized() && this.authService.hasRole("league_manager")) return "";
     const event = this.selectedEvent();
     if (!event || !event.series) {
       return "";
@@ -407,19 +473,35 @@ export class ReportFormComponent implements OnInit, OnDestroy {
       return "";
     }
 
-    const eventDate = new Date(event.eventDate);
-    const [hours, minutes] = series.reportingOpenTime.split(":").map(Number);
-
-    const openTime = new Date(eventDate);
-    openTime.setUTCHours(hours, minutes, 0, 0);
-
+    const { openTime, closeTime } = getReportingWindow(
+      event.eventDate,
+      series.reportingOpenTime,
+      series.reportingCloseDuration,
+    );
     const now = new Date();
 
     if (now < openTime) {
       return `Reporting opens at ${openTime.toLocaleString()}`;
     }
+    if (now > closeTime) {
+      return `Reporting closed at ${closeTime.toLocaleString()}`;
+    }
     return "";
   });
+
+  selectedSeries = computed(() => {
+    const selectedSeriesId = this.selectedSeriesId();
+    if (!selectedSeriesId) return null;
+    return (
+      this.availableSeries().find(
+        (series) => String(series._id) === String(selectedSeriesId),
+      ) || null
+    );
+  });
+
+  isVideoEvidenceRequired = computed(
+    () => this.selectedSeries()?.requireVideoEvidence === true,
+  );
 
   private unsubscribes: (() => void)[] = [];
 
@@ -432,6 +514,7 @@ export class ReportFormComponent implements OnInit, OnDestroy {
       lap: ["", [Validators.required]],
       turn: ["", [Validators.required]],
       description: ["", [Validators.required, Validators.minLength(20)]],
+      videoLink: [""],
       videoTimestamp: [""],
       createAnother: [false],
     });
@@ -471,45 +554,45 @@ export class ReportFormComponent implements OnInit, OnDestroy {
   }
 
   private async loadData(): Promise<void> {
-    // Load series
-    const seriesQuery = this.convex.createReactiveQuery(
-      this.convex.api.series.listActive,
-      {},
-    );
-    this.unsubscribes.push(seriesQuery.unsubscribe);
+    const userId = this.authService.getUserId();
 
-    const checkSeries = setInterval(() => {
-      const data = seriesQuery.data();
-      if (data) {
-        this.series.set(data);
-      }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkSeries));
+    if (userId) {
+      const seriesQuery = this.convex.createReactiveQuery(
+        this.convex.api.series.listActiveForUser,
+        { userId: userId as any },
+        (data) => {
+          this.series.set(data);
+          this.applyVideoFieldValidators(this.selectedSeriesId());
+        }
+      );
+      this.unsubscribes.push(seriesQuery.unsubscribe);
+    }
 
     // Load all events (filtering done in computed)
     const eventsQuery = this.convex.createReactiveQuery(
       this.convex.api.events.list,
       {},
-    );
-    this.unsubscribes.push(eventsQuery.unsubscribe);
-
-    const checkEvents = setInterval(() => {
-      const data = eventsQuery.data();
-      if (data) {
+      (data) => {
         this.events.set(data);
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkEvents));
+    );
+    this.unsubscribes.push(eventsQuery.unsubscribe);
 
     // If editing, load the report
     if (this.isEdit && this.id) {
       try {
         const report = await this.convex.query(
           this.convex.api.reports.getById,
-          { reportId: this.id as any },
+          { reportId: this.id as Id<"reports"> },
         );
 
         if (report) {
+          if (report.isFinalized && !this.authService.hasRole("league_manager")) {
+            this.toast.error("Only league managers can edit finalized reports");
+            await this.router.navigate(["/reports", this.id]);
+            return;
+          }
+          this.isFinalized.set(report.isFinalized);
           // Load event details to get series
           const event = await this.convex.query(
             this.convex.api.events.getById,
@@ -518,8 +601,11 @@ export class ReportFormComponent implements OnInit, OnDestroy {
             },
           );
 
+          this.editedEvent.set(event);
+
           if (event && event.seriesId) {
             this.selectedSeriesId.set(event.seriesId);
+            this.applyVideoFieldValidators(event.seriesId);
             await this.loadDriversBySeries(event.seriesId);
           }
 
@@ -531,15 +617,21 @@ export class ReportFormComponent implements OnInit, OnDestroy {
             lap: report.lap,
             turn: report.turn,
             description: report.description,
+            videoLink: report.videoLink || "",
             videoTimestamp: report.videoTimestamp || "",
           });
 
           // Load races for the event
           await this.loadRaces(report.eventId);
+          if (report.isFinalized) {
+            for (const control of ["seriesId", "eventId", "raceId", "reportedDriverId"]) {
+              this.form.get(control)?.disable();
+            }
+          }
         }
       } catch (error) {
         this.toast.error("Failed to load report");
-        this.router.navigate(["/reports"]);
+        this.router.navigate(["/reports", "my"]);
       }
     } else {
       this.loadSavedCreateAnother();
@@ -550,6 +642,7 @@ export class ReportFormComponent implements OnInit, OnDestroy {
 
   async onSeriesChange(seriesId: string): Promise<void> {
     this.selectedSeriesId.set(seriesId);
+    this.applyVideoFieldValidators(seriesId);
     this.form.get("reportedDriverId")?.setValue("");
     this.form.get("eventId")?.setValue("");
     this.form.get("raceId")?.setValue("");
@@ -654,6 +747,7 @@ export class ReportFormComponent implements OnInit, OnDestroy {
       if (savedSeriesId) {
         this.form.patchValue({ seriesId: savedSeriesId });
         this.selectedSeriesId.set(savedSeriesId);
+        this.applyVideoFieldValidators(savedSeriesId);
         this.loadDriversBySeries(savedSeriesId);
       }
 
@@ -677,19 +771,46 @@ export class ReportFormComponent implements OnInit, OnDestroy {
     this.submitting.set(true);
 
     try {
-      const formValue = this.form.value;
+      const formValue = this.form.getRawValue();
       const lap = String(formValue.lap ?? "").trim();
       const turn = String(formValue.turn ?? "").trim();
+      const videoLink = String(formValue.videoLink ?? "").trim();
+      const videoTimestamp = String(formValue.videoTimestamp ?? "").trim();
 
-      if (this.isEdit && this.id) {
+      if (this.isEdit && this.id && this.isFinalized()) {
+        const currentUserId = this.authService.getUserId();
+        if (!currentUserId || !this.authService.hasRole("league_manager")) {
+          throw new Error("League manager access is required");
+        }
+        await this.convex.action(this.convex.api.reports.updateFinalizedDetails, {
+          discordAccessToken: this.authService.requireDiscordAccessToken(),
+          reportId: this.id as Id<"reports">,
+          lap,
+          turn,
+          description: formValue.description,
+          videoLink,
+          videoTimestamp,
+        });
+        this.toast.success("Finalized report updated successfully");
+        await this.router.navigate(["/reports", this.id]);
+        return;
+      } else if (this.isEdit && this.id) {
+        const currentUserId = this.authService.getUserId();
+        if (!currentUserId) {
+          this.toast.error("User not authenticated");
+          return;
+        }
         await this.convex.mutation(this.convex.api.reports.update, {
-          reportId: this.id as any,
+          currentUserId: currentUserId as any,
+          reportId: this.id as Id<"reports">,
+          reportedDriverId: formValue.reportedDriverId,
           eventId: formValue.eventId,
           raceId: formValue.raceId,
           lap,
           turn,
           description: formValue.description,
-          videoTimestamp: formValue.videoTimestamp || undefined,
+          videoLink: videoLink || undefined,
+          videoTimestamp: videoTimestamp || undefined,
         });
         this.toast.success("Report updated successfully");
       } else {
@@ -706,12 +827,13 @@ export class ReportFormComponent implements OnInit, OnDestroy {
           lap,
           turn,
           description: formValue.description,
-          videoTimestamp: formValue.videoTimestamp || undefined,
+          videoLink: videoLink || undefined,
+          videoTimestamp: videoTimestamp || undefined,
         });
         this.toast.success("Report submitted successfully");
       }
 
-      this.router.navigate(["/reports"]);
+      this.router.navigate(["/reports", "my"]);
     } catch (error: any) {
       const errorMessage = this.extractUserFacingError(error.message);
       this.toast.error(errorMessage || "Failed to submit report");
@@ -721,10 +843,8 @@ export class ReportFormComponent implements OnInit, OnDestroy {
   }
 
   private extractUserFacingError(errorMessage: string): string {
-    // Convex wraps errors with a prefix like:
-    // "[CONVEX M(reports:create)] [Request ID: xxx] Server Error Uncaught UserFacingError: ..."
-    // We want to extract just the part after "Uncaught UserFacingError: " or "Error: "
     if (!errorMessage) return "";
+    if (!errorMessage.includes("[CONVEX ")) return errorMessage;
 
     // Try to extract UserFacingError message
     const userFacingMatch = errorMessage.match(
@@ -745,7 +865,30 @@ export class ReportFormComponent implements OnInit, OnDestroy {
   }
 
   cancel(): void {
-    this.router.navigate(["/reports"]);
+    this.router.navigate(["/reports", "my"]);
+  }
+
+  private applyVideoFieldValidators(seriesId: string): void {
+    const selectedSeries = this.availableSeries().find(
+      (series) => String(series._id) === String(seriesId),
+    );
+    const videoLinkControl = this.form.get("videoLink");
+    const videoTimestampControl = this.form.get("videoTimestamp");
+
+    if (selectedSeries?.requireVideoEvidence) {
+      videoLinkControl?.setValidators([Validators.required, Validators.pattern(/\S/)]);
+    } else {
+      videoLinkControl?.clearValidators();
+    }
+
+    if (selectedSeries?.requireVideoEvidence) {
+      videoTimestampControl?.setValidators([Validators.required, Validators.pattern(/\S/)]);
+    } else {
+      videoTimestampControl?.clearValidators();
+    }
+
+    videoLinkControl?.updateValueAndValidity({ emitEvent: false });
+    videoTimestampControl?.updateValueAndValidity({ emitEvent: false });
   }
 
   getSessionName(race: { sessionName?: string; raceNumber?: number }): string {

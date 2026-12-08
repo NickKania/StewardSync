@@ -1,8 +1,9 @@
-import { mutation, query, action } from "./_generated/server";
-import { api } from "./_generated/api";
+import { internalMutation, mutation, query, action } from "./_generated/server";
+import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { requireRole } from "./lib/auth";
+import { fetchSimGridRaces } from "./lib/simgridRaces";
 
 interface ImportOrUpdateEventResult {
   action: "created" | "updated";
@@ -20,7 +21,7 @@ async function runImportOrUpdateEvent(
   },
 ): Promise<ImportOrUpdateEventResult> {
   // @ts-ignore - Circular type inference in Convex API
-  return ctx.runMutation(api.events.importOrUpdateEvent, args);
+  return ctx.runMutation(internal.events.importOrUpdateEvent, args);
 }
 
 export const list = query({
@@ -102,20 +103,23 @@ export const getWithRaces = query({
 
 export const create = mutation({
   args: {
+    currentUserId: v.id("users"),
     seriesId: v.id("series"),
     eventNumber: v.number(),
     trackName: v.string(),
     eventDate: v.number(),
   },
   handler: async (ctx, args) => {
-    // Verify series exists
-    const series = await ctx.db.get(args.seriesId);
+    await requireRole(ctx, args.currentUserId, ["event_manager", "league_manager"]);
+    const { currentUserId, ...data } = args;
+
+    const series = await ctx.db.get(data.seriesId);
     if (!series) {
       throw new Error("Series not found");
     }
 
     const eventId = await ctx.db.insert("events", {
-      ...args,
+      ...data,
       createdAt: Date.now(),
     });
 
@@ -180,7 +184,7 @@ export const update = mutation({
   },
 });
 
-export const importOrUpdateEvent = mutation({
+export const importOrUpdateEvent = internalMutation({
   args: {
     seriesId: v.id("series"),
     eventNumber: v.number(),
@@ -258,23 +262,16 @@ export const importOrUpdateEvent = mutation({
   },
 });
 
-// Helper function to avoid circular type inference in Convex
-async function runGetSeriesByIdWithSimgridLink(
-  ctx: any,
-  args: { id: Id<"series"> },
-) {
-  return ctx.runQuery("series:getByIdWithSimgridLink", args);
-}
-
 export const importFromSimGrid = action({
-  args: { seriesId: v.id("series") },
-  handler: async (ctx, args) => {
+  args: { currentUserId: v.id("users"), seriesId: v.id("series") },
+  handler: async (ctx, args): Promise<{ created: number; skipped: number }> => {
+    await ctx.runQuery(internal.actions.authorizeSimGridImport, { currentUserId: args.currentUserId });
     const apiKey = process.env["SIMGRID_API_KEY"];
     if (!apiKey) {
       throw new Error("SIMGRID_API_KEY environment variable not configured");
     }
 
-    const series = await runGetSeriesByIdWithSimgridLink(ctx, {
+    const series = await ctx.runQuery(api.series.getByIdWithSimgridLink, {
       id: args.seriesId,
     });
     if (!series || !series.simgridLink) {
@@ -286,25 +283,13 @@ export const importFromSimGrid = action({
       throw new Error("Could not extract championship ID from simgridLink");
     }
 
-    const response = await fetch(
-      `https://www.thesimgrid.com/api/v1/races?championship_id=${championshipId}`,
-      {
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-        },
-      },
-    );
-    if (!response.ok) {
-      throw new Error(`SimGrid API error: ${response.statusText}`);
-    }
-
-    const races = await response.json();
+    const races = await fetchSimGridRaces(championshipId, apiKey);
 
     let created = 0;
     let skipped = 0;
 
     const sortedRaces = races.sort(
-      (a: any, b: any) =>
+      (a, b) =>
         new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime(),
     );
 

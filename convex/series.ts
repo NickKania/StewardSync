@@ -1,6 +1,7 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import { UserFacingError } from "./lib/errors";
+import { getCurrentUserRole, hasMinimumRole, requireRole } from "./lib/auth";
 
 export const list = query({
   handler: async (ctx) => {
@@ -12,6 +13,38 @@ export const listActive = query({
   handler: async (ctx) => {
     const series = await ctx.db.query("series").order("desc").collect();
     return series.filter(s => s.isActive !== false);
+  },
+});
+
+export const listActiveForUser = query({
+  args: { userId: v.id("users") },
+  handler: async (ctx, args) => {
+    const userRole = await getCurrentUserRole(ctx, args.userId);
+
+    if (hasMinimumRole(userRole, "steward")) {
+      const series = await ctx.db.query("series").order("desc").collect();
+      return series.filter(s => s.isActive !== false);
+    }
+
+    const drivers = await ctx.db
+      .query("drivers")
+      .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+      .collect();
+
+    const seriesIds = new Set(
+      drivers
+        .filter((d) => d.championshipId)
+        .map((d) => d.championshipId)
+    );
+
+    if (seriesIds.size === 0) {
+      return [];
+    }
+
+    const allSeries = await ctx.db.query("series").collect();
+    return allSeries.filter(
+      (s) => s.isActive !== false && seriesIds.has(s._id)
+    );
   },
 });
 
@@ -33,40 +66,46 @@ export const getByIdWithSimgridLink = query({
 
 export const create = mutation({
   args: {
+    currentUserId: v.id("users"),
     name: v.string(),
     description: v.optional(v.string()),
     simgridLink: v.optional(v.string()),
     reportingOpenTime: v.optional(v.string()),
     reportingCloseDuration: v.optional(v.number()),
     isReportingLocked: v.optional(v.boolean()),
+    requireVideoEvidence: v.optional(v.boolean()),
     isActive: v.optional(v.boolean()),
     seriesPenaltyNotes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    if (args.reportingOpenTime && !isValidTimeFormat(args.reportingOpenTime)) {
+    const { currentUserId, ...data } = args;
+    await requireRole(ctx, currentUserId, ["event_manager", "league_manager"]);
+
+    if (data.reportingOpenTime && !isValidTimeFormat(data.reportingOpenTime)) {
       throw new UserFacingError("Invalid reportingOpenTime format. Use HH:MM (24-hour format)");
     }
 
-    if (args.reportingCloseDuration !== undefined && args.reportingCloseDuration <= 0) {
+    if (data.reportingCloseDuration !== undefined && data.reportingCloseDuration <= 0) {
       throw new UserFacingError("reportingCloseDuration must be a positive number");
     }
 
     const insertData: any = {
-      name: args.name,
-      description: args.description,
-      simgridLink: args.simgridLink,
-      reportingOpenTime: args.reportingOpenTime,
-      reportingCloseDuration: args.reportingCloseDuration,
-      seriesPenaltyNotes: args.seriesPenaltyNotes,
+      name: data.name,
+      description: data.description,
+      simgridLink: data.simgridLink,
+      reportingOpenTime: data.reportingOpenTime,
+      reportingCloseDuration: data.reportingCloseDuration,
+      requireVideoEvidence: data.requireVideoEvidence,
+      seriesPenaltyNotes: data.seriesPenaltyNotes,
       createdAt: Date.now(),
     };
 
-    if (args.isReportingLocked !== undefined) {
-      insertData.isReportingLocked = args.isReportingLocked;
+    if (data.isReportingLocked !== undefined) {
+      insertData.isReportingLocked = data.isReportingLocked;
     }
 
-    if (args.isActive !== undefined) {
-      insertData.isActive = args.isActive;
+    if (data.isActive !== undefined) {
+      insertData.isActive = data.isActive;
     }
 
     const seriesId = await ctx.db.insert("series", insertData);
@@ -77,17 +116,21 @@ export const create = mutation({
 export const update = mutation({
   args: {
     id: v.id("series"),
+    currentUserId: v.id("users"),
     name: v.string(),
     description: v.optional(v.string()),
     simgridLink: v.optional(v.string()),
     reportingOpenTime: v.optional(v.string()),
     reportingCloseDuration: v.optional(v.number()),
     isReportingLocked: v.optional(v.boolean()),
+    requireVideoEvidence: v.optional(v.boolean()),
     isActive: v.optional(v.boolean()),
     seriesPenaltyNotes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { id, ...updates } = args;
+    const { id, currentUserId, ...updates } = args;
+
+    await requireRole(ctx, currentUserId, ["event_manager", "league_manager"]);
 
     if (updates.reportingOpenTime) {
       if (!isValidTimeFormat(updates.reportingOpenTime)) {
@@ -109,6 +152,7 @@ export const update = mutation({
     }
     if (updates.reportingCloseDuration !== undefined) cleanUpdates.reportingCloseDuration = updates.reportingCloseDuration;
     if (updates.isReportingLocked !== undefined) cleanUpdates.isReportingLocked = updates.isReportingLocked;
+    if (updates.requireVideoEvidence !== undefined) cleanUpdates.requireVideoEvidence = updates.requireVideoEvidence;
     if (updates.isActive !== undefined) cleanUpdates.isActive = updates.isActive;
     if (updates.seriesPenaltyNotes !== undefined) cleanUpdates.seriesPenaltyNotes = updates.seriesPenaltyNotes;
 
@@ -118,8 +162,9 @@ export const update = mutation({
 });
 
 export const remove = mutation({
-  args: { id: v.id("series") },
+  args: { id: v.id("series"), currentUserId: v.id("users") },
   handler: async (ctx, args) => {
+    await requireRole(ctx, args.currentUserId, ["event_manager", "league_manager"]);
     // Check if any events are using this series
     const events = await ctx.db
       .query("events")

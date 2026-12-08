@@ -9,23 +9,31 @@ import {
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { ConvexService } from "@core/services/convex.service";
+import { AuthService } from "@core/services/auth.service";
 import { CardComponent } from "@shared/components/card/card.component";
 import { ButtonComponent } from "@shared/components/button/button.component";
 import { BadgeComponent } from "@shared/components/badge/badge.component";
 import { LoadingComponent } from "@shared/components/loading/loading.component";
-import {
-  MultiSelectComponent,
-  MultiSelectOption,
-} from "@shared/components/multi-select/multi-select.component";
+import type { MultiSelectOption } from "@shared/components/multi-select/multi-select.component";
 import {
   Series,
   Penalty,
   SeriesPenalty,
   SeriesPenaltyThreshold,
+  SeriesCopyPreview,
+  SeriesCopyResult,
   ScheduledImportStatus,
 } from "@core/models/series.model";
 import { DriverClass } from "@core/models/driver.model";
 import { Id } from "@convex/_generated/dataModel";
+
+import { SeriesPenaltyFormModalComponent } from "./series-penalty-form-modal.component";
+import { PenaltyFormModalComponent } from "./penalty-form-modal.component";
+import { SeriesFormModalComponent } from "./series-form-modal.component";
+import { CopySeriesModalComponent } from "./copy-series-modal.component";
+import { ScheduledImportSectionComponent } from "./scheduled-import-section.component";
+import type { PenaltyForm, PenaltyThresholdForm, SeriesForm, SeriesPenaltyForm } from "./series-management.models";
+import { DAYS_OF_WEEK, formatDaysOfWeek, formatSeriesDateRange } from "./scheduled-import.utils";
 
 @Component({
   selector: "app-series-management",
@@ -37,1299 +45,17 @@ import { Id } from "@convex/_generated/dataModel";
     ButtonComponent,
     BadgeComponent,
     LoadingComponent,
-    MultiSelectComponent,
+    SeriesPenaltyFormModalComponent,
+    PenaltyFormModalComponent,
+    SeriesFormModalComponent,
+    CopySeriesModalComponent,
+    ScheduledImportSectionComponent,
   ],
-  template: `
-    <div class="space-y-6">
-      <!-- Header -->
-      <div
-        class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
-      >
-        <div>
-          <h1 class="text-2xl font-bold text-gray-900 dark:text-gray-100">
-            Series Management
-          </h1>
-          <p class="text-gray-500 mt-1 dark:text-gray-400">
-            Manage racing series and their penalty configurations
-          </p>
-        </div>
-        <app-button (click)="showSeriesModal = true">
-          <svg
-            class="w-5 h-5 mr-2"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M12 4v16m8-8H4"
-            ></path>
-          </svg>
-          Add Series
-        </app-button>
-      </div>
-
-      <!-- Series List -->
-      @if (loading()) {
-        <app-loading text="Loading series..." />
-      } @else if (series().length > 0) {
-        <div class="space-y-4">
-          @for (s of series(); track s._id) {
-            <app-card>
-              <div class="space-y-4">
-                <div class="flex items-center justify-between">
-                  <div class="flex-1">
-                    <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100">
-                      {{ s.name }}
-                      @if (s.isActive === false) {
-                        <app-badge variant="default" class="ml-2"
-                          >Inactive</app-badge
-                        >
-                      }
-                    </h3>
-                    @if (s.description) {
-                      <p class="text-sm text-gray-500 mt-1 dark:text-gray-400">
-                        {{ s.description }}
-                      </p>
-                    }
-                    @if (s.simgridLink) {
-                      <a
-                        [href]="s.simgridLink"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="text-sm text-primary-600 hover:text-primary-700 mt-1 inline-flex items-center gap-1"
-                      >
-                        <svg
-                          class="w-4 h-4"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                          ></path>
-                        </svg>
-                        View on SimGrid
-                      </a>
-                    }
-                  </div>
-                  <div class="flex gap-2">
-                    <app-button
-                      variant="secondary"
-                      size="sm"
-                      (click)="editSeries(s)"
-                    >
-                      Edit
-                    </app-button>
-                    @if (s.simgridLink) {
-                      <app-button
-                        variant="secondary"
-                        size="sm"
-                        (click)="importEvents(s._id)"
-                        [disabled]="importing()"
-                      >
-                        <svg
-                          class="w-4 h-4 mr-1"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"
-                          ></path>
-                        </svg>
-                        {{ importing() ? "Importing..." : "Import Events" }}
-                      </app-button>
-                      <app-button
-                        variant="secondary"
-                        size="sm"
-                        (click)="importDrivers(s._id)"
-                        [disabled]="importing()"
-                      >
-                        <svg
-                          class="w-4 h-4 mr-1"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            stroke-width="2"
-                            d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"
-                          ></path>
-                        </svg>
-                        {{ importing() ? "Importing..." : "Import Drivers" }}
-                      </app-button>
-                    }
-                    <app-button
-                      variant="danger"
-                      size="sm"
-                      (click)="deleteSeries(s._id)"
-                    >
-                      Delete
-                    </app-button>
-                  </div>
-                </div>
-
-                <!-- Penalties for this series -->
-                <div class="border-t pt-4 dark:border-gray-700">
-                  <div class="flex items-center justify-between mb-3">
-                    <h4
-                      class="text-sm font-medium text-gray-700 dark:text-gray-300"
-                    >
-                      Penalties
-                    </h4>
-                    <app-button
-                      variant="secondary"
-                      size="sm"
-                      (click)="addPenalty(s._id)"
-                    >
-                      <svg
-                        class="w-4 h-4 mr-1"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M12 4v16m8-8H4"
-                        ></path>
-                      </svg>
-                      Add Penalty
-                    </app-button>
-                  </div>
-
-                  @if (getSeriesPenalties(s._id).length > 0) {
-                    <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
-                      @for (
-                        penalty of getSeriesPenalties(s._id);
-                        track penalty._id
-                      ) {
-                        <div
-                          class="border rounded-lg p-3 bg-gray-50 dark:bg-gray-800 dark:border-gray-700"
-                        >
-                          <div class="flex items-start justify-between mb-2">
-                            <span
-                              class="font-medium text-sm dark:text-gray-100"
-                              >{{ penalty.name }}</span
-                            >
-                            <div class="flex gap-1">
-                              <button
-                                (click)="editPenalty(penalty)"
-                                class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 p-1 dark:text-gray-500"
-                              >
-                                <svg
-                                  class="w-4 h-4"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  viewBox="0 0 24 24"
-                                >
-                                  <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
-                                  ></path>
-                                </svg>
-                              </button>
-                              <button
-                                (click)="deletePenalty(penalty._id)"
-                                class="text-gray-400 hover:text-red-600 p-1 dark:text-gray-500"
-                              >
-                                <svg
-                                  class="w-4 h-4"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  viewBox="0 0 24 24"
-                                >
-                                  <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                                  ></path>
-                                </svg>
-                              </button>
-                            </div>
-                          </div>
-                          <div
-                            class="space-y-1 text-xs text-gray-600 dark:text-gray-400"
-                          >
-                            <div class="flex justify-between">
-                              <span>Time Penalty:</span>
-                              <span class="font-medium"
-                                >{{ penalty.timePenalty }}s</span
-                              >
-                            </div>
-                            <div class="flex justify-between">
-                              <span>Lap 1 Time:</span>
-                              <span class="font-medium"
-                                >{{ penalty.timePenaltyLap1 }}s</span
-                              >
-                            </div>
-                            <div class="flex justify-between">
-                              <span>Self-Report Reduction:</span>
-                              <span class="font-medium"
-                                >{{ penalty.selfReportReduction ?? 0 }}s</span
-                              >
-                            </div>
-                            <div class="flex justify-between">
-                              <span>License Points:</span>
-                              <span class="font-medium">{{
-                                penalty.licensePoints
-                              }}</span>
-                            </div>
-                            <div class="flex justify-between">
-                              <span>Allows No Driver:</span>
-                              <span class="font-medium">{{
-                                penalty.allowNoDriverAtFault ? "Yes" : "No"
-                              }}</span>
-                            </div>
-                          </div>
-                        </div>
-                      }
-                    </div>
-                  } @else {
-                    <p
-                      class="text-sm text-gray-500 text-center py-4 dark:text-gray-400"
-                    >
-                      No penalties configured
-                    </p>
-                  }
-                </div>
-
-                <!-- Series Penalties for this series -->
-                <div class="border-t pt-4 dark:border-gray-700">
-                  <div class="flex items-center justify-between mb-3">
-                    <h4
-                      class="text-sm font-medium text-gray-700 dark:text-gray-300"
-                    >
-                      Series Penalties
-                    </h4>
-                    <app-button
-                      variant="secondary"
-                      size="sm"
-                      (click)="addSeriesPenalty(s._id)"
-                    >
-                      <svg
-                        class="w-4 h-4 mr-1"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M12 4v16m8-8H4"
-                        ></path>
-                      </svg>
-                      Add Series Penalty
-                    </app-button>
-                  </div>
-
-                  @if (getSeriesPenaltiesBySeries(s._id).length > 0) {
-                    <div class="space-y-3">
-                      @for (
-                        sp of getSeriesPenaltiesBySeries(s._id);
-                        track sp._id
-                      ) {
-                        <div
-                          class="border rounded-lg p-3 bg-gray-50 dark:bg-gray-800 dark:border-gray-700"
-                        >
-                          <div class="flex items-start justify-between mb-2">
-                            <div class="flex-1">
-                              <span
-                                class="font-medium text-sm dark:text-gray-100"
-                                >{{ sp.penaltyName }}</span
-                              >
-                              @if (sp.penaltyDescription) {
-                                <p
-                                  class="text-xs text-gray-600 dark:text-gray-400 mt-1"
-                                >
-                                  {{ sp.penaltyDescription }}
-                                </p>
-                              }
-                            </div>
-                            <div class="flex gap-1 ml-2">
-                              <button
-                                (click)="editSeriesPenalty(sp)"
-                                class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 p-1 dark:text-gray-500"
-                              >
-                                <svg
-                                  class="w-4 h-4"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  viewBox="0 0 24 24"
-                                >
-                                  <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
-                                  ></path>
-                                </svg>
-                              </button>
-                              <button
-                                (click)="deleteSeriesPenalty(sp._id)"
-                                class="text-gray-400 hover:text-red-600 p-1 dark:text-gray-500"
-                              >
-                                <svg
-                                  class="w-4 h-4"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  viewBox="0 0 24 24"
-                                >
-                                  <path
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    stroke-width="2"
-                                    d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                                  ></path>
-                                </svg>
-                              </button>
-                            </div>
-                          </div>
-                          @if (sp.thresholds && sp.thresholds.length > 0) {
-                            <div
-                              class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700"
-                            >
-                              <p
-                                class="text-xs font-medium text-gray-600 dark:text-gray-400 mb-2"
-                              >
-                                Thresholds:
-                              </p>
-                              <div class="space-y-1">
-                                @for (
-                                  threshold of sp.thresholds;
-                                  track threshold._id
-                                ) {
-                                  <div
-                                    class="flex flex-wrap items-center gap-1"
-                                  >
-                                    <app-badge variant="danger">
-                                      {{ threshold.threshold }} pts
-                                    </app-badge>
-                                    @if (threshold.requiresReview) {
-                                      <app-badge variant="warning" size="sm">
-                                        Review Required
-                                      </app-badge>
-                                    }
-                                    <span class="text-xs text-gray-500 dark:text-gray-400"
-                                      >for:</span
-                                    >
-                                    @for (
-                                      driverClass of threshold.driverClassObjects;
-                                      track driverClass._id
-                                    ) {
-                                      <app-badge variant="default" size="sm">
-                                        {{
-                                          driverClass.displayName ||
-                                            driverClass.className ||
-                                            "Unknown"
-                                        }}
-                                      </app-badge>
-                                    }
-                                  </div>
-                                }
-                              </div>
-                            </div>
-                          }
-                        </div>
-                      }
-                    </div>
-                  } @else {
-                    <p
-                      class="text-sm text-gray-500 text-center py-4 dark:text-gray-400"
-                    >
-                      No series penalties configured
-                    </p>
-                  }
-                </div>
-
-                 <!-- Driver Classes Management -->
-                 <div class="border-t pt-4 dark:border-gray-700">
-                   <div class="flex items-center justify-between mb-3">
-                     <h4
-                       class="text-sm font-medium text-gray-700 dark:text-gray-300"
-                     >
-                       Driver Classes
-                     </h4>
-                     <app-button
-                       variant="secondary"
-                       size="sm"
-                       (click)="loadDriverClassesForManagement(s._id)"
-                     >
-                       <svg
-                         class="w-4 h-4 mr-1"
-                         fill="none"
-                         stroke="currentColor"
-                         viewBox="0 0 24 24"
-                       >
-                         <path
-                           stroke-linecap="round"
-                           stroke-linejoin="round"
-                           stroke-width="2"
-                           d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-                         ></path>
-                         <path
-                           stroke-linecap="round"
-                           stroke-linejoin="round"
-                           stroke-width="2"
-                           d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                         ></path>
-                       </svg>
-                       Manage Classes
-                     </app-button>
-                   </div>
-
-                   @if (getDriverClassesBySeries(s._id).length > 0) {
-                     <div
-                       class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2"
-                     >
-                       @for (
-                         driverClass of getDriverClassesBySeries(s._id);
-                         track driverClass._id
-                       ) {
-                         <div
-                           class="flex items-center justify-between px-3 py-2 bg-gray-100 dark:bg-gray-800 rounded-lg text-sm"
-                         >
-                           <span class="text-gray-700 dark:text-gray-300">{{
-                             driverClass.displayName
-                           }}</span>
-                           <span class="text-xs text-gray-500 dark:text-gray-400"
-                             >({{ driverClass.driversCount }} drivers)</span
-                           >
-                         </div>
-                       }
-                     </div>
-                   } @else {
-                     <p
-                       class="text-sm text-gray-500 text-center py-4 dark:text-gray-400"
-                     >
-                       No driver classes found
-                     </p>
-                   }
-                 </div>
-
-                 <!-- Scheduled Import -->
-                 @if (s.simgridLink) {
-                   <div class="border-t pt-4 dark:border-gray-700">
-                     <div class="flex items-center justify-between mb-3">
-                       <h4
-                         class="text-sm font-medium text-gray-700 dark:text-gray-300"
-                       >
-                         Scheduled Import
-                       </h4>
-                       @if (getScheduledImportStatus(s._id); as status) {
-                         @if (status.isScheduledImportActive) {
-                           <app-button
-                             variant="danger"
-                             size="sm"
-                             (click)="cancelScheduledImport(s._id)"
-                           >
-                             Cancel Schedule
-                           </app-button>
-                         } @else if (status.hasEvents) {
-                           <app-button
-                             variant="secondary"
-                             size="sm"
-                             (click)="openScheduleModal(s._id)"
-                           >
-                             <svg
-                               class="w-4 h-4 mr-1"
-                               fill="none"
-                               stroke="currentColor"
-                               viewBox="0 0 24 24"
-                             >
-                               <path
-                                 stroke-linecap="round"
-                                 stroke-linejoin="round"
-                                 stroke-width="2"
-                                 d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
-                               ></path>
-                             </svg>
-                             Schedule Import
-                           </app-button>
-                         }
-                       }
-                     </div>
-
-                     @if (getScheduledImportStatus(s._id); as status) {
-                       @if (!status.hasEvents) {
-                         <p
-                           class="text-sm text-gray-500 text-center py-2 dark:text-gray-400"
-                         >
-                           Import events first to enable scheduled imports
-                         </p>
-                       } @else if (status.isScheduledImportActive) {
-                         <div
-                           class="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg p-3"
-                         >
-                           <div class="flex items-center gap-2 mb-2">
-                             <svg
-                               class="w-4 h-4 text-green-600 dark:text-green-400"
-                               fill="none"
-                               stroke="currentColor"
-                               viewBox="0 0 24 24"
-                             >
-                               <path
-                                 stroke-linecap="round"
-                                 stroke-linejoin="round"
-                                 stroke-width="2"
-                                 d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                               ></path>
-                             </svg>
-                             <span
-                               class="text-sm font-medium text-green-800 dark:text-green-200"
-                               >Active</span
-                             >
-                           </div>
-                           <div
-                             class="text-xs text-gray-600 dark:text-gray-400 space-y-1"
-                           >
-                             <div class="flex justify-between">
-                               <span>Next run:</span>
-                               <span class="font-medium text-gray-900 dark:text-gray-100">{{
-                                 formatNextRun(status.nextRun)
-                               }}</span>
-                             </div>
-                             <div class="flex justify-between">
-                               <span>Days:</span>
-                               <span class="font-medium text-gray-900 dark:text-gray-100">{{
-                                 formatDaysOfWeek(status.scheduledImportDays)
-                               }}</span>
-                             </div>
-                             <div class="flex justify-between">
-                               <span>Series range:</span>
-                               <span class="font-medium text-gray-900 dark:text-gray-100">{{
-                                 formatSeriesDateRange(
-                                   status.seriesStartDate,
-                                   status.seriesEndDate
-                                 )
-                               }}</span>
-                             </div>
-                           </div>
-                         </div>
-                       } @else {
-                         <p
-                           class="text-sm text-gray-500 text-center py-2 dark:text-gray-400"
-                         >
-                           No scheduled import configured
-                         </p>
-                       }
-                     }
-                   </div>
-                 }
-              </div>
-            </app-card>
-          }
-        </div>
-      } @else {
-        <app-card>
-          <div class="text-center py-12">
-            <p class="text-gray-500 dark:text-gray-400">
-              No series found. Create one to get started.
-            </p>
-          </div>
-        </app-card>
-      }
-
-      <!-- Series Modal -->
-      @if (showSeriesModal) {
-        <div
-          class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
-        >
-          <div class="bg-white rounded-lg p-6 w-full max-w-md dark:bg-gray-800">
-            <h3 class="text-lg font-semibold mb-4 dark:text-gray-100">
-              {{ editingSeriesId ? "Edit" : "Add" }} Series
-            </h3>
-            <div class="space-y-4">
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                  >Name</label
-                >
-                <input
-                  type="text"
-                  class="input w-full"
-                  [(ngModel)]="seriesForm.name"
-                  placeholder="e.g., F1 2024"
-                />
-              </div>
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                  >Description (optional)</label
-                >
-                <textarea
-                  class="input w-full"
-                  rows="3"
-                  [(ngModel)]="seriesForm.description"
-                  placeholder="Series description..."
-                ></textarea>
-              </div>
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                  >SimGrid Link (optional)</label
-                >
-                <input
-                  type="text"
-                  class="input w-full"
-                  [(ngModel)]="seriesForm.simgridLink"
-                  placeholder="https://..."
-                />
-              </div>
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                  >Reporting Opens At (optional) - {{ timezoneDisplay() }}</label
-                >
-                <div class="flex gap-2">
-                  <input
-                    type="time"
-                    class="input flex-1"
-                    [(ngModel)]="seriesForm.reportingOpenTime"
-                    placeholder="e.g., 18:00"
-                  />
-                  @if (seriesForm.reportingOpenTime) {
-                    <button
-                      type="button"
-                      (click)="seriesForm.reportingOpenTime = ''"
-                      class="px-3 py-2 text-sm text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 border border-gray-300 rounded-md dark:border-gray-600"
-                    >
-                      Clear
-                    </button>
-                  }
-                </div>
-                <p class="text-xs text-gray-500 mt-1 dark:text-gray-400">
-                  Time in your local timezone (HH:MM, 24-hour format). Reporting
-                  opens at this local time on the event date.
-                </p>
-              </div>
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                  >Reporting Window Duration (hours) (optional)</label
-                >
-                <input
-                  type="number"
-                  class="input w-full"
-                  [(ngModel)]="seriesForm.reportingCloseDuration"
-                  placeholder="e.g., 24"
-                  min="1"
-                />
-                <p class="text-xs text-gray-500 mt-1 dark:text-gray-400">
-                  Number of hours reporting remains open. Leave empty for
-                  unrestricted access.
-                </p>
-              </div>
-              <div>
-                <label class="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    [(ngModel)]="seriesForm.isReportingLocked"
-                    class="rounded border-gray-300 dark:border-gray-700"
-                  />
-                  <span
-                    class="text-sm font-medium text-gray-700 dark:text-gray-300"
-                    >Lock Reports</span
-                  >
-                </label>
-                <p class="text-xs text-gray-500 mt-1 dark:text-gray-400">
-                  Prevent all users from creating reports for this series.
-                  Stewards will also be blocked.
-                </p>
-              </div>
-              <div>
-                <label class="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    [(ngModel)]="seriesForm.isActive"
-                    class="rounded border-gray-300 dark:border-gray-700"
-                  />
-                  <span
-                    class="text-sm font-medium text-gray-700 dark:text-gray-300"
-                    >Active</span
-                  >
-                </label>
-                <p class="text-xs text-gray-500 mt-1 dark:text-gray-400">
-                  When unchecked, this series will not appear in any series
-                  dropdowns throughout the application.
-                </p>
-              </div>
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                  >Series Penalty Notes (optional)</label
-                >
-                <textarea
-                  class="input w-full"
-                  rows="3"
-                  [(ngModel)]="seriesForm.seriesPenaltyNotes"
-                  placeholder="Add notes to display when changing driver classes in this series..."
-                ></textarea>
-              </div>
-              <div class="flex gap-2 justify-end">
-                <app-button variant="secondary" (click)="closeSeriesModal()"
-                  >Cancel</app-button
-                >
-                <app-button
-                  (click)="saveSeries()"
-                  [disabled]="!seriesForm.name"
-                >
-                  {{ editingSeriesId ? "Update" : "Create" }}
-                </app-button>
-              </div>
-            </div>
-          </div>
-        </div>
-      }
-
-      <!-- Penalty Modal -->
-      @if (showPenaltyModal) {
-        <div
-          class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
-        >
-          <div class="bg-white rounded-lg p-6 w-full max-w-md dark:bg-gray-800">
-            <h3 class="text-lg font-semibold mb-4 dark:text-gray-100">
-              {{ editingPenaltyId ? "Edit" : "Add" }} Penalty
-            </h3>
-            <div class="space-y-4">
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                  >Penalty Name</label
-                >
-                <input
-                  type="text"
-                  class="input w-full"
-                  [(ngModel)]="penaltyForm.name"
-                  placeholder="e.g., Track Limits"
-                />
-              </div>
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                  >Time Penalty (seconds)</label
-                >
-                <input
-                  type="number"
-                  class="input w-full"
-                  [(ngModel)]="penaltyForm.timePenalty"
-                  placeholder="e.g., 5"
-                />
-              </div>
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                  >Self-Report Reduction (seconds)</label
-                >
-                <input
-                  type="number"
-                  class="input w-full"
-                  [(ngModel)]="penaltyForm.selfReportReduction"
-                  placeholder="e.g., 5"
-                  min="0"
-                />
-                <p class="text-xs text-gray-500 mt-1 dark:text-gray-400">
-                  Seconds subtracted from time penalties if driver self-reported
-                </p>
-              </div>
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                  >Lap 1 Time Penalty (seconds)</label
-                >
-                <input
-                  type="number"
-                  class="input w-full"
-                  [(ngModel)]="penaltyForm.timePenaltyLap1"
-                  placeholder="e.g., 5"
-                />
-                <p class="text-xs text-gray-500 mt-1 dark:text-gray-400">
-                  Defaults to primary time penalty if not specified
-                </p>
-              </div>
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                  >License Points</label
-                >
-                <input
-                  type="number"
-                  class="input w-full"
-                  [(ngModel)]="penaltyForm.licensePoints"
-                  placeholder="e.g., 2"
-                />
-              </div>
-              <div>
-                <label class="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    [(ngModel)]="penaltyForm.allowNoDriverAtFault"
-                    class="rounded border-gray-300 dark:border-gray-700"
-                  />
-                  <span
-                    class="text-sm font-medium text-gray-700 dark:text-gray-300"
-                  >
-                    Allow "No Driver" At Fault
-                  </span>
-                </label>
-                <p class="text-xs text-gray-500 mt-1 dark:text-gray-400">
-                  When enabled, stewards can select "No Driver" as the
-                  at-fault driver for this penalty.
-                </p>
-              </div>
-              <div class="flex gap-2 justify-end">
-                <app-button variant="secondary" (click)="closePenaltyModal()"
-                  >Cancel</app-button
-                >
-                <app-button
-                  (click)="savePenalty()"
-                  [disabled]="!penaltyForm.name"
-                >
-                  {{ editingPenaltyId ? "Update" : "Create" }}
-                </app-button>
-              </div>
-            </div>
-          </div>
-        </div>
-      }
-
-      <!-- Series Penalty Modal -->
-      @if (showSeriesPenaltyModal) {
-        <div
-          class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
-        >
-          <div
-            class="bg-white rounded-lg w-full max-w-2xl dark:bg-gray-800 flex flex-col max-h-[90vh]"
-          >
-            <div class="p-6 border-b dark:border-gray-700">
-              <h3 class="text-lg font-semibold dark:text-gray-100">
-                {{ editingSeriesPenaltyId ? "Edit" : "Add" }} Series Penalty
-              </h3>
-            </div>
-            <div class="flex-1 overflow-y-auto p-6 space-y-5">
-              <div>
-                <label class="label">Penalty Name</label>
-                <input
-                  type="text"
-                  class="input w-full"
-                  [(ngModel)]="seriesPenaltyForm.penaltyName"
-                  placeholder="e.g., Race Ban"
-                />
-              </div>
-              <div>
-                <label class="label">Description (optional)</label>
-                <textarea
-                  class="input w-full"
-                  rows="3"
-                  [(ngModel)]="seriesPenaltyForm.penaltyDescription"
-                  placeholder="Penalty description..."
-                ></textarea>
-              </div>
-
-              <div class="border-t pt-5 dark:border-gray-700">
-                <div class="flex items-center justify-between mb-3">
-                  <label
-                    class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-                    >License Points Thresholds</label
-                  >
-                  <app-button
-                    variant="secondary"
-                    size="sm"
-                    (click)="addThreshold()"
-                    [disabled]="loadingDriverClasses"
-                  >
-                    <svg
-                      class="w-4 h-4 mr-1"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M12 4v16m8-8H4"
-                      ></path>
-                    </svg>
-                    Add Threshold
-                  </app-button>
-                </div>
-                @if (loadingDriverClasses) {
-                  <app-loading text="Loading driver classes..." />
-                } @else {
-                  @if (thresholds.length === 0) {
-                    <p class="text-sm text-gray-500 dark:text-gray-400">
-                      No thresholds added. Add at least one threshold.
-                    </p>
-                  }
-                  @for (threshold of thresholds; track threshold.id) {
-                    <div
-                      class="border rounded-lg p-4 bg-gray-50 dark:bg-gray-900 dark:border-gray-700 mb-3"
-                    >
-                      <div class="flex justify-between items-start mb-3">
-                        <div class="flex-1 mr-4">
-                          <label class="label">Threshold (points)</label>
-                          <input
-                            type="number"
-                            class="input w-full"
-                            [(ngModel)]="threshold.threshold"
-                            placeholder="e.g., 10"
-                            min="1"
-                          />
-                        </div>
-                        <button
-                          (click)="removeThreshold(threshold.id || '')"
-                          class="text-gray-400 hover:text-red-600 p-1 dark:text-gray-500"
-                          type="button"
-                        >
-                          <svg
-                            class="w-5 h-5"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              stroke-linecap="round"
-                              stroke-linejoin="round"
-                              stroke-width="2"
-                              d="M6 18L18 6M6 6l12 12"
-                            ></path>
-                          </svg>
-                        </button>
-                      </div>
-                      <label
-                        class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 mb-3"
-                      >
-                        <input
-                          type="checkbox"
-                          class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                          [(ngModel)]="threshold.requiresReview"
-                        />
-                        Requires race review meeting
-                      </label>
-                      <div>
-                        <label class="label">Driver Classes</label>
-                        <app-multi-select
-                          [label]="''"
-                          [placeholder]="
-                            'Select driver classes for this threshold'
-                          "
-                          [options]="
-                            getDriverClassOptions(
-                              threshold.selectedDriverClasses
-                            )
-                          "
-                          (selectionChange)="
-                            onThresholdClassesChange(threshold.id || '', $event)
-                          "
-                        />
-                      </div>
-                    </div>
-                  }
-                }
-              </div>
-            </div>
-            <div
-              class="p-6 border-t dark:border-gray-700 flex gap-2 justify-end"
-            >
-              <app-button
-                variant="secondary"
-                (click)="closeSeriesPenaltyModal()"
-                >Cancel</app-button
-              >
-              <app-button
-                (click)="saveSeriesPenalty()"
-                [disabled]="
-                  !seriesPenaltyForm.penaltyName || thresholds.length === 0
-                "
-              >
-                {{ editingSeriesPenaltyId ? "Update" : "Create" }}
-              </app-button>
-            </div>
-          </div>
-        </div>
-      }
-
-      <!-- Driver Class Management Modal -->
-      @if (showDriverClassModal) {
-        <div
-          class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
-          (click)="closeDriverClassModal()"
-        >
-          <div
-            class="bg-white dark:bg-gray-800 rounded-lg shadow-xl w-full max-w-2xl m-4"
-            (click)="$event.stopPropagation()"
-          >
-            <div
-              class="p-6 border-b dark:border-gray-700 flex justify-between items-center"
-            >
-              <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-                Manage Driver Classes
-              </h3>
-              <button
-                (click)="closeDriverClassModal()"
-                class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 dark:text-gray-500"
-              >
-                <svg
-                  class="w-6 h-6"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M6 18L18 6M6 6l12 12"
-                  ></path>
-                </svg>
-              </button>
-            </div>
-
-            <div class="p-6 space-y-4">
-              @if (loadingDriverClasses) {
-                <app-loading text="Loading driver classes..." />
-              } @else if (driverClassesForManagement().length === 0) {
-                <p class="text-gray-500 text-center py-4 dark:text-gray-400">
-                  No driver classes found for this series.
-                </p>
-              } @else {
-                <div class="space-y-3">
-                  @for (
-                    driverClass of driverClassesForManagement();
-                    track driverClass._id
-                  ) {
-                    <div
-                      class="border rounded-lg p-4 bg-gray-50 dark:bg-gray-800 dark:border-gray-700"
-                    >
-                      <div class="flex items-center justify-between">
-                        <div class="flex-1">
-                          <div class="flex items-center gap-2 mb-1">
-                            <span
-                              class="font-medium text-gray-700 dark:text-gray-300"
-                              >{{ driverClass.className }}</span
-                            >
-                            <span class="text-xs text-gray-500 dark:text-gray-400"
-                              >({{ driverClass.driversCount }} drivers)</span
-                            >
-                          </div>
-
-                          @if (editingDriverClassId === driverClass._id) {
-                            <div class="mt-2 space-y-3">
-                              <div
-                                class="text-sm text-gray-600 dark:text-gray-400"
-                              >
-                                Class Name:
-                                <span
-                                  class="font-medium text-gray-900 dark:text-gray-100"
-                                  >{{ driverClass.className }}</span
-                                >
-                              </div>
-                              <div>
-                                <label
-                                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                                  >Display Name</label
-                                >
-                                <div class="flex gap-2">
-                                  <input
-                                    type="text"
-                                    class="input flex-1"
-                                    [(ngModel)]="editingDriverClassName"
-                                    placeholder="Display name"
-                                  />
-                                  <app-button
-                                    variant="secondary"
-                                    size="sm"
-                                    (click)="cancelEditDriverClass()"
-                                    >Cancel</app-button
-                                  >
-                                  <app-button
-                                    size="sm"
-                                    (click)="saveDriverClassDisplayName()"
-                                    >Save</app-button
-                                  >
-                                </div>
-                              </div>
-                            </div>
-                          } @else {
-                            <p class="text-sm text-gray-600 dark:text-gray-400">
-                              Display:
-                              <span class="font-medium">{{
-                                driverClass.displayName
-                              }}</span>
-                            </p>
-                          }
-                        </div>
-
-                        @if (editingDriverClassId !== driverClass._id) {
-                          <button
-                            (click)="editDriverClass(driverClass)"
-                            class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 p-2 dark:text-gray-500"
-                          >
-                            <svg
-                              class="w-4 h-4"
-                              fill="none"
-                              stroke="currentColor"
-                              viewBox="0 0 24 24"
-                            >
-                              <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
-                              ></path>
-                            </svg>
-                          </button>
-                        }
-                      </div>
-                    </div>
-                  }
-                </div>
-              }
-            </div>
-
-            <div class="p-6 border-t dark:border-gray-700 flex justify-end">
-              <app-button variant="secondary" (click)="closeDriverClassModal()"
-                >Close</app-button
-              >
-            </div>
-           </div>
-         </div>
-       }
-
-      <!-- Schedule Import Modal -->
-      @if (showScheduleModal) {
-        <div
-          class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
-        >
-          <div
-            class="bg-white dark:bg-gray-800 rounded-lg shadow-xl w-full max-w-md m-4"
-          >
-            <div
-              class="p-6 border-b dark:border-gray-700 flex justify-between items-center"
-            >
-              <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-                Schedule Driver Import
-              </h3>
-            </div>
-
-            <div class="p-6 space-y-4">
-              @if (scheduleForm.seriesId; as seriesId) {
-                @if (getScheduledImportStatus(seriesId); as status) {
-                  <div
-                    class="bg-gray-50 dark:bg-gray-900 rounded-lg p-3 text-sm"
-                  >
-                    <div class="text-gray-600 dark:text-gray-400">
-                      Series range:
-                      <span class="font-medium text-gray-900 dark:text-gray-100">{{
-                        formatSeriesDateRange(
-                          status.seriesStartDate,
-                          status.seriesEndDate
-                        )
-                      }}</span>
-                    </div>
-                    <p class="text-xs text-gray-500 mt-1">
-                      Imports will run weekly between these dates
-                    </p>
-                  </div>
-                }
-              }
-
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300"
-                >
-                  Time ({{ timezoneDisplay() }})
-                </label>
-                <input
-                  type="time"
-                  class="input w-full"
-                  [(ngModel)]="scheduleForm.scheduledImportTime"
-                />
-                <p class="text-xs text-gray-500 mt-1 dark:text-gray-400">
-                  Import will run at this time on selected days
-                </p>
-              </div>
-
-              <div>
-                <label
-                  class="block text-sm font-medium text-gray-700 mb-2 dark:text-gray-300"
-                >
-                  Days of Week
-                </label>
-                <div class="flex flex-wrap gap-2">
-                  @for (day of DAYS_OF_WEEK; track day.value) {
-                    <button
-                      type="button"
-                      (click)="toggleDay(day.value)"
-                      class="px-3 py-2 rounded-md text-sm font-medium transition-colors"
-                      [class.bg-primary-600]="isDaySelected(day.value)"
-                      [class.text-white]="isDaySelected(day.value)"
-                      [class.bg-gray-100]="!isDaySelected(day.value)"
-                      [class.text-gray-700]="!isDaySelected(day.value)"
-                      [class.dark:bg-gray-700]="!isDaySelected(day.value)"
-                      [class.dark:text-gray-300]="!isDaySelected(day.value)"
-                      [class.hover:bg-primary-700]="isDaySelected(day.value)"
-                      [class.hover:bg-gray-200]="!isDaySelected(day.value)"
-                      [class.dark:hover:bg-gray-600]="!isDaySelected(day.value)"
-                    >
-                      {{ day.label }}
-                    </button>
-                  }
-                </div>
-                @if (scheduleForm.scheduledImportDays.length > 0) {
-                  <p class="text-xs text-gray-500 mt-2 dark:text-gray-400">
-                    Selected: {{ formatDaysOfWeek(scheduleForm.scheduledImportDays) }}
-                  </p>
-                }
-              </div>
-            </div>
-
-            <div
-              class="p-6 border-t dark:border-gray-700 flex gap-2 justify-end"
-            >
-              <app-button variant="secondary" (click)="closeScheduleModal()"
-                >Cancel</app-button
-              >
-              <app-button
-                (click)="saveScheduledImport()"
-                [disabled]="
-                  scheduleSaving() ||
-                  scheduleForm.scheduledImportDays.length === 0 ||
-                  !scheduleForm.scheduledImportTime
-                "
-              >
-                @if (scheduleSaving()) {
-                  Saving...
-                } @else {
-                  Schedule Import
-                }
-              </app-button>
-            </div>
-          </div>
-        </div>
-      }
-    </div>
-  `,
+  templateUrl: "./series-management.component.html",
 })
 export class SeriesManagementComponent implements OnInit, OnDestroy {
   private convex = inject(ConvexService);
+  private authService = inject(AuthService);
 
   series = signal<Series[]>([]);
   penalties = signal<Penalty[]>([]);
@@ -1337,39 +63,43 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   availableDriverClasses = signal<DriverClass[]>([]);
   seriesPenaltyThresholds = signal<Map<string, any[]>>(new Map());
   loading = signal(true);
+  expandedSeriesIds = signal<Set<Id<"series">>>(new Set());
 
   showSeriesModal = false;
   showPenaltyModal = false;
   showSeriesPenaltyModal = false;
   showSeriesPenaltyThresholdModal = false;
+  showCopySeriesModal = false;
   editingSeriesId: Id<"series"> | null = null;
   editingPenaltyId: Id<"penalties"> | null = null;
   editingSeriesPenaltyId: Id<"seriesPenalties"> | null = null;
   editingSeriesPenaltyThresholdId: Id<"seriesPenaltyThresholds"> | null = null;
   isEditingThresholds = false;
 
-  seriesForm = {
+  seriesForm: SeriesForm = {
     name: "",
     description: "",
     simgridLink: "",
     reportingOpenTime: "",
     reportingCloseDuration: 0,
     isReportingLocked: false,
+    requireVideoEvidence: false,
     isActive: true,
     seriesPenaltyNotes: "",
   };
 
-  penaltyForm = {
+  penaltyForm: PenaltyForm = {
     seriesId: "" as Id<"series"> | "",
     name: "",
     timePenalty: 0,
     selfReportReduction: 0,
     timePenaltyLap1: 0,
     licensePoints: 0,
+    selfReportLicensePointReduction: 0,
     allowNoDriverAtFault: false,
   };
 
-  seriesPenaltyForm = {
+  seriesPenaltyForm: SeriesPenaltyForm = {
     seriesId: "" as Id<"series"> | "",
     penaltyName: "",
     penaltyDescription: "",
@@ -1395,12 +125,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   driverClassesBySeries = signal<Map<Id<"series">, any[]>>(new Map());
   private driverClassesSubscriptions: Map<Id<"series">, () => void> = new Map();
 
-  thresholds: Array<{
-    id?: string;
-    threshold: number;
-    requiresReview: boolean;
-    selectedDriverClasses: string[];
-  }> = [];
+  thresholds: PenaltyThresholdForm[] = [];
 
   selectedClassCount = computed(
     () => this.selectedDriverClasses().filter((opt) => opt.selected).length,
@@ -1408,6 +133,10 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
 
   selectedClasses = computed(() =>
     this.selectedDriverClasses().filter((opt) => opt.selected),
+  );
+
+  copySourceSeriesOptions = computed(() =>
+    this.series().filter((series) => series._id !== this.copyTargetSeries?._id),
   );
 
   timezoneDisplay = computed(() => {
@@ -1422,6 +151,11 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   private unsubscribes: (() => void)[] = [];
   importing = signal(false);
   importResult = signal<{ created: number; skipped: number } | null>(null);
+  copyLoading = signal(false);
+  copyPreview = signal<SeriesCopyPreview | null>(null);
+  copyResult = signal<SeriesCopyResult | null>(null);
+  copyTargetSeries: Series | null = null;
+  copySourceSeriesId: Id<"series"> | "" = "";
 
   scheduledImportStatuses = signal<Map<Id<"series">, ScheduledImportStatus>>(new Map());
   showScheduleModal = false;
@@ -1432,15 +166,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   };
   scheduleSaving = signal(false);
 
-  DAYS_OF_WEEK = [
-    { value: 0, label: "Sun", fullLabel: "Sunday" },
-    { value: 1, label: "Mon", fullLabel: "Monday" },
-    { value: 2, label: "Tue", fullLabel: "Tuesday" },
-    { value: 3, label: "Wed", fullLabel: "Wednesday" },
-    { value: 4, label: "Thu", fullLabel: "Thursday" },
-    { value: 5, label: "Fri", fullLabel: "Friday" },
-    { value: 6, label: "Sat", fullLabel: "Saturday" },
-  ];
+  readonly DAYS_OF_WEEK = DAYS_OF_WEEK;
 
   ngOnInit(): void {
     this.loadSeries();
@@ -1456,12 +182,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     const seriesQuery = this.convex.createReactiveQuery(
       this.convex.api.series.list,
       {},
-    );
-    this.unsubscribes.push(seriesQuery.unsubscribe);
-
-    const checkSeries = setInterval(() => {
-      const data = seriesQuery.data();
-      if (data !== undefined) {
+      (data) => {
         this.series.set(data);
         this.loading.set(false);
 
@@ -1470,41 +191,30 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
           this.subscribeToScheduledImportStatus(s._id);
         });
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkSeries));
+    );
+    this.unsubscribes.push(seriesQuery.unsubscribe);
   }
 
   private subscribeToScheduledImportStatus(seriesId: Id<"series">): void {
     const query = this.convex.createReactiveQuery(
       (this.convex.api as any).scheduledImports.getScheduleStatus,
       { seriesId },
-    );
-    this.unsubscribes.push(query.unsubscribe);
-
-    const checkData = setInterval(() => {
-      const data = query.data();
-      if (data !== undefined) {
+      (data) => {
         this.scheduledImportStatuses.update((map) => {
           const newMap = new Map(map);
           newMap.set(seriesId, data);
           return newMap;
         });
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkData));
+    );
+    this.unsubscribes.push(query.unsubscribe);
   }
 
   private loadPenalties(): void {
     const penaltiesQuery = this.convex.createReactiveQuery(
       this.convex.api.penalties.list,
       {},
-    );
-    this.unsubscribes.push(penaltiesQuery.unsubscribe);
-
-    const checkPenalties = setInterval(() => {
-      const data = penaltiesQuery.data();
-      if (data !== undefined) {
-        // Filter out penalties with null series (shouldn't happen but TypeScript requires it)
+      (data) => {
         const validPenalties = data
           .filter((p: any) => p.series !== null)
           .map((p: any) => ({
@@ -1513,32 +223,43 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
           }));
         this.penalties.set(validPenalties);
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkPenalties));
+    );
+    this.unsubscribes.push(penaltiesQuery.unsubscribe);
   }
 
   private loadSeriesPenalties(): void {
     const seriesPenaltiesQuery = this.convex.createReactiveQuery(
       this.convex.api.seriesPenalties.list,
       {},
-    );
-    this.unsubscribes.push(seriesPenaltiesQuery.unsubscribe);
-
-    const checkSeriesPenalties = setInterval(() => {
-      const data = seriesPenaltiesQuery.data();
-      if (data !== undefined) {
+      (data) => {
         const validSeriesPenalties = data.map((sp: any) => ({
           ...sp,
           series: sp.series || undefined,
         }));
         this.seriesPenalties.set(validSeriesPenalties);
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkSeriesPenalties));
+    );
+    this.unsubscribes.push(seriesPenaltiesQuery.unsubscribe);
   }
 
   getSeriesPenalties(seriesId: Id<"series">): Penalty[] {
     return this.penalties().filter((p) => p.seriesId === seriesId);
+  }
+
+  isSeriesExpanded(seriesId: Id<"series">): boolean {
+    return this.expandedSeriesIds().has(seriesId);
+  }
+
+  toggleSeriesExpanded(seriesId: Id<"series">): void {
+    this.expandedSeriesIds.update((expandedSeriesIds) => {
+      const next = new Set(expandedSeriesIds);
+      if (next.has(seriesId)) {
+        next.delete(seriesId);
+      } else {
+        next.add(seriesId);
+      }
+      return next;
+    });
   }
 
   editSeries(series: Series): void {
@@ -1550,6 +271,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       reportingOpenTime: this.utcToLocalTime(series.reportingOpenTime || ""),
       reportingCloseDuration: series.reportingCloseDuration || 0,
       isReportingLocked: series.isReportingLocked || false,
+      requireVideoEvidence: series.requireVideoEvidence || false,
       isActive: series.isActive !== false,
       seriesPenaltyNotes: series.seriesPenaltyNotes || "",
     };
@@ -1564,6 +286,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     if (this.editingSeriesId) {
       await this.convex.mutation(this.convex.api.series.update, {
         id: this.editingSeriesId,
+        currentUserId: this.authService.requireUserId(),
         name: this.seriesForm.name,
         description: this.seriesForm.description || undefined,
         simgridLink: this.seriesForm.simgridLink || undefined,
@@ -1571,11 +294,13 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
         reportingCloseDuration:
           this.seriesForm.reportingCloseDuration || undefined,
         isReportingLocked: this.seriesForm.isReportingLocked,
+        requireVideoEvidence: this.seriesForm.requireVideoEvidence,
         isActive: this.seriesForm.isActive,
         seriesPenaltyNotes: this.seriesForm.seriesPenaltyNotes || undefined,
       });
     } else {
       await this.convex.mutation(this.convex.api.series.create, {
+        currentUserId: this.authService.requireUserId(),
         name: this.seriesForm.name,
         description: this.seriesForm.description || undefined,
         simgridLink: this.seriesForm.simgridLink || undefined,
@@ -1583,6 +308,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
         reportingCloseDuration:
           this.seriesForm.reportingCloseDuration || undefined,
         isReportingLocked: this.seriesForm.isReportingLocked,
+        requireVideoEvidence: this.seriesForm.requireVideoEvidence,
         isActive: this.seriesForm.isActive,
         seriesPenaltyNotes: this.seriesForm.seriesPenaltyNotes || undefined,
       });
@@ -1599,6 +325,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       try {
         await this.convex.mutation(this.convex.api.series.remove, {
           id: seriesId,
+          currentUserId: this.authService.requireUserId(),
         });
       } catch (error: any) {
         alert(error.message);
@@ -1616,6 +343,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       reportingOpenTime: "",
       reportingCloseDuration: 0,
       isReportingLocked: false,
+      requireVideoEvidence: false,
       isActive: true,
       seriesPenaltyNotes: "",
     };
@@ -1655,6 +383,8 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       selfReportReduction: penalty.selfReportReduction ?? 0,
       timePenaltyLap1: penalty.timePenaltyLap1,
       licensePoints: penalty.licensePoints,
+      selfReportLicensePointReduction:
+        penalty.selfReportLicensePointReduction ?? 0,
       allowNoDriverAtFault: penalty.allowNoDriverAtFault ?? false,
     };
     this.showPenaltyModal = true;
@@ -1664,22 +394,28 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     if (this.editingPenaltyId) {
       await this.convex.mutation(this.convex.api.penalties.update, {
         id: this.editingPenaltyId,
+        currentUserId: this.authService.requireUserId(),
         name: this.penaltyForm.name,
         timePenalty: this.penaltyForm.timePenalty,
         selfReportReduction: this.penaltyForm.selfReportReduction,
         timePenaltyLap1: this.penaltyForm.timePenaltyLap1,
         licensePoints: this.penaltyForm.licensePoints,
+        selfReportLicensePointReduction:
+          this.penaltyForm.selfReportLicensePointReduction,
         allowNoDriverAtFault: this.penaltyForm.allowNoDriverAtFault,
       });
     } else {
       if (!this.penaltyForm.seriesId) return;
       await this.convex.mutation(this.convex.api.penalties.create, {
+        currentUserId: this.authService.requireUserId(),
         seriesId: this.penaltyForm.seriesId as Id<"series">,
         name: this.penaltyForm.name,
         timePenalty: this.penaltyForm.timePenalty,
         selfReportReduction: this.penaltyForm.selfReportReduction,
         timePenaltyLap1: this.penaltyForm.timePenaltyLap1,
         licensePoints: this.penaltyForm.licensePoints,
+        selfReportLicensePointReduction:
+          this.penaltyForm.selfReportLicensePointReduction,
         allowNoDriverAtFault: this.penaltyForm.allowNoDriverAtFault,
       });
     }
@@ -1690,6 +426,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     if (confirm("Are you sure you want to delete this penalty?")) {
       await this.convex.mutation(this.convex.api.penalties.remove, {
         id: penaltyId,
+        currentUserId: this.authService.requireUserId(),
       });
     }
   }
@@ -1704,6 +441,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       selfReportReduction: 0,
       timePenaltyLap1: 0,
       licensePoints: 0,
+      selfReportLicensePointReduction: 0,
       allowNoDriverAtFault: false,
     };
   }
@@ -1774,36 +512,30 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   }
 
   addThreshold(): void {
-    this.thresholds.push({
-      id: `new-${Date.now()}`,
-      threshold: 0,
-      requiresReview: false,
-      selectedDriverClasses: [],
-    });
+    this.thresholds = [
+      ...this.thresholds,
+      {
+        id: `new-${Date.now()}`,
+        threshold: 0,
+        requiresReview: false,
+        selectedDriverClasses: [],
+      },
+    ];
   }
 
   removeThreshold(id: string): void {
     this.thresholds = this.thresholds.filter((t) => t.id !== id);
   }
 
-  getDriverClassOptions(selectedClasses: string[]): MultiSelectOption[] {
-    return this.availableDriverClasses().map((dc: any) => ({
-      value: typeof dc._id === "string" ? dc._id : String(dc._id),
-      label: String(dc.className || "Unknown"),
-      selected: selectedClasses.includes(
-        typeof dc._id === "string" ? dc._id : String(dc._id),
-      ),
-    }));
-  }
-
   onThresholdClassesChange(
     thresholdId: string,
     selectedValues: string[],
   ): void {
-    const threshold = this.thresholds.find((t) => t.id === thresholdId);
-    if (threshold) {
-      threshold.selectedDriverClasses = selectedValues;
-    }
+    this.thresholds = this.thresholds.map((threshold) =>
+      threshold.id === thresholdId
+        ? { ...threshold, selectedDriverClasses: [...selectedValues] }
+        : threshold,
+    );
   }
 
   async saveSeriesPenalty(): Promise<void> {
@@ -1822,6 +554,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       if (this.editingSeriesPenaltyId) {
         await this.convex.mutation(this.convex.api.seriesPenalties.update, {
           id: this.editingSeriesPenaltyId,
+          currentUserId: this.authService.requireUserId(),
           penaltyName: this.seriesPenaltyForm.penaltyName,
           penaltyDescription:
             this.seriesPenaltyForm.penaltyDescription || undefined,
@@ -1837,6 +570,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
             this.convex.api.seriesPenaltyThresholds.remove,
             {
               id: existing._id,
+              currentUserId: this.authService.requireUserId(),
             },
           );
         }
@@ -1845,6 +579,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
           await this.convex.mutation(
             this.convex.api.seriesPenaltyThresholds.create,
             {
+              currentUserId: this.authService.requireUserId(),
               seriesPenaltyId: this.editingSeriesPenaltyId,
               threshold: threshold.threshold,
               requiresReview: threshold.requiresReview,
@@ -1858,6 +593,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
         const seriesPenaltyId = await this.convex.mutation(
           this.convex.api.seriesPenalties.create,
           {
+            currentUserId: this.authService.requireUserId(),
             seriesId: this.seriesPenaltyForm.seriesId as Id<"series">,
             penaltyName: this.seriesPenaltyForm.penaltyName,
             penaltyDescription:
@@ -1869,6 +605,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
           await this.convex.mutation(
             this.convex.api.seriesPenaltyThresholds.create,
             {
+              currentUserId: this.authService.requireUserId(),
               seriesPenaltyId,
               threshold: threshold.threshold,
               requiresReview: threshold.requiresReview,
@@ -1900,12 +637,14 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
             this.convex.api.seriesPenaltyThresholds.remove,
             {
               id: threshold._id,
+              currentUserId: this.authService.requireUserId(),
             },
           );
         }
 
         await this.convex.mutation(this.convex.api.seriesPenalties.remove, {
           id: seriesPenaltyId,
+          currentUserId: this.authService.requireUserId(),
         });
       } catch (error: any) {
         alert(`Failed to delete series penalty: ${error.message}`);
@@ -1925,6 +664,74 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     this.availableDriverClasses.set([]);
   }
 
+  openCopySeriesModal(targetSeries: Series): void {
+    this.copyTargetSeries = targetSeries;
+    this.copySourceSeriesId = "";
+    this.copyPreview.set(null);
+    this.copyResult.set(null);
+    this.showCopySeriesModal = true;
+  }
+
+  closeCopySeriesModal(): void {
+    this.showCopySeriesModal = false;
+    this.copyTargetSeries = null;
+    this.copySourceSeriesId = "";
+    this.copyPreview.set(null);
+    this.copyResult.set(null);
+    this.copyLoading.set(false);
+  }
+
+  async previewCopySeries(): Promise<void> {
+    if (!this.copyTargetSeries || !this.copySourceSeriesId) return;
+
+    this.copyLoading.set(true);
+    this.copyResult.set(null);
+
+    try {
+      const preview = await this.convex.query(
+        (this.convex.api as any).seriesCopy.preview,
+        {
+          currentUserId: this.authService.requireUserId(),
+          sourceSeriesId: this.copySourceSeriesId,
+          targetSeriesId: this.copyTargetSeries._id,
+        },
+      );
+      this.copyPreview.set(preview);
+    } catch (error: any) {
+      alert(`Failed to preview copy: ${error.message}`);
+    } finally {
+      this.copyLoading.set(false);
+    }
+  }
+
+  async executeCopySeries(): Promise<void> {
+    if (!this.copyTargetSeries || !this.copySourceSeriesId || !this.copyPreview()) {
+      return;
+    }
+
+    this.copyLoading.set(true);
+
+    try {
+      const result = await this.convex.mutation(
+        (this.convex.api as any).seriesCopy.execute,
+        {
+          currentUserId: this.authService.requireUserId(),
+          sourceSeriesId: this.copySourceSeriesId,
+          targetSeriesId: this.copyTargetSeries._id,
+        },
+      );
+      this.copyResult.set(result);
+      alert(
+        `Copied ${result.penaltiesCreated} penalties, ${result.seriesPenaltiesCreated} series penalties, ${result.thresholdsCreated} thresholds, and ${result.sessionsCreated} sessions.`,
+      );
+      this.closeCopySeriesModal();
+    } catch (error: any) {
+      alert(`Failed to copy series configuration: ${error.message}`);
+    } finally {
+      this.copyLoading.set(false);
+    }
+  }
+
   async importEvents(seriesId: Id<"series">): Promise<void> {
     this.importing.set(true);
     this.importResult.set(null);
@@ -1932,7 +739,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     try {
       const result = await this.convex.action(
         this.convex.api.events.importFromSimGrid,
-        { seriesId },
+        { seriesId, currentUserId: this.authService.requireUserId() },
       );
       this.importResult.set(result);
 
@@ -1974,6 +781,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       const result = await this.convex.action(
         (this.convex.api as any).actions.importDriversFromSimGrid,
         {
+          currentUserId: this.authService.requireUserId(),
           championshipId: seriesId,
           simgridChampionshipId: championshipId,
         },
@@ -2014,35 +822,9 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     return this.scheduledImportStatuses().get(seriesId);
   }
 
-  formatNextRun(timestamp: number | null): string {
-    if (!timestamp) return "Not scheduled";
-    const date = new Date(timestamp);
-    return date.toLocaleDateString("en-US", {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-    });
-  }
+  readonly formatSeriesDateRange = formatSeriesDateRange;
 
-  formatSeriesDateRange(startDate: number | null, endDate: number | null): string {
-    if (!startDate || !endDate) return "No events";
-    const start = new Date(startDate);
-    const end = new Date(endDate);
-    const options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" };
-    return `${start.toLocaleDateString("en-US", options)} - ${end.toLocaleDateString("en-US", options)}`;
-  }
-
-  formatDaysOfWeek(days: number[]): string {
-    if (days.length === 0) return "None";
-    if (days.length === 7) return "Every day";
-    return days
-      .sort((a, b) => a - b)
-      .map((d) => this.DAYS_OF_WEEK[d].label)
-      .join(", ");
-  }
+  readonly formatDaysOfWeek = formatDaysOfWeek;
 
   isDaySelected(day: number): boolean {
     return this.scheduleForm.scheduledImportDays.includes(day);
@@ -2091,6 +873,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       await this.convex.mutation(
         (this.convex.api as any).scheduledImports.scheduleImport,
         {
+          currentUserId: this.authService.requireUserId(),
           seriesId: this.scheduleForm.seriesId,
           scheduledImportTime: utcTime,
           scheduledImportDays: this.scheduleForm.scheduledImportDays,
@@ -2113,7 +896,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     try {
       await this.convex.mutation(
         (this.convex.api as any).scheduledImports.cancelScheduledImport,
-        { seriesId },
+        { seriesId, currentUserId: this.authService.requireUserId() },
       );
     } catch (error: any) {
       alert(`Failed to cancel scheduled import: ${error.message}`);
@@ -2146,7 +929,6 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   }
 
   private subscribeToDriverClassesForSeries(seriesId: Id<"series">): void {
-    // Avoid duplicate subscriptions
     if (this.driverClassesSubscriptions.has(seriesId)) {
       return;
     }
@@ -2154,26 +936,19 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     const query = this.convex.createReactiveQuery(
       this.convex.api.driverClasses.getDriverClassesWithUsage,
       { seriesId },
-    );
-
-    const checkData = setInterval(() => {
-      const data = query.data();
-      if (data !== undefined) {
+      (data) => {
         this.driverClassesBySeries.update((map) => {
           const newMap = new Map(map);
           newMap.set(seriesId, data);
           return newMap;
         });
       }
-    }, 100);
+    );
 
-    // Store cleanup function
     this.driverClassesSubscriptions.set(seriesId, () => {
-      clearInterval(checkData);
       query.unsubscribe();
     });
     this.unsubscribes.push(() => {
-      clearInterval(checkData);
       query.unsubscribe();
     });
   }
@@ -2196,6 +971,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       await this.convex.mutation(
         this.convex.api.driverClasses.updateDisplayName,
         {
+          currentUserId: this.authService.requireUserId(),
           id: this.editingDriverClassId,
           displayName: this.editingDriverClassName.trim(),
         },

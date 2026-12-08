@@ -1,21 +1,19 @@
-"use node";
-
-import { internalAction } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { internalAction, type ActionCtx } from "./_generated/server";
 import { v } from "convex/values";
 import {
-  ChannelType,
-  Client,
-  GatewayIntentBits,
-  ThreadAutoArchiveDuration,
-  type ThreadChannel,
-} from "discord.js";
+  addThreadMember,
+  sendDiscordMessage,
+  type DiscordThread,
+  createPrivateThread,
+  fetchThreadIfAvailable,
+  closeThread,
+  toMention,
+  toDiscordTimestamp,
+} from "./discord";
+import { Id } from "./_generated/dataModel";
 
-const GET_MEETING_CONTEXT_FN = "raceBanReviews:getMeetingNotificationContext" as any;
-const GET_THREAD_CLOSE_CONTEXT_FN = "raceBanReviews:getMeetingThreadCloseContext" as any;
-const RECORD_MEETING_THREAD_RESULT_FN =
-  "raceBanReviews:recordMeetingThreadNotificationResult" as any;
-const RECORD_MEETING_REMINDER_RESULT_FN =
-  "raceBanReviews:recordMeetingReminderResult" as any;
+const getEnv = (key: string): string | undefined => process.env[key];
 
 type MeetingNotificationContext = {
   reviewId: string;
@@ -38,32 +36,12 @@ type MeetingThreadCloseContext = {
   status: "open" | "scheduled" | "completed";
 };
 
-const stepError = (
-  step: string,
-  error: unknown,
-  meta?: Record<string, unknown>,
-) => {
-  const base = toErrorMessage(error, "Unknown error");
-  const metaText = meta ? ` | meta=${JSON.stringify(meta)}` : "";
-  return new Error(`[${step}] ${base}${metaText}`);
-};
-
-const getEnvOrThrow = (key: string) => {
-  const value = process.env[key];
-  if (!value) {
-    throw new Error(`${key} is not configured.`);
-  }
-  return value;
-};
-
 const toErrorMessage = (error: unknown, fallback: string) => {
   if (error instanceof Error && error.message) {
     return error.message;
   }
   return fallback;
 };
-
-const toMention = (discordId: string) => `<@${discordId}>`;
 
 const buildParticipantMentions = (context: MeetingNotificationContext) => {
   if (!context.requesterDiscordId || !context.schedulerDiscordId) {
@@ -79,9 +57,6 @@ const buildThreadName = (context: MeetingNotificationContext) => {
   return raw.length > 100 ? raw.slice(0, 100) : raw;
 };
 
-const toDiscordTimestamp = (timestampMs: number, style: "F" | "t" | "R") =>
-  `<t:${Math.floor(timestampMs / 1000)}:${style}>`;
-
 const formatDiscordMeetingWindow = (context: MeetingNotificationContext) => {
   const startLong = toDiscordTimestamp(context.selectedMeetingStartAt, "F");
   const startRelative = toDiscordTimestamp(context.selectedMeetingStartAt, "R");
@@ -93,98 +68,17 @@ const formatDiscordMeetingWindow = (context: MeetingNotificationContext) => {
   return `${startLong} - ${endShort} (${startRelative})`;
 };
 
-const withDiscordClient = async <T>(
-  callback: (client: Client) => Promise<T>,
-) => {
-  const token = getEnvOrThrow("DISCORD_BOT_TOKEN");
-  const client = new Client({
-    intents: [GatewayIntentBits.Guilds],
-  });
-  console.info("[RaceReviewDiscord] Logging in Discord bot client.");
-  await client.login(token);
-  console.info("[RaceReviewDiscord] Discord bot login succeeded.", {
-    botUserId: client.user?.id ?? null,
-  });
-  try {
-    return await callback(client);
-  } finally {
-    client.destroy();
-  }
-};
-
-const fetchThreadIfAvailable = async (
-  client: Client,
-  threadId: string | null,
-): Promise<ThreadChannel | null> => {
-  if (!threadId) {
-    return null;
-  }
-  const channel = await client.channels.fetch(threadId).catch(() => null);
-  if (!channel || !channel.isThread()) {
-    return null;
-  }
-  return channel;
-};
-
 const createMeetingThread = async (
-  client: Client,
   context: MeetingNotificationContext,
   openingMessage: string,
-): Promise<ThreadChannel> => {
-  const parentChannelId = getEnvOrThrow("DISCORD_RACE_REVIEW_CHANNEL_ID");
-  console.info("[RaceReviewDiscord] Fetching parent channel.", {
-    parentChannelId,
-    reviewId: context.reviewId,
-  });
-  const parentChannel = await client.channels.fetch(parentChannelId).catch((error) => {
-    throw stepError("fetch_parent_channel", error, {
-      parentChannelId,
-      reviewId: context.reviewId,
-    });
-  });
-
-  if (!parentChannel) {
-    throw new Error("Configured Discord race review channel was not found.");
+  onThreadCreated?: (threadId: string) => void,
+): Promise<DiscordThread> => {
+  const parentChannelId = getEnv("DISCORD_RACE_REVIEW_CHANNEL_ID");
+  if (!parentChannelId) {
+    throw new Error("DISCORD_RACE_REVIEW_CHANNEL_ID is not configured.");
   }
 
   const threadName = buildThreadName(context);
-  console.info("[RaceReviewDiscord] Creating meeting thread.", {
-    parentChannelId,
-    parentChannelType: parentChannel.type,
-    threadName,
-    requesterDiscordId: context.requesterDiscordId,
-    schedulerDiscordId: context.schedulerDiscordId,
-  });
-
-  if (parentChannel.type !== ChannelType.GuildText) {
-    throw stepError(
-      "invalid_parent_channel_type",
-      new Error(
-        "DISCORD_RACE_REVIEW_CHANNEL_ID must reference a Discord text channel that supports private threads.",
-      ),
-      {
-        parentChannelId,
-        parentChannelType: parentChannel.type,
-        reviewId: context.reviewId,
-      },
-    );
-  }
-
-  const thread = await parentChannel.threads
-    .create({
-      name: threadName,
-      autoArchiveDuration: ThreadAutoArchiveDuration.OneDay,
-      type: ChannelType.PrivateThread,
-      invitable: false,
-      reason: "Race review meeting scheduled",
-    })
-    .catch((error) => {
-      throw stepError("create_private_thread", error, {
-        parentChannelId,
-        threadName,
-        reviewId: context.reviewId,
-      });
-    });
 
   if (!context.requesterDiscordId || !context.schedulerDiscordId) {
     throw new Error(
@@ -192,52 +86,53 @@ const createMeetingThread = async (
     );
   }
 
-  await thread.members.add(context.requesterDiscordId).catch((error) => {
-    throw stepError("add_requester_to_thread", error, {
-      threadId: thread.id,
-      requesterDiscordId: context.requesterDiscordId,
-    });
-  });
+  const participants = [context.requesterDiscordId];
   if (context.schedulerDiscordId !== context.requesterDiscordId) {
-    await thread.members.add(context.schedulerDiscordId).catch((error) => {
-      throw stepError("add_scheduler_to_thread", error, {
-        threadId: thread.id,
-        schedulerDiscordId: context.schedulerDiscordId,
-      });
-    });
+    participants.push(context.schedulerDiscordId);
   }
-  await thread.send({ content: openingMessage }).catch((error) => {
-    throw stepError("send_opening_message", error, {
-      threadId: thread.id,
-    });
+
+  const thread = await createPrivateThread({
+    name: threadName,
+    parentChannelId,
+    participantDiscordIds: participants,
+    reason: "Race review meeting scheduled",
+    onThreadCreated: (created) => onThreadCreated?.(created.id),
   });
+
+  await sendDiscordMessage(thread.id, openingMessage, participants);
   return thread;
 };
 
 const ensureMeetingThread = async (
-  client: Client,
   context: MeetingNotificationContext,
   openingMessage: string,
+  onThreadCreated?: (threadId: string) => void,
 ) => {
-  const existingThread = await fetchThreadIfAvailable(client, context.meetingThreadId);
+  const existingThread = await fetchThreadIfAvailable(context.meetingThreadId);
   if (existingThread) {
-    console.info("[RaceReviewDiscord] Reusing existing thread.", {
-      threadId: existingThread.id,
-      reviewId: context.reviewId,
-    });
+    const participants = Array.from(
+      new Set(
+        [context.requesterDiscordId, context.schedulerDiscordId].filter(
+          (id): id is string => Boolean(id),
+        ),
+      ),
+    );
+    for (const discordId of participants) {
+      await addThreadMember(existingThread.id, discordId);
+    }
     return { thread: existingThread, created: false };
   }
 
-  const createdThread = await createMeetingThread(client, context, openingMessage);
+  const createdThread = await createMeetingThread(context, openingMessage, onThreadCreated);
   return { thread: createdThread, created: true };
 };
 
 const loadContext = async (
-  ctx: any,
-  id: string,
+  ctx: ActionCtx,
+  id: Id<"raceBanReviews">,
   expectedMeetingStartAt: number,
 ): Promise<MeetingNotificationContext | null> => {
-  const context = await ctx.runQuery(GET_MEETING_CONTEXT_FN, {
+  const context = await ctx.runQuery(internal.raceBanReviews.getMeetingNotificationContext, {
     id,
   });
   if (!context || context.selectedMeetingStartAt !== expectedMeetingStartAt) {
@@ -247,10 +142,10 @@ const loadContext = async (
 };
 
 const loadCloseContext = async (
-  ctx: any,
-  id: string,
+  ctx: ActionCtx,
+  id: Id<"raceBanReviews">,
 ): Promise<MeetingThreadCloseContext | null> => {
-  const context = await ctx.runQuery(GET_THREAD_CLOSE_CONTEXT_FN, { id });
+  const context = await ctx.runQuery(internal.raceBanReviews.getMeetingThreadCloseContext, { id });
   if (!context || context.status !== "completed") {
     return null;
   }
@@ -265,16 +160,8 @@ export const createOrUpdateMeetingThreadPost = internalAction({
   handler: async (ctx, args) => {
     let threadId: string | undefined;
     try {
-      console.info("[RaceReviewDiscord] createOrUpdateMeetingThreadPost started.", {
-        reviewId: args.id,
-        expectedMeetingStartAt: args.expectedMeetingStartAt,
-      });
       const context = await loadContext(ctx, args.id, args.expectedMeetingStartAt);
       if (!context) {
-        console.warn("[RaceReviewDiscord] createOrUpdateMeetingThreadPost skipped.", {
-          reviewId: args.id,
-          expectedMeetingStartAt: args.expectedMeetingStartAt,
-        });
         return { skipped: true };
       }
 
@@ -283,20 +170,14 @@ export const createOrUpdateMeetingThreadPost = internalAction({
       const content =
         `${mentions} Meeting accepted. ${context.schedulerName} will meet with ${context.requesterName} at ${meetingTime}.`;
 
-      threadId = await withDiscordClient(async (client) => {
-        const { thread, created } = await ensureMeetingThread(client, context, content);
-        if (!created) {
-          await thread.send({ content }).catch((error) => {
-            throw stepError("send_thread_update_message", error, {
-              threadId: thread.id,
-              reviewId: args.id,
-            });
-          });
-        }
-        return thread.id;
+      const participants = [context.requesterDiscordId!, context.schedulerDiscordId!];
+      const { thread, created } = await ensureMeetingThread(context, content, (id) => {
+        threadId = id;
       });
+      threadId = thread.id;
+      if (!created) await sendDiscordMessage(threadId, content, participants);
 
-      await ctx.runMutation(RECORD_MEETING_THREAD_RESULT_FN, {
+      await ctx.runMutation(internal.raceBanReviews.recordMeetingThreadNotificationResult, {
         id: args.id,
         expectedMeetingStartAt: args.expectedMeetingStartAt,
         sent: true,
@@ -309,14 +190,8 @@ export const createOrUpdateMeetingThreadPost = internalAction({
         error,
         "Failed to create race review meeting notification thread.",
       );
-      console.error("[RaceReviewDiscord] createOrUpdateMeetingThreadPost failed.", {
-        reviewId: args.id,
-        expectedMeetingStartAt: args.expectedMeetingStartAt,
-        threadId: threadId ?? null,
-        error: message,
-      });
 
-      await ctx.runMutation(RECORD_MEETING_THREAD_RESULT_FN, {
+      await ctx.runMutation(internal.raceBanReviews.recordMeetingThreadNotificationResult, {
         id: args.id,
         expectedMeetingStartAt: args.expectedMeetingStartAt,
         sent: false,
@@ -335,62 +210,14 @@ export const closeMeetingThread = internalAction({
   },
   handler: async (ctx, args) => {
     try {
-      console.info("[RaceReviewDiscord] closeMeetingThread started.", {
-        reviewId: args.id,
-      });
-
       const context = await loadCloseContext(ctx, args.id);
       if (!context || !context.meetingThreadId) {
-        console.info("[RaceReviewDiscord] closeMeetingThread skipped.", {
-          reviewId: args.id,
-          reason: !context ? "missing_or_not_completed" : "missing_thread_id",
-        });
         return { skipped: true };
       }
 
-      const result = await withDiscordClient(async (client) => {
-        const thread = await fetchThreadIfAvailable(client, context.meetingThreadId);
-        if (!thread) {
-          return { skipped: true as const, reason: "thread_not_found" };
-        }
-
-        if (!thread.archived) {
-          await thread.setArchived(true, "Race review completed").catch((error) => {
-            throw stepError("archive_meeting_thread", error, {
-              reviewId: args.id,
-              threadId: context.meetingThreadId,
-            });
-          });
-        }
-
-        if (typeof thread.setLocked === "function" && !thread.locked) {
-          await thread.setLocked(true, "Race review completed").catch((error) => {
-            throw stepError("lock_meeting_thread", error, {
-              reviewId: args.id,
-              threadId: context.meetingThreadId,
-            });
-          });
-        }
-
-        return {
-          closed: true as const,
-          threadId: thread.id,
-          archived: true,
-          locked: true,
-        };
-      });
-
-      console.info("[RaceReviewDiscord] closeMeetingThread completed.", {
-        reviewId: args.id,
-        ...result,
-      });
-      return result;
+      return await closeThread(context.meetingThreadId, "Race review completed");
     } catch (error: unknown) {
       const message = toErrorMessage(error, "Failed to close race review meeting thread.");
-      console.error("[RaceReviewDiscord] closeMeetingThread failed.", {
-        reviewId: args.id,
-        error: message,
-      });
       return { sent: false, error: message };
     }
   },
@@ -404,16 +231,8 @@ export const sendMeetingReminder = internalAction({
   handler: async (ctx, args) => {
     let threadId: string | undefined;
     try {
-      console.info("[RaceReviewDiscord] sendMeetingReminder started.", {
-        reviewId: args.id,
-        expectedMeetingStartAt: args.expectedMeetingStartAt,
-      });
       const context = await loadContext(ctx, args.id, args.expectedMeetingStartAt);
       if (!context) {
-        console.warn("[RaceReviewDiscord] sendMeetingReminder skipped.", {
-          reviewId: args.id,
-          expectedMeetingStartAt: args.expectedMeetingStartAt,
-        });
         return { skipped: true };
       }
 
@@ -425,22 +244,18 @@ export const sendMeetingReminder = internalAction({
       const reminderMessage =
         `${mentions} Reminder: your race review meeting ${startsSoonText} at ${meetingTime}.`;
 
-      threadId = await withDiscordClient(async (client) => {
-        const { thread } = await ensureMeetingThread(
-          client,
-          context,
-          `${mentions} Race review meeting thread created for ${meetingTime}.`,
-        );
-        await thread.send({ content: reminderMessage }).catch((error) => {
-          throw stepError("send_reminder_message", error, {
-            threadId: thread.id,
-            reviewId: args.id,
-          });
-        });
-        return thread.id;
-      });
+      const participants = [context.requesterDiscordId!, context.schedulerDiscordId!];
+      const { thread } = await ensureMeetingThread(
+        context,
+        `${mentions} Race review meeting thread created for ${meetingTime}.`,
+        (id) => {
+          threadId = id;
+        },
+      );
+      threadId = thread.id;
+      await sendDiscordMessage(threadId, reminderMessage, participants);
 
-      await ctx.runMutation(RECORD_MEETING_REMINDER_RESULT_FN, {
+      await ctx.runMutation(internal.raceBanReviews.recordMeetingReminderResult, {
         id: args.id,
         expectedMeetingStartAt: args.expectedMeetingStartAt,
         sent: true,
@@ -450,14 +265,8 @@ export const sendMeetingReminder = internalAction({
       return { sent: true, threadId };
     } catch (error: unknown) {
       const message = toErrorMessage(error, "Failed to send race review reminder.");
-      console.error("[RaceReviewDiscord] sendMeetingReminder failed.", {
-        reviewId: args.id,
-        expectedMeetingStartAt: args.expectedMeetingStartAt,
-        threadId: threadId ?? null,
-        error: message,
-      });
 
-      await ctx.runMutation(RECORD_MEETING_REMINDER_RESULT_FN, {
+      await ctx.runMutation(internal.raceBanReviews.recordMeetingReminderResult, {
         id: args.id,
         expectedMeetingStartAt: args.expectedMeetingStartAt,
         sent: false,

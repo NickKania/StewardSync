@@ -10,6 +10,25 @@ import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { TruncateTextComponent } from "@shared/components/truncate-text/truncate-text.component";
 import { DateFormatPipe } from "@shared/pipes/date-format.pipe";
 import { Id } from "@convex/_generated/dataModel";
+import { Penalty } from "@app/core/models";
+import { getEffectiveLicensePoints } from "@core/utils/penalties";
+import {
+  getLatestEventDate,
+  getSeriesCreatedTimestamp,
+  SortableSeriesGroup,
+  sortDriverDashboardSeriesGroups,
+} from "./driver-dashboard.utils";
+
+interface DriverDashboardSeriesGroup extends SortableSeriesGroup {
+  seriesKey: string;
+  seriesId: Id<"series"> | null;
+  driverIds: Id<"drivers">[];
+  loadingSeriesPenalties: boolean;
+  loadingIndividualPenalties: boolean;
+  seriesPenalties: any[];
+  pendingReviewPenalties: any[];
+  individualPenalties: any[];
+}
 
 @Component({
   selector: "app-driver-dashboard",
@@ -110,18 +129,18 @@ import { Id } from "@convex/_generated/dataModel";
                       <div
                         class="rounded-lg border p-4"
                         [ngClass]="{
-                          'border-red-200 bg-red-50 dark:border-red-900/40 dark:bg-red-950/20':
+                          'border-danger-border bg-danger-bg':
                             !penalty.raceBanReviewId,
-                          'border-yellow-200 bg-yellow-50 dark:border-yellow-900/40 dark:bg-yellow-950/20':
+                          'border-warning-border bg-warning-bg':
                             penalty.raceBanReviewId,
                         }"
                       >
                         <p
                           class="text-sm"
                           [ngClass]="{
-                            'text-red-800 dark:text-red-200':
+                            'text-danger-text':
                               !penalty.raceBanReviewId,
-                            'text-yellow-800 dark:text-yellow-200':
+                            'text-warning-text':
                               penalty.raceBanReviewId,
                           }"
                         >
@@ -134,9 +153,9 @@ import { Id } from "@convex/_generated/dataModel";
                           [routerLink]="['/race-reviews/request', penalty._id]"
                           class="mt-2 inline-flex text-sm font-medium"
                           [ngClass]="{
-                            'text-red-700 hover:text-red-900 dark:text-red-200 dark:hover:text-red-100':
+                            'text-danger hover:text-danger-hover':
                               !penalty.raceBanReviewId,
-                            'text-yellow-700 hover:text-yellow-900 dark:text-yellow-200 dark:hover:text-yellow-100':
+                            'text-warning hover:text-warning-hover':
                               penalty.raceBanReviewId,
                           }"
                         >
@@ -279,7 +298,12 @@ import { Id } from "@convex/_generated/dataModel";
                               {{ penalty.event?.trackName }}
                             </td>
                             <td class="py-3 text-gray-700 dark:text-gray-300">
-                              {{ penalty.race?.sessionName || (penalty.race?.raceNumber ? ("Race " + penalty.race?.raceNumber) : "Session") }}
+                              {{
+                                penalty.race?.sessionName ||
+                                  (penalty.race?.raceNumber
+                                    ? "Race " + penalty.race?.raceNumber
+                                    : "Session")
+                              }}
                             </td>
                             <td class="py-3 text-gray-700 dark:text-gray-300">
                               {{ penalty.lap }}
@@ -295,13 +319,22 @@ import { Id } from "@convex/_generated/dataModel";
                             <td class="py-3">
                               <app-badge variant="warning"
                                 >{{
-                                  penalty.appliedPenalty?.licensePoints
+                                  getLicensePoints(penalty)
                                 }}
                                 pts</app-badge
                               >
                             </td>
                             <td class="py-3 text-gray-700 dark:text-gray-300">
-                              {{ penalty.appliedPenalty?.timePenalty }}s
+                              <app-badge
+                                [variant]="
+                                  penalty.isSelfReport ? 'success' : 'default'
+                                "
+                              >
+                                {{ getTimePenalty(penalty) }}s
+                                @if (penalty.isSelfReport) {
+                                  (SR)
+                                }
+                              </app-badge>
                             </td>
                             <td class="py-3">
                               <app-truncate-text
@@ -332,7 +365,7 @@ export class DriverDashboardComponent implements OnInit, OnDestroy {
   authService = inject(AuthService);
 
   loading = signal(true);
-  seriesGroups = signal<any[]>([]);
+  seriesGroups = signal<DriverDashboardSeriesGroup[]>([]);
   private unsubscribes: (() => void)[] = [];
 
   ngOnInit(): void {
@@ -367,34 +400,55 @@ export class DriverDashboardComponent implements OnInit, OnDestroy {
       new Set(
         linkedDrivers
           .map((driver) => driver.championshipId)
-          .filter((seriesId) => seriesId),
+          .filter((seriesId): seriesId is Id<"series"> => Boolean(seriesId)),
       ),
     );
 
-    const seriesNameMap = new Map<string, string>();
+    const seriesMap = new Map<
+      Id<"series">,
+      { name: string; createdAt: number | null; lastEventDate: number | null }
+    >();
     await Promise.all(
       seriesIds.map(async (seriesId) => {
-        const series = await this.convex.query(this.convex.api.series.getById, {
-          id: seriesId,
-        });
+        const [series, events] = await Promise.all([
+          this.convex.query(this.convex.api.series.getById, {
+            id: seriesId,
+          }),
+          this.convex
+            .query(this.convex.api.events.getBySeriesId, {
+              seriesId,
+            })
+            .catch((error) => {
+              console.error(
+                `Failed to load events for series ${seriesId}:`,
+                error,
+              );
+              return null;
+            }),
+        ]);
 
         if (series) {
-          seriesNameMap.set(seriesId as string, series.name);
+          seriesMap.set(seriesId, {
+            name: series.name,
+            createdAt: getSeriesCreatedTimestamp(series),
+            lastEventDate: getLatestEventDate(events),
+          });
         }
       }),
     );
 
-    const groupsMap = new Map<string, any>();
+    const groupsMap = new Map<string, DriverDashboardSeriesGroup>();
     linkedDrivers.forEach((driver) => {
-      const seriesId = driver.championshipId ?? null;
+      const seriesId: Id<"series"> | null = driver.championshipId ?? null;
       const key = seriesId ? seriesId.toString() : "unknown";
       if (!groupsMap.has(key)) {
+        const seriesInfo = seriesId ? seriesMap.get(seriesId) : undefined;
         groupsMap.set(key, {
           seriesKey: key,
           seriesId,
-          seriesName: seriesId
-            ? seriesNameMap.get(seriesId as string) || "Unknown Series"
-            : "Unknown Series",
+          seriesName: seriesInfo?.name || "Unknown Series",
+          seriesLastEventDate: seriesInfo?.lastEventDate ?? null,
+          seriesCreatedAt: seriesInfo?.createdAt ?? null,
           driverIds: [],
           loadingSeriesPenalties: true,
           loadingIndividualPenalties: true,
@@ -404,11 +458,11 @@ export class DriverDashboardComponent implements OnInit, OnDestroy {
         });
       }
 
-      groupsMap.get(key).driverIds.push(driver._id);
+      groupsMap.get(key)!.driverIds.push(driver._id);
     });
 
-    const groups = Array.from(groupsMap.values()).sort((a, b) =>
-      a.seriesName.localeCompare(b.seriesName),
+    const groups = sortDriverDashboardSeriesGroups(
+      Array.from(groupsMap.values()),
     );
     this.seriesGroups.set(groups);
     this.loading.set(false);
@@ -423,7 +477,10 @@ export class DriverDashboardComponent implements OnInit, OnDestroy {
     );
   }
 
-  private updateSeriesGroup(seriesKey: string, updates: Partial<any>): void {
+  private updateSeriesGroup(
+    seriesKey: string,
+    updates: Partial<DriverDashboardSeriesGroup>,
+  ): void {
     this.seriesGroups.update((groups) =>
       groups.map((group) =>
         group.seriesKey === seriesKey ? { ...group, ...updates } : group,
@@ -431,7 +488,9 @@ export class DriverDashboardComponent implements OnInit, OnDestroy {
     );
   }
 
-  private async loadSeriesPenalties(group: any): Promise<void> {
+  private async loadSeriesPenalties(
+    group: DriverDashboardSeriesGroup,
+  ): Promise<void> {
     try {
       const penaltiesByDriver = await Promise.all(
         group.driverIds.map((driverId: Id<"drivers">) =>
@@ -468,7 +527,9 @@ export class DriverDashboardComponent implements OnInit, OnDestroy {
     }
   }
 
-  private async loadIndividualPenalties(group: any): Promise<void> {
+  private async loadIndividualPenalties(
+    group: DriverDashboardSeriesGroup,
+  ): Promise<void> {
     try {
       const penaltiesByDriver = await Promise.all(
         group.driverIds.map((driverId: Id<"drivers">) =>
@@ -499,6 +560,25 @@ export class DriverDashboardComponent implements OnInit, OnDestroy {
         loadingIndividualPenalties: false,
       });
     }
+  }
+
+  getTimePenalty(penalty: any): number {
+    let timePenalty =
+      penalty.lap === "1"
+        ? penalty.appliedPenalty.timePenaltyLap1
+        : penalty.appliedPenalty.timePenalty;
+    if (penalty.isSelfReport) {
+      timePenalty -= penalty.appliedPenalty.selfReportReduction;
+    }
+
+    return timePenalty;
+  }
+
+  getLicensePoints(penalty: any): number {
+    return getEffectiveLicensePoints(
+      penalty.appliedPenalty,
+      penalty.isSelfReport,
+    );
   }
 
   getPenaltyStatusLabel(penalty: any): string {

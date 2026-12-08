@@ -1,6 +1,9 @@
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
 import { v } from "convex/values";
-import { getCurrentUserRole } from "./lib/auth";
+import { Doc, Id } from "./_generated/dataModel";
+import { MutationCtx } from "./_generated/server";
+import { getCurrentUserRole, requireRole } from "./lib/auth";
 import { UserFacingError } from "./lib/errors";
 
 const STAFF_ROLES = new Set([
@@ -11,10 +14,6 @@ const STAFF_ROLES = new Set([
 const REVIEW_MANAGER_ROLES = new Set(["head_steward", "league_manager"]);
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const IMMEDIATE_REMINDER_DELAY_MS = 60 * 1000;
-const SEND_MEETING_REMINDER_FN = "raceBanReviewDiscord:sendMeetingReminder" as any;
-const CREATE_MEETING_THREAD_POST_FN =
-  "raceBanReviewDiscord:createOrUpdateMeetingThreadPost" as any;
-const CLOSE_MEETING_THREAD_FN = "raceBanReviewDiscord:closeMeetingThread" as any;
 
 const normalizeAvailabilityWindows = (
   availabilityWindows: Array<{ startAt: number; endAt: number }>,
@@ -49,6 +48,42 @@ const getLinkedReviewForPenalty = async (ctx: any, penalty: any) => {
       q.eq("driverSeriesPenaltyId", penalty._id),
     )
     .first();
+};
+
+const completeExistingReview = async (
+  ctx: MutationCtx,
+  request: Doc<"raceBanReviews">,
+  completedBy: Id<"users">,
+  manuallyCompleted: boolean,
+) => {
+  if (request.status === "completed") {
+    throw new UserFacingError("This race review is already completed.");
+  }
+
+  if (request.meetingReminderJobId) {
+    await ctx.scheduler.cancel(request.meetingReminderJobId);
+  }
+
+  const now = Date.now();
+  await ctx.db.patch(request._id, {
+    status: "completed",
+    completedBy,
+    completedAt: now,
+    manuallyCompleted,
+    meetingReminderJobId: undefined,
+    updatedAt: now,
+  });
+
+  const penalty = await ctx.db.get(request.driverSeriesPenaltyId);
+  if (penalty && penalty.raceBanReviewId !== request._id) {
+    await ctx.db.patch(penalty._id, { raceBanReviewId: request._id });
+  }
+
+  if (request.meetingThreadId) {
+    await ctx.scheduler.runAfter(0, internal.raceBanReviewDiscord.closeMeetingThread, { id: request._id });
+  }
+
+  return request._id;
 };
 
 const canManageReview = (role: string) => REVIEW_MANAGER_ROLES.has(role);
@@ -108,7 +143,7 @@ export const getDriverRequirement = query({
       driver: {
         _id: driver._id,
         driverName: driver.driverName,
-        driverNumber: driver.driverNumber,
+        driverNumber: driver.driverNumber ?? null,
       },
       penalty: {
         _id: seriesPenalty._id,
@@ -348,7 +383,7 @@ export const listOutstandingRequirements = query({
           reviewRequestId: linkedRequest?._id ?? null,
           seriesName: series.name,
           driverName,
-          driverNumber: driver.driverNumber,
+          driverNumber: driver.driverNumber ?? null,
           penaltyName: seriesPenalty.penaltyName,
           threshold: threshold.threshold,
           isServed: penalty.isServed,
@@ -391,7 +426,7 @@ export const getById = query({
     const [driver, requester, series, seriesPenalty, threshold, driverPenalty] =
       await Promise.all([
         ctx.db.get(request.driverId),
-        ctx.db.get(request.userId),
+        request.userId ? ctx.db.get(request.userId) : null,
         ctx.db.get(request.seriesId),
         ctx.db.get(request.seriesPenaltyId),
         ctx.db.get(request.seriesPenaltyThresholdId),
@@ -493,7 +528,7 @@ export const getMeetingNotificationContext = internalQuery({
 
     const [driver, requester, scheduler, series, seriesPenalty] = await Promise.all([
       ctx.db.get(request.driverId),
-      ctx.db.get(request.userId),
+      request.userId ? ctx.db.get(request.userId) : null,
       ctx.db.get(request.scheduledBy),
       ctx.db.get(request.seriesId),
       ctx.db.get(request.seriesPenaltyId),
@@ -504,7 +539,7 @@ export const getMeetingNotificationContext = internalQuery({
     }
 
     const driverLabel = driver
-      ? `${driver.driverName} #${driver.driverNumber}`
+      ? `${driver.driverName}${driver.driverNumber === undefined ? "" : ` #${driver.driverNumber}`}`
       : "Unknown Driver";
     const requesterName = requester.officialName || requester.name || "Requester";
     const schedulerName = scheduler.officialName || scheduler.name || "Steward";
@@ -591,7 +626,7 @@ export const scheduleMeeting = mutation({
       });
     }
 
-    await ctx.scheduler.runAfter(0, CREATE_MEETING_THREAD_POST_FN, {
+    await ctx.scheduler.runAfter(0, internal.raceBanReviewDiscord.createOrUpdateMeetingThreadPost, {
       id: args.id,
       expectedMeetingStartAt: args.selectedMeetingStartAt,
     });
@@ -599,11 +634,11 @@ export const scheduleMeeting = mutation({
     const reminderAt = args.selectedMeetingStartAt - ONE_HOUR_MS;
     const reminderJobId =
       reminderAt <= now
-        ? await ctx.scheduler.runAfter(IMMEDIATE_REMINDER_DELAY_MS, SEND_MEETING_REMINDER_FN, {
+        ? await ctx.scheduler.runAfter(IMMEDIATE_REMINDER_DELAY_MS, internal.raceBanReviewDiscord.sendMeetingReminder, {
             id: args.id,
             expectedMeetingStartAt: args.selectedMeetingStartAt,
           })
-        : await ctx.scheduler.runAt(reminderAt, SEND_MEETING_REMINDER_FN, {
+        : await ctx.scheduler.runAt(reminderAt, internal.raceBanReviewDiscord.sendMeetingReminder, {
             id: args.id,
             expectedMeetingStartAt: args.selectedMeetingStartAt,
           });
@@ -653,34 +688,71 @@ export const markCompleted = mutation({
       throw new UserFacingError("Race review request not found.");
     }
 
-    if (request.meetingReminderJobId) {
-      await ctx.scheduler.cancel(request.meetingReminderJobId);
-    }
-
-    await ctx.db.patch(args.id, {
-      status: "completed",
-      completedBy: args.completedBy,
-      completedAt: Date.now(),
-      meetingReminderJobId: undefined,
-      updatedAt: Date.now(),
-    });
-
-    const driverPenalty = await ctx.db.get(request.driverSeriesPenaltyId);
-    if (driverPenalty && driverPenalty.raceBanReviewId !== request._id) {
-      await ctx.db.patch(driverPenalty._id, {
-        raceBanReviewId: request._id,
-      });
-    }
-
-    await ctx.scheduler.runAfter(0, CLOSE_MEETING_THREAD_FN, {
-      id: args.id,
-    });
-
-    return args.id;
+    return await completeExistingReview(ctx, request, args.completedBy, false);
   },
 });
 
-export const recordNotificationResult = mutation({
+export const forceCompleteForPenalty = mutation({
+  args: {
+    currentUserId: v.id("users"),
+    driverSeriesPenaltyId: v.id("driverSeriesPenalties"),
+  },
+  handler: async (ctx, args) => {
+    await requireRole(ctx, args.currentUserId, ["league_manager"]);
+
+    const penalty = await ctx.db.get(args.driverSeriesPenaltyId);
+    if (!penalty) {
+      throw new UserFacingError("Penalty assignment not found.");
+    }
+
+    const [driver, threshold] = await Promise.all([
+      ctx.db.get(penalty.driverId),
+      ctx.db.get(penalty.seriesPenaltyThresholdId),
+    ]);
+    if (!driver || !threshold) {
+      throw new UserFacingError("Unable to load penalty details.");
+    }
+
+    const requiresReview = penalty.requiresReview ?? threshold.requiresReview ?? false;
+    if (!requiresReview) {
+      throw new UserFacingError("This penalty does not require a race review.");
+    }
+
+    const existingReview = await getLinkedReviewForPenalty(ctx, penalty);
+    if (existingReview) {
+      return await completeExistingReview(
+        ctx,
+        existingReview,
+        args.currentUserId,
+        true,
+      );
+    }
+
+    const now = Date.now();
+    const reviewId = await ctx.db.insert("raceBanReviews", {
+      driverSeriesPenaltyId: penalty._id,
+      driverId: penalty.driverId,
+      seriesId: penalty.seriesId,
+      seriesPenaltyId: penalty.seriesPenaltyId,
+      seriesPenaltyThresholdId: penalty.seriesPenaltyThresholdId,
+      status: "completed",
+      availabilityWindows: [],
+      completedBy: args.currentUserId,
+      completedAt: now,
+      manuallyCompleted: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await ctx.db.patch(penalty._id, {
+      raceBanReviewId: reviewId,
+      requiresReview,
+    });
+    return reviewId;
+  },
+});
+
+export const recordNotificationResult = internalMutation({
   args: {
     id: v.id("raceBanReviews"),
     sent: v.boolean(),

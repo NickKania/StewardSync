@@ -19,6 +19,28 @@ export default defineSchema({
   })
     .index("by_discord_id", ["discordId"]),
 
+  testModeSessions: defineTable({
+    token: v.string(),
+    userId: v.id("users"),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_token", ["token"])
+    .index("by_user", ["userId"])
+    .index("by_expires_at", ["expiresAt"]),
+
+  testModeOwnership: defineTable({
+    scenarioId: v.string(),
+    entityTable: v.string(),
+    entityId: v.string(),
+    fixtureKey: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_scenario", ["scenarioId"])
+    .index("by_table_and_entity", ["entityTable", "entityId"])
+    .index("by_entity", ["entityId"])
+    .index("by_scenario_and_key", ["scenarioId", "fixtureKey"]),
+
   steamUserMappings: defineTable({
     steamId: v.string(),
     userId: v.id("users"),
@@ -39,7 +61,7 @@ export default defineSchema({
     .index("by_series_class", ["seriesId", "className"]),
 
   drivers: defineTable({
-    driverNumber: v.number(),
+    driverNumber: v.optional(v.number()),
     driverName: v.string(),
     officialName: v.optional(v.string()),
     username: v.optional(v.string()),
@@ -50,6 +72,7 @@ export default defineSchema({
     userId: v.optional(v.id("users")),
     accumulatedLicensePoints: v.optional(v.number()),
     isActive: v.optional(v.boolean()),
+    note: v.optional(v.string()),
     createdAt: v.number(),
   })
     .index("by_number", ["driverNumber"])
@@ -67,11 +90,13 @@ export default defineSchema({
     reportingOpenTime: v.optional(v.string()),
     reportingCloseDuration: v.optional(v.number()),
     isReportingLocked: v.optional(v.boolean()),
+    requireVideoEvidence: v.optional(v.boolean()),
     isActive: v.optional(v.boolean()),
     seriesPenaltyNotes: v.optional(v.string()),
     scheduledImportTime: v.optional(v.string()),
     scheduledImportDays: v.optional(v.array(v.number())),
     scheduledImportJobId: v.optional(v.id("_scheduled_functions")),
+    scheduledImportVersion: v.optional(v.number()),
     isScheduledImportActive: v.optional(v.boolean()),
     createdAt: v.number(),
   }).index("by_name", ["name"]),
@@ -83,6 +108,7 @@ export default defineSchema({
     selfReportReduction: v.optional(v.number()),
     timePenaltyLap1: v.number(),
     licensePoints: v.number(),
+    selfReportLicensePointReduction: v.optional(v.number()),
     allowNoDriverAtFault: v.optional(v.boolean()),
     createdAt: v.number(),
   }).index("by_series", ["seriesId"]),
@@ -116,6 +142,7 @@ export default defineSchema({
     changedAt: v.number(),
   })
     .index("by_entity", ["tableName", "documentId"])
+    .index("by_changed_by", ["changedByUserId"])
     .index("by_entity_field", ["tableName", "documentId", "fieldName"])
     .index("by_entity_field_source", ["tableName", "documentId", "fieldName", "source"]),
 
@@ -154,7 +181,7 @@ export default defineSchema({
   raceBanReviews: defineTable({
     driverSeriesPenaltyId: v.id("driverSeriesPenalties"),
     driverId: v.id("drivers"),
-    userId: v.id("users"),
+    userId: v.optional(v.id("users")),
     seriesId: v.id("series"),
     seriesPenaltyId: v.id("seriesPenalties"),
     seriesPenaltyThresholdId: v.id("seriesPenaltyThresholds"),
@@ -179,6 +206,7 @@ export default defineSchema({
     meetingReminderError: v.optional(v.string()),
     completedBy: v.optional(v.id("users")),
     completedAt: v.optional(v.number()),
+    manuallyCompleted: v.optional(v.boolean()),
     notificationSentAt: v.optional(v.number()),
     notificationError: v.optional(v.string()),
     notes: v.optional(v.string()),
@@ -221,6 +249,7 @@ export default defineSchema({
     isSelfReport: v.optional(v.boolean()),
     isStewardReported: v.optional(v.boolean()),
     isEdited: v.optional(v.boolean()),
+    videoLink: v.optional(v.string()),
     videoTimestamp: v.optional(v.string()),
     reportId: v.optional(v.number()),
     selfReportMessageId: v.optional(v.string()),
@@ -231,9 +260,12 @@ export default defineSchema({
   })
     .index("by_status", ["status"])
     .index("by_event", ["eventId"])
+    .index("by_event_and_status", ["eventId", "status"])
+    .index("by_race", ["raceId"])
     .index("by_reporting_driver", ["reportingDriverId"])
     .index("by_reporting_user", ["reportingUserId"])
     .index("by_reported_driver", ["reportedDriverId"])
+    .index("by_at_fault_driver", ["atFaultDriverId"])
     .index("by_date", ["reportDate"])
     .index("by_reportId", ["reportId"]),
 
@@ -246,6 +278,7 @@ export default defineSchema({
     candidateForStandardization: v.optional(v.boolean()),
     recommendedPenalty: v.optional(v.string()),
     atFaultDriverId: v.optional(v.id("drivers")),
+    assessedReportedDriverId: v.optional(v.id("drivers")),
     isNoDriverAtFault: v.optional(v.boolean()),
     videoTimestamp: v.optional(v.string()),
     linkedReviewId: v.optional(v.id("reviews")),

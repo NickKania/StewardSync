@@ -1,4 +1,4 @@
-import { Component, input, output, ElementRef, ViewChild, inject, AfterViewInit } from '@angular/core';
+import { Component, ChangeDetectionStrategy, HostListener, input, output, ElementRef, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TruncateTextComponent } from '../truncate-text/truncate-text.component';
@@ -10,6 +10,7 @@ export interface MultiSelectOption {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-multi-select',
   standalone: true,
   imports: [CommonModule, FormsModule, TruncateTextComponent],
@@ -19,7 +20,7 @@ export interface MultiSelectOption {
         <label [for]="id" class="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-200">
           {{ label() }}
           @if (required()) {
-            <span class="text-red-500 dark:text-red-400">*</span>
+            <span class="text-danger">*</span>
           }
         </label>
       }
@@ -43,7 +44,7 @@ export interface MultiSelectOption {
             <label class="flex items-center gap-2 px-2 py-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded cursor-pointer">
               <input
                 type="checkbox"
-                [(ngModel)]="allSelected"
+                [ngModel]="allSelected()"
                 (ngModelChange)="toggleAll($event)"
                 class="rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:bg-gray-700 dark:border-gray-600"
               />
@@ -68,17 +69,16 @@ export interface MultiSelectOption {
       }
 
       @if (error()) {
-        <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ error() }}</p>
+        <p class="mt-1 text-sm text-danger">{{ error() }}</p>
       }
     </div>
   `
 })
 export class MultiSelectComponent {
-  @ViewChild('dropdownContainer', { static: false }) dropdownContainer!: ElementRef;
+  private readonly elementRef = inject(ElementRef<HTMLElement>);
 
   id = `multi-select-${Math.random().toString(36).substr(2, 9)}`;
   isOpen = false;
-  allSelected = false;
 
   options = input.required<MultiSelectOption[]>();
   label = input('');
@@ -88,6 +88,11 @@ export class MultiSelectComponent {
   error = input('');
 
   selectionChange = output<string[]>();
+
+  allSelected() {
+    const opts = this.options();
+    return opts.length > 0 && opts.every((opt) => opt.selected);
+  }
 
   selectedCount() {
     return this.options().filter((opt) => opt.selected).length;
@@ -116,7 +121,6 @@ export class MultiSelectComponent {
   }
 
   onOptionChange() {
-    this.allSelected = this.options().every((opt) => opt.selected);
     this.emitSelection();
   }
 
@@ -130,21 +134,19 @@ export class MultiSelectComponent {
   getDropdownClasses() {
     const base = 'block w-full px-3 py-2 border rounded-lg shadow-sm bg-white focus:outline-none transition-colors cursor-pointer min-h-[42px] flex items-center dark:bg-gray-900 dark:text-gray-100 dark:border-gray-700';
     const errorClass = this.error()
-      ? 'border-red-300 dark:border-red-500/70'
+      ? 'border-danger-border'
       : 'border-gray-300 dark:border-gray-700';
     const disabledClass = this.disabled() ? 'bg-gray-100 cursor-not-allowed dark:bg-gray-800' : 'hover:border-gray-400 dark:hover:border-gray-600';
 
     return `${base} ${errorClass} ${disabledClass}`;
   }
 
+  @HostListener('document:click', ['$event'])
   closeDropdown(event: MouseEvent) {
-    const target = event.target as HTMLElement;
-    if (!target.closest('.relative')) {
+    const target = event.target as Node | null;
+    if (target && !this.elementRef.nativeElement.contains(target)) {
       this.isOpen = false;
     }
   }
 
-  constructor() {
-    document.addEventListener('click', this.closeDropdown.bind(this));
-  }
 }

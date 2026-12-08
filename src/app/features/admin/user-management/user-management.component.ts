@@ -237,36 +237,24 @@ export class UserManagementComponent implements OnInit, OnDestroy {
   }
 
   private loadData(): void {
-    // Load users
     const usersQuery = this.convex.createReactiveQuery(
       this.convex.api.users.list,
-      {}
-    );
-    this.unsubscribes.push(usersQuery.unsubscribe);
-
-    const checkUsers = setInterval(() => {
-      const data = usersQuery.data();
-      if (data !== undefined) {
+      {},
+      (data) => {
         this.users.set(data);
         this.loading.set(false);
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkUsers));
+    );
+    this.unsubscribes.push(usersQuery.unsubscribe);
 
-    // Load roles
     const rolesQuery = this.convex.createReactiveQuery(
       this.convex.api.users.listRoles,
-      {}
-    );
-    this.unsubscribes.push(rolesQuery.unsubscribe);
-
-    const checkRoles = setInterval(() => {
-      const data = rolesQuery.data();
-      if (data !== undefined) {
+      {},
+      (data) => {
         this.roles.set(data);
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkRoles));
+    );
+    this.unsubscribes.push(rolesQuery.unsubscribe);
   }
 
   getRoleVariant(roleName: string | undefined): 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'info' {
@@ -349,10 +337,8 @@ export class UserManagementComponent implements OnInit, OnDestroy {
   }
 
   private extractUserFacingError(errorMessage: string): string {
-    // Convex wraps errors with a prefix like:
-    // "[CONVEX M(users:updateRole)] [Request ID: xxx] Server Error Uncaught UserFacingError: ..."
-    // We want to extract just the part after "Uncaught UserFacingError: " or "Error: "
     if (!errorMessage) return "";
+    if (!errorMessage.includes("[CONVEX ")) return errorMessage;
 
     // Try to extract UserFacingError message
     const userFacingMatch = errorMessage.match(/Uncaught UserFacingError:\s*(.+?)(?:\s+at\s+|$)/s);

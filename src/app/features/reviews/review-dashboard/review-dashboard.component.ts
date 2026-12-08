@@ -32,7 +32,7 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
     TimeAgoPipe,
   ],
   template: `
-    <div class="space-y-6">
+    <div class="flex flex-col gap-6">
       <div
         class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4"
       >
@@ -45,26 +45,8 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
           </p>
         </div>
         <div class="flex gap-2 flex-wrap">
-          <a routerLink="/reviews/my-reviews">
-            <app-button variant="secondary">
-              <svg
-                class="w-4 h-4 mr-2"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"
-                ></path>
-              </svg>
-              My Reviews
-            </app-button>
-          </a>
           @if (canSearchReviews()) {
-            <a [routerLink]="['/reviews']" [queryParams]="{ tab: 'search' }">
+            <a [routerLink]="['/reviews', 'search']">
               <app-button variant="secondary">
                 <svg
                   class="w-4 h-4 mr-2"
@@ -105,10 +87,10 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
       </div>
 
       <!-- Stats -->
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 [&>app-card>div]:h-full">
         <app-card>
           <div class="text-center">
-            <p class="text-2xl sm:text-3xl font-bold text-amber-600">
+            <p class="text-2xl sm:text-3xl font-bold text-warning">
               {{ pendingReports().length }}
             </p>
             <p class="text-xs sm:text-sm text-gray-500 mt-1 dark:text-gray-400">
@@ -130,7 +112,7 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
         </app-card>
         <app-card>
           <div class="text-center">
-            <p class="text-2xl sm:text-3xl font-bold text-green-600">
+            <p class="text-2xl sm:text-3xl font-bold text-success">
               {{ reviewStats()?.today || 0 }}
             </p>
             <p class="text-xs sm:text-sm text-gray-500 mt-1 dark:text-gray-400">
@@ -140,7 +122,7 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
         </app-card>
         <app-card>
           <div class="text-center">
-            <p class="text-2xl sm:text-3xl font-bold text-blue-600">
+            <p class="text-2xl sm:text-3xl font-bold text-info">
               {{ reviewedReports().length }}
             </p>
             <p class="text-xs sm:text-sm text-gray-500 mt-1 dark:text-gray-400">
@@ -254,9 +236,10 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
                         }}
                       </p>
                       <p class="text-sm text-gray-500 dark:text-gray-400">
-                        #{{
-                          report.atFaultDriver?.driverNumber ||
-                            report.reportedDriver?.driverNumber
+                        {{
+                          (report.atFaultDriver?.driverNumber ?? report.reportedDriver?.driverNumber) !== undefined
+                            ? "#" + (report.atFaultDriver?.driverNumber ?? report.reportedDriver?.driverNumber)
+                            : "No car number"
                         }}
                       </p>
                     </td>
@@ -332,10 +315,9 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
                         report.atFaultDriver?.driverName ||
                           report.reportedDriver?.driverName
                       }}
-                      #{{
-                        report.atFaultDriver?.driverNumber ||
-                          report.reportedDriver?.driverNumber
-                      }}
+                      @if ((report.atFaultDriver?.driverNumber ?? report.reportedDriver?.driverNumber) !== undefined) {
+                        #{{ report.atFaultDriver?.driverNumber ?? report.reportedDriver?.driverNumber }}
+                      }
                     </p>
                   </div>
                   <app-badge
@@ -508,9 +490,10 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
                         }}
                       </p>
                       <p class="text-sm text-gray-500 dark:text-gray-400">
-                        #{{
-                          report.atFaultDriver?.driverNumber ||
-                            report.reportedDriver?.driverNumber
+                        {{
+                          (report.atFaultDriver?.driverNumber ?? report.reportedDriver?.driverNumber) !== undefined
+                            ? "#" + (report.atFaultDriver?.driverNumber ?? report.reportedDriver?.driverNumber)
+                            : "No car number"
                         }}
                       </p>
                     </td>
@@ -519,7 +502,8 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
                         {{ report.event?.trackName }}
                       </p>
                       <p class="text-sm text-gray-500 dark:text-gray-400">
-                        {{ getSessionName(report.race) }}, Turn
+                        {{ getSessionName(report.race) }}, Lap {{ report.lap }},
+                        Turn
                         {{ report.turn }}
                       </p>
                     </td>
@@ -571,10 +555,9 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
                         report.atFaultDriver?.driverName ||
                           report.reportedDriver?.driverName
                       }}
-                      #{{
-                        report.atFaultDriver?.driverNumber ||
-                          report.reportedDriver?.driverNumber
-                      }}
+                      @if ((report.atFaultDriver?.driverNumber ?? report.reportedDriver?.driverNumber) !== undefined) {
+                        #{{ report.atFaultDriver?.driverNumber ?? report.reportedDriver?.driverNumber }}
+                      }
                     </p>
                   </div>
                   <app-badge variant="info" size="sm">Reviewed</app-badge>
@@ -671,32 +654,22 @@ export class ReviewDashboardComponent implements OnInit, OnDestroy {
     const pendingQuery = this.convex.createReactiveQuery(
       this.convex.api.reports.getPendingForReview,
       {},
-    );
-    this.unsubscribes.push(pendingQuery.unsubscribe);
-
-    const checkPending = setInterval(() => {
-      const data = pendingQuery.data();
-      if (data !== undefined) {
+      (data) => {
         this.pendingReports.set(data);
         this.loading.set(false);
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkPending));
+    );
+    this.unsubscribes.push(pendingQuery.unsubscribe);
 
     // Load reviewed reports (ready for finalization)
     const reviewedQuery = this.convex.createReactiveQuery(
       this.convex.api.reports.getReadyForFinalization,
       {},
-    );
-    this.unsubscribes.push(reviewedQuery.unsubscribe);
-
-    const checkReviewed = setInterval(() => {
-      const data = reviewedQuery.data();
-      if (data !== undefined) {
+      (data) => {
         this.reviewedReports.set(data);
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkReviewed));
+    );
+    this.unsubscribes.push(reviewedQuery.unsubscribe);
 
     // Load review stats for current user
     const userId = this.authService.getUserId();
@@ -704,16 +677,11 @@ export class ReviewDashboardComponent implements OnInit, OnDestroy {
       const statsQuery = this.convex.createReactiveQuery(
         this.convex.api.reviews.getStats,
         { userId },
-      );
-      this.unsubscribes.push(statsQuery.unsubscribe);
-
-      const checkStats = setInterval(() => {
-        const data = statsQuery.data();
-        if (data !== undefined) {
+        (data) => {
           this.reviewStats.set(data);
         }
-      }, 100);
-      this.unsubscribes.push(() => clearInterval(checkStats));
+      );
+      this.unsubscribes.push(statsQuery.unsubscribe);
     }
   }
 

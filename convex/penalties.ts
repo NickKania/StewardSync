@@ -1,5 +1,9 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
+import { requireRole } from "./lib/auth";
+import { Id } from "./_generated/dataModel";
+import { recalculateSeriesLicensePoints } from "./lib/penalties";
+import { UserFacingError } from "./lib/errors";
 
 export const list = query({
   handler: async (ctx) => {
@@ -38,28 +42,34 @@ export const getById = query({
 
 export const create = mutation({
   args: {
+    currentUserId: v.id("users"),
     seriesId: v.id("series"),
     name: v.string(),
     timePenalty: v.number(),
     selfReportReduction: v.optional(v.number()),
     timePenaltyLap1: v.optional(v.number()),
     licensePoints: v.number(),
+    selfReportLicensePointReduction: v.optional(v.number()),
     allowNoDriverAtFault: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    const series = await ctx.db.get(args.seriesId);
+    const { currentUserId, ...data } = args;
+    await requireRole(ctx, currentUserId as Id<"users">, ["event_manager", "league_manager"]);
+
+    const series = await ctx.db.get(data.seriesId);
     if (!series) {
-      throw new Error("Series not found");
+      throw new UserFacingError("Series not found");
     }
 
     const penaltyId = await ctx.db.insert("penalties", {
-      seriesId: args.seriesId,
-      name: args.name,
-      timePenalty: args.timePenalty,
-      selfReportReduction: args.selfReportReduction ?? 0,
-      timePenaltyLap1: args.timePenaltyLap1 ?? args.timePenalty,
-      licensePoints: args.licensePoints,
-      allowNoDriverAtFault: args.allowNoDriverAtFault ?? false,
+      seriesId: data.seriesId,
+      name: data.name,
+      timePenalty: data.timePenalty,
+      selfReportReduction: data.selfReportReduction ?? 0,
+      timePenaltyLap1: data.timePenaltyLap1 ?? data.timePenalty,
+      licensePoints: data.licensePoints,
+      selfReportLicensePointReduction: data.selfReportLicensePointReduction ?? 0,
+      allowNoDriverAtFault: data.allowNoDriverAtFault ?? false,
       createdAt: Date.now(),
     });
 
@@ -70,21 +80,29 @@ export const create = mutation({
 export const update = mutation({
   args: {
     id: v.id("penalties"),
+    currentUserId: v.id("users"),
     name: v.string(),
     timePenalty: v.number(),
     selfReportReduction: v.optional(v.number()),
     timePenaltyLap1: v.optional(v.number()),
     licensePoints: v.number(),
+    selfReportLicensePointReduction: v.optional(v.number()),
     allowNoDriverAtFault: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    const { id, ...updates } = args;
+    await requireRole(ctx, args.currentUserId as Id<"users">, ["event_manager", "league_manager"]);
+    const { id, currentUserId, ...updates } = args;
+    const existingPenalty = await ctx.db.get(id);
+    if (!existingPenalty) {
+      throw new UserFacingError("Penalty not found");
+    }
 
     const cleanUpdates = {
       name: updates.name,
       timePenalty: updates.timePenalty,
       selfReportReduction: updates.selfReportReduction ?? 0,
       licensePoints: updates.licensePoints,
+      selfReportLicensePointReduction: updates.selfReportLicensePointReduction ?? 0,
       ...(updates.allowNoDriverAtFault !== undefined && {
         allowNoDriverAtFault: updates.allowNoDriverAtFault,
       }),
@@ -92,13 +110,28 @@ export const update = mutation({
     };
 
     await ctx.db.patch(id, cleanUpdates);
+
+    const licenseFieldsChanged =
+      existingPenalty.licensePoints !== cleanUpdates.licensePoints ||
+      existingPenalty.selfReportLicensePointReduction !== cleanUpdates.selfReportLicensePointReduction;
+
+    if (licenseFieldsChanged) {
+      await recalculateSeriesLicensePoints(ctx, existingPenalty.seriesId);
+    }
+
     return id;
   },
 });
 
 export const remove = mutation({
-  args: { id: v.id("penalties") },
+  args: { id: v.id("penalties"), currentUserId: v.id("users") },
   handler: async (ctx, args) => {
+    await requireRole(ctx, args.currentUserId as Id<"users">, ["event_manager", "league_manager"]);
+    const existing = await ctx.db.get(args.id);
+    if (!existing) {
+      throw new UserFacingError("Penalty not found");
+    }
     await ctx.db.delete(args.id);
+    await recalculateSeriesLicensePoints(ctx, existing.seriesId);
   },
 });

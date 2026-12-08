@@ -18,6 +18,7 @@ import {
 } from "@angular/forms";
 import { ConvexService } from "@core/services/convex.service";
 import { AuthService } from "@core/services/auth.service";
+import { NavigationService } from "@core/services/navigation.service";
 import { ToastService } from "@core/services/toast.service";
 import { CardComponent } from "@shared/components/card/card.component";
 import { ButtonComponent } from "@shared/components/button/button.component";
@@ -97,7 +98,7 @@ import { User } from "@app/core/models";
                       form.get("incidentDescription")?.invalid &&
                       form.get("incidentDescription")?.touched
                     ) {
-                      <p class="mt-1 text-sm text-red-600">
+                      <p class="mt-1 text-sm text-danger">
                         Incident description is required
                       </p>
                     }
@@ -141,12 +142,12 @@ import { User } from "@app/core/models";
                       form.get("appliedPenalty")?.invalid &&
                       form.get("appliedPenalty")?.touched
                     ) {
-                      <p class="mt-1 text-sm text-red-600">
+                      <p class="mt-1 text-sm text-danger">
                         Penalty selection is required
                       </p>
                     }
                     @if (availablePenalties().length === 0) {
-                      <p class="mt-1 text-sm text-yellow-600">
+                      <p class="mt-1 text-sm text-warning">
                         No penalties configured for this series. Please
                         configure penalties first.
                       </p>
@@ -207,13 +208,31 @@ import { User } from "@app/core/models";
 
                   <!-- Official notes -->
                   <div>
-                    <label class="label">Official Notes</label>
+                    <label class="label"
+                      >Official Notes
+                      @if (form.get("candidateForStandardization")?.value) {
+                        <span class="text-danger">*</span>
+                      }
+                    </label>
                     <textarea
                       formControlName="officialNotes"
                       class="input min-h-[100px]"
+                      [class.input-error]="
+                        form.get('officialNotes')?.invalid &&
+                        form.get('officialNotes')?.touched
+                      "
                       placeholder="Additional notes for the official record..."
                       rows="4"
                     ></textarea>
+                    @if (
+                      form.get("officialNotes")?.invalid &&
+                      form.get("officialNotes")?.touched
+                    ) {
+                      <p class="mt-1 text-sm text-danger">
+                        Official notes are required when marking for
+                        standardization
+                      </p>
+                    }
                     <p class="text-xs text-gray-500 mt-1 dark:text-gray-400">
                       Not public facing - internal use only
                     </p>
@@ -302,7 +321,7 @@ import { User } from "@app/core/models";
                       >
                         {{ review.reviewNotes }}
                         @if (review.isAdjusted && review.adjustedReason) {
-                          <br /><span class="text-amber-700"
+                          <br /><span class="text-warning-text"
                             >[Adjusted: {{ review.adjustedReason }}]</span
                           >
                         }
@@ -334,7 +353,7 @@ import { User } from "@app/core/models";
                     {{ report()?.reportedDriver?.driverName }}
                   </dd>
                   <dd class="text-sm text-gray-500 dark:text-gray-400">
-                    #{{ report()?.reportedDriver?.driverNumber }}
+                    {{ report()?.reportedDriver?.driverNumber !== undefined ? "#" + report()?.reportedDriver?.driverNumber : "No car number" }}
                   </dd>
                 </div>
                 <div>
@@ -352,6 +371,33 @@ import { User } from "@app/core/models";
                   <dd class="font-medium text-gray-900 dark:text-gray-100">
                     {{ getSessionName(report()?.race) }}, Lap
                     {{ report()?.lap }}, Turn {{ report()?.turn }}
+                  </dd>
+                </div>
+                <div>
+                  <dt class="text-sm text-gray-500 dark:text-gray-400">
+                    Video Link
+                  </dt>
+                  <dd class="font-medium text-gray-900 dark:text-gray-100">
+                    @if (report()?.videoLink) {
+                      <a
+                        [href]="report()?.videoLink"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="text-blue-600 hover:underline dark:text-blue-400"
+                      >
+                        {{ report()?.videoLink }}
+                      </a>
+                    } @else {
+                      Not provided
+                    }
+                  </dd>
+                </div>
+                <div>
+                  <dt class="text-sm text-gray-500 dark:text-gray-400">
+                    Video Timestamp
+                  </dt>
+                  <dd class="font-medium text-gray-900 dark:text-gray-100">
+                    {{ report()?.videoTimestamp || "Not provided" }}
                   </dd>
                 </div>
                 <div>
@@ -394,13 +440,13 @@ import { User } from "@app/core/models";
         <app-card>
           <div class="text-center py-12">
             <p class="text-gray-500 dark:text-gray-400">Report not found</p>
-            <a
-              [routerLink]="['/reviews']"
-              [queryParams]="{ tab: 'finalization' }"
-              class="mt-4 inline-block"
+            <app-button
+              class="mt-4 inline-flex"
+              variant="primary"
+              (onClick)="goBackToFinalization()"
             >
-              <app-button variant="primary">Back to Finalization</app-button>
-            </a>
+              Back to Finalization
+            </app-button>
           </div>
         </app-card>
       }
@@ -451,6 +497,7 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
   private fb = inject(FormBuilder);
   private convex = inject(ConvexService);
   private authService = inject(AuthService);
+  private navigationService = inject(NavigationService);
   private router = inject(Router);
   private toast = inject(ToastService);
 
@@ -463,10 +510,20 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
   submitting = signal(false);
 
   driverOptions = computed(() => {
-    const options = this.drivers().map((driver) => ({
-      value: String(driver._id),
-      label: `${driver.driverName} (#${driver.driverNumber})`,
-    }));
+    const seriesId = this.report()?.event?.seriesId;
+    const options = this.drivers()
+      .filter(
+        (driver) =>
+          seriesId && String(driver.championshipId) === String(seriesId),
+      )
+      .map((driver) => ({
+        value: String(driver._id),
+        label:
+          driver.driverName +
+          (driver.driverNumber === undefined
+            ? ""
+            : " (#" + driver.driverNumber + ")"),
+      }));
     if (this.selectedPenaltyAllowsNoDriver()) {
       return [
         { value: this.NO_DRIVER_OPTION_VALUE, label: "No Driver" },
@@ -513,6 +570,61 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
   });
 
   private unsubscribes: (() => void)[] = [];
+  private penaltiesUnsubscribe: (() => void) | null = null;
+  private lastReportedDriverId: string | null = null;
+  private suppressAtFaultEnforcement = false;
+
+  private currentTargetReviews(
+    reviews: any[] | undefined,
+    reportedDriverId: any,
+  ): any[] {
+    return (reviews ?? []).filter(
+      (review: any) =>
+        review.assessedReportedDriverId === undefined ||
+        String(review.assessedReportedDriverId) === String(reportedDriverId),
+    );
+  }
+
+  private latestCurrentTargetReview(
+    reviews: any[] | undefined,
+    reportedDriverId: any,
+  ): any | null {
+    const current = this.currentTargetReviews(reviews, reportedDriverId);
+    if (current.length === 0) return null;
+    return current.reduce((latest: any, review: any) => {
+      const latestDate = latest.reviewDate || latest.createdAt || 0;
+      const currentDate = review.reviewDate || review.createdAt || 0;
+      return currentDate > latestDate ? review : latest;
+    });
+  }
+
+  private resetTargetDependentDefaults(): void {
+    const defaults: Record<string, any> = {
+      incidentDescription: "",
+      appliedPenalty: "",
+      atFaultDriverId: "",
+      isSelfReport: false,
+      isAdjusted: false,
+      candidateForStandardization: false,
+      adjustedReason: "",
+    };
+    for (const [name, value] of Object.entries(defaults)) {
+      const control = this.form.get(name);
+      if (control?.pristine) {
+        if (name === "appliedPenalty") {
+          // Silent penalty reset: emitting here would run penalty
+          // enforcement against the temporarily empty penalty and overwrite
+          // a dirty "No Driver" choice that the final penalty may allow.
+          // Other controls keep emitting so their validator subscriptions
+          // (officialNotes / adjustedReason requirements) stay in sync.
+          control.setValue(value, { emitEvent: false });
+          this.selectedAppliedPenaltyId.set("");
+        } else {
+          control.setValue(value);
+        }
+      }
+    }
+  }
 
   constructor() {
     this.form = this.fb.group({
@@ -537,6 +649,23 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
       ?.valueChanges.subscribe((penaltyId: string) => {
         this.onAppliedPenaltyChange(penaltyId);
       });
+    this.form
+      .get("candidateForStandardization")
+      ?.valueChanges.subscribe((candidate: boolean) => {
+        this.updateOfficialNotesValidation(candidate);
+      });
+  }
+
+  private updateOfficialNotesValidation(candidate: boolean): void {
+    const officialNotesControl = this.form.get("officialNotes");
+    if (!officialNotesControl) return;
+
+    if (candidate) {
+      officialNotesControl.setValidators([Validators.required]);
+    } else {
+      officialNotesControl.clearValidators();
+    }
+    officialNotesControl.updateValueAndValidity();
   }
 
   private updateAdjustedReasonValidation(isAdjusted: boolean): void {
@@ -553,27 +682,29 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.loadReport();
-    this.loadDrivers();
   }
 
   private loadDrivers(): void {
-    const driversQuery = this.convex.createReactiveQuery(
-      this.convex.api.drivers.list,
-      {},
-    );
-    this.unsubscribes.push(driversQuery.unsubscribe);
+    const report = this.report();
+    if (!report?.event?.seriesId) {
+      return;
+    }
 
-    const checkDrivers = setInterval(() => {
-      const data = driversQuery.data();
-      if (data !== undefined) {
+    const driversQuery = this.convex.createReactiveQuery(
+      this.convex.api.drivers.getByChampionship,
+      { championshipId: report.event.seriesId as any },
+      (data) => {
         this.drivers.set(data);
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkDrivers));
+    );
+    this.unsubscribes.push(driversQuery.unsubscribe);
   }
 
   ngOnDestroy(): void {
     this.unsubscribes.forEach((unsub) => unsub());
+    if (this.penaltiesUnsubscribe) {
+      this.penaltiesUnsubscribe();
+    }
   }
 
   private loadReport(): void {
@@ -585,24 +716,36 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
     const reportQuery = this.convex.createReactiveQuery(
       this.convex.api.reports.getById,
       { reportId: this.reportId as any },
-    );
-    this.unsubscribes.push(reportQuery.unsubscribe);
-
-    const checkReport = setInterval(() => {
-      const data = reportQuery.data();
-      if (data !== undefined) {
+      (data) => {
         this.report.set(data);
         this.loading.set(false);
 
-        // Auto-fill incident description and isSelfReport from latest review
-        if (data?.reviews && data.reviews.length > 0) {
-          const latestReview = data.reviews.reduce(
-            (latest: any, current: any) => {
-              const latestDate = latest.reviewDate || latest.createdAt || 0;
-              const currentDate = current.reviewDate || current.createdAt || 0;
-              return currentDate > latestDate ? current : latest;
-            },
-          );
+        // If the reported driver changed while this form is open, drop
+        // defaults derived from the previous driver's reviews before
+        // re-applying defaults for the new driver.
+        const targetId = data?.reportedDriverId
+          ? String(data.reportedDriverId)
+          : null;
+        if (
+          this.lastReportedDriverId &&
+          targetId &&
+          this.lastReportedDriverId !== targetId
+        ) {
+          this.resetTargetDependentDefaults();
+        }
+        if (targetId) {
+          this.lastReportedDriverId = targetId;
+        }
+
+        this.loadDrivers();
+
+        // Auto-fill from the latest review of the current reported driver;
+        // reviews of a previous reported driver are stale after an edit.
+        const latestReview = this.latestCurrentTargetReview(
+          data?.reviews,
+          data?.reportedDriverId,
+        );
+        if (latestReview) {
 
           const incidentControl = this.form.get("incidentDescription");
           const selfReportControl = this.form.get("isSelfReport");
@@ -667,8 +810,6 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
             );
           }
 
-          // Pre-select atFaultDriverId from latest review or reportedDriver
-          // only when the field is still empty to avoid overriding user edits
           if (
             atFaultDriverControl &&
             atFaultDriverControl.pristine &&
@@ -685,7 +826,6 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
             }
           }
 
-          // Pre-select applied penalty from latest review's recommended penalty
           if (
             latestReview?.recommendedPenaltyObj &&
             this.availablePenalties().length > 0
@@ -706,38 +846,36 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
           }
         }
 
-        // Load penalties for this series
         if (data?.event?.seriesId) {
           this.loadPenalties(data.event.seriesId);
+          this.loadDrivers();
         }
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkReport));
+    );
+    this.unsubscribes.push(reportQuery.unsubscribe);
   }
 
   private loadPenalties(seriesId: string): void {
+    if (this.penaltiesUnsubscribe) {
+      this.penaltiesUnsubscribe();
+      this.penaltiesUnsubscribe = null;
+    }
+
     const penaltiesQuery = this.convex.createReactiveQuery(
       this.convex.api.penalties.getBySeries,
       { seriesId: seriesId as any },
-    );
-    this.unsubscribes.push(penaltiesQuery.unsubscribe);
-
-    const checkPenalties = setInterval(() => {
-      const data = penaltiesQuery.data();
-      if (data !== undefined) {
+      (data) => {
         this.availablePenalties.set(data);
-        this.enforceAtFaultDriverSelection();
+        // Defer enforcement until the recommended penalty default below has
+        // been applied, so it runs against the final penalty.
+        this.suppressAtFaultEnforcement = true;
 
-        // Pre-select applied penalty from latest review when penalties are loaded
         const report = this.report();
-        if (report?.reviews && report.reviews.length > 0) {
-          const latestReview = report.reviews.reduce(
-            (latest: any, current: any) => {
-              const latestDate = latest.reviewDate || latest.createdAt || 0;
-              const currentDate = current.reviewDate || current.createdAt || 0;
-              return currentDate > latestDate ? current : latest;
-            },
-          );
+        const latestReview = this.latestCurrentTargetReview(
+          report?.reviews,
+          report?.reportedDriverId,
+        );
+        if (latestReview) {
 
           if (latestReview?.recommendedPenaltyObj && data.length > 0) {
             const appliedPenaltyControl = this.form.get("appliedPenalty");
@@ -755,9 +893,12 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
             }
           }
         }
+
+        this.suppressAtFaultEnforcement = false;
+        this.enforceAtFaultDriverSelection();
       }
-    }, 100);
-    this.unsubscribes.push(() => clearInterval(checkPenalties));
+    );
+    this.penaltiesUnsubscribe = penaltiesQuery.unsubscribe;
   }
 
   private onAppliedPenaltyChange(penaltyId: string): void {
@@ -766,6 +907,9 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
   }
 
   private enforceAtFaultDriverSelection(): void {
+    if (this.suppressAtFaultEnforcement) {
+      return;
+    }
     const atFaultDriverControl = this.form.get("atFaultDriverId");
     if (!atFaultDriverControl) {
       return;
@@ -791,7 +935,10 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
     penaltyName: string;
     count: number;
   }[] {
-    const reviews = this.report()?.reviews || [];
+    const reviews = this.currentTargetReviews(
+      this.report()?.reviews,
+      this.report()?.reportedDriverId,
+    );
     const counts: Record<string, { name: string; count: number }> = {};
 
     reviews.forEach((r: any) => {
@@ -880,18 +1027,16 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
       const isNoDriverAtFault =
         formValue.atFaultDriverId === this.NO_DRIVER_OPTION_VALUE;
 
-      if (reportData?.reviews && reportData.reviews.length > 0) {
-        const latestReview = reportData.reviews.reduce(
-          (latest: any, current: any) => {
-            const latestDate = latest.reviewDate || latest.createdAt || 0;
-            const currentDate = current.reviewDate || current.createdAt || 0;
-            return currentDate > latestDate ? current : latest;
-          },
-        );
+      const latestReview = this.latestCurrentTargetReview(
+        reportData?.reviews,
+        reportData?.reportedDriverId,
+      );
+      if (latestReview) {
 
         if (latestReview?._id) {
           await this.convex.mutation(this.convex.api.reviews.update, {
             reviewId: latestReview._id,
+            userId,
             candidateForStandardization:
               formValue.candidateForStandardization || false,
             isAdjusted: formValue.isAdjusted || false,
@@ -940,10 +1085,8 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
   }
 
   private extractUserFacingError(errorMessage: string): string {
-    // Convex wraps errors with a prefix like:
-    // "[CONVEX M(reports:finalize)] [Request ID: xxx] Server Error Uncaught UserFacingError: ..."
-    // We want to extract just the part after "Uncaught UserFacingError: " or "Error: "
     if (!errorMessage) return "";
+    if (!errorMessage.includes("[CONVEX ")) return errorMessage;
 
     // Try to extract UserFacingError message
     const userFacingMatch = errorMessage.match(
@@ -972,6 +1115,7 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
       const result = await this.convex.mutation(
         this.convex.api.reports.reject,
         {
+          currentUserId: this.authService.requireUserId(),
           reportId: this.reportId as any,
           finalDecision: this.rejectionReason,
         },
@@ -985,9 +1129,7 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
 
       this.toast.success("Report rejected");
       this.showRejectModal = false;
-      this.router.navigate(["/reviews"], {
-        queryParams: { tab: "finalization" },
-      });
+      this.router.navigate(["/reviews", "finalization"]);
     } catch (error: any) {
       this.toast.error(error.message || "Failed to reject report");
     } finally {
@@ -996,9 +1138,7 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
   }
 
   cancel(): void {
-    this.router.navigate(["/reviews"], {
-      queryParams: { tab: "finalization" },
-    });
+    this.navigationService.goBack(["/reviews", "finalization"]);
   }
 
   getSessionName(
@@ -1007,6 +1147,10 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
     if (race?.sessionName?.trim()) return race.sessionName.trim();
     if (typeof race?.raceNumber === "number") return `Race ${race.raceNumber}`;
     return "Session";
+  }
+
+  goBackToFinalization(): void {
+    this.navigationService.goBack(["/reviews", "finalization"]);
   }
 }
 

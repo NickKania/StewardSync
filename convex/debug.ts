@@ -1,8 +1,11 @@
-import { query, mutation } from "./_generated/server";
+import { internalQuery, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 import { checkUserDriverConflict } from "./lib/reports";
+import { requireRole } from "./lib/auth";
+import { Id } from "./_generated/dataModel";
+import { getEffectiveLicensePoints } from "./lib/penalties";
 
-export const debugReportConflict = query({
+export const debugReportConflict = internalQuery({
   args: {
     userId: v.id("users"),
     reportId: v.id("reports"),
@@ -26,7 +29,7 @@ export const debugReportConflict = query({
   },
 });
 
-export const checkConflict = query({
+export const checkConflict = internalQuery({
   args: {
     userId: v.id("users"),
     reportId: v.id("reports"),
@@ -55,7 +58,7 @@ export const checkConflict = query({
   },
 });
 
-export const debugPenaltyAssignment = query({
+export const debugPenaltyAssignment = internalQuery({
   args: {
     reportId: v.id("reports"),
     driverId: v.id("drivers"),
@@ -104,7 +107,10 @@ export const debugPenaltyAssignment = query({
           penalty = await ctx.db.get(finalizedReport.appliedPenalty as any);
         }
 
-        const points = penalty?.licensePoints ?? 0;
+        const points = getEffectiveLicensePoints(
+          penalty,
+          finalizedReport.isSelfReport,
+        );
         const driverId = finalizedReport.atFaultDriverId?.toString() || finalizedReport.reportedDriverId.toString();
 
         if (penaltyAccumulator[driverId]) {
@@ -219,11 +225,13 @@ export const debugPenaltyAssignment = query({
   },
 });
 
-export const manuallyAssignPenaltiesForReport = mutation({
+export const manuallyAssignPenaltiesForReport = internalMutation({
   args: {
+    currentUserId: v.id("users"),
     reportId: v.id("reports"),
   },
   handler: async (ctx, args) => {
+    await requireRole(ctx, args.currentUserId as Id<"users">, ["league_manager"]);
     console.log(`[MANUAL ASSIGN] Starting for report: ${args.reportId}`);
 
     const report = await ctx.db.get(args.reportId);
@@ -268,7 +276,10 @@ export const manuallyAssignPenaltiesForReport = mutation({
           penalty = await ctx.db.get(finalizedReport.appliedPenalty as any);
         }
 
-        const points = penalty?.licensePoints ?? 0;
+        const points = getEffectiveLicensePoints(
+          penalty,
+          finalizedReport.isSelfReport,
+        );
         const driverId = finalizedReport.atFaultDriverId?.toString() || finalizedReport.reportedDriverId.toString();
 
         if (penaltyAccumulator[driverId]) {

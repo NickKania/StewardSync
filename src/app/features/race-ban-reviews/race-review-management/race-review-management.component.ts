@@ -54,7 +54,10 @@ interface SlotOption {
               Race Review Management
             </h1>
             <p class="mt-1 text-gray-500 dark:text-gray-400">
-              {{ review()!.driver?.driverName }} #{{ review()!.driver?.driverNumber }}
+              {{ review()!.driver?.driverName }}
+              @if (review()!.driver?.driverNumber != null) {
+                #{{ review()!.driver?.driverNumber }}
+              }
               - {{ review()!.seriesPenalty?.penaltyName }}
             </p>
           </div>
@@ -78,7 +81,9 @@ interface SlotOption {
               </p>
             </div>
             <div>
-              <p class="text-gray-500 dark:text-gray-400">Submitted</p>
+              <p class="text-gray-500 dark:text-gray-400">
+                {{ review()!.userId ? "Submitted" : "Record Created" }}
+              </p>
               <p class="font-medium text-gray-900 dark:text-gray-100">
                 {{ review()!.createdAt | dateFormat: "PPp" }}
               </p>
@@ -91,9 +96,19 @@ interface SlotOption {
             </div>
           </div>
 
+          @if (review()!.status === "completed" && review()!.completedAt) {
+            <div class="mt-4 rounded-lg border border-success-border bg-success-bg p-3">
+              <p class="text-sm text-success-text">
+                {{ review()!.manuallyCompleted ? "Manually completed" : "Completed" }}
+                by {{ review()!.completedBy?.officialName || review()!.completedBy?.name || "Unknown" }}
+                on {{ review()!.completedAt | dateFormat: "PPp" }}.
+              </p>
+            </div>
+          }
+
           @if (review()!.selectedMeetingStartAt) {
-            <div class="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900/30 dark:bg-blue-950/20">
-              <p class="text-sm text-blue-800 dark:text-blue-200">
+            <div class="mt-4 rounded-lg border border-info-border bg-info-bg p-3">
+              <p class="text-sm text-info-text">
                 Scheduled meeting:
                 {{ review()!.selectedMeetingStartAt | dateFormat: "PPp" }}
                 @if (review()!.selectedMeetingEndAt) {
@@ -104,8 +119,8 @@ interface SlotOption {
           }
 
           @if (review()!.notificationError) {
-            <div class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-900/30 dark:bg-amber-950/20">
-              <p class="text-sm text-amber-800 dark:text-amber-200">
+            <div class="mt-4 rounded-lg border border-warning-border bg-warning-bg p-3">
+              <p class="text-sm text-warning-text">
                 Meeting notification warning: {{ review()!.notificationError }}
               </p>
             </div>

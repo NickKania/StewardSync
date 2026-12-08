@@ -1,5 +1,5 @@
 import { CommonModule } from "@angular/common";
-import { Component, computed, effect, input, output, signal } from "@angular/core";
+import { Component, ChangeDetectionStrategy, computed, effect, input, output, signal } from "@angular/core";
 import { ModalComponent } from "@shared/components/modal/modal.component";
 
 interface ChangelogRelease {
@@ -9,6 +9,7 @@ interface ChangelogRelease {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: "app-changelog-flyout",
   standalone: true,
   imports: [CommonModule, ModalComponent],
@@ -23,7 +24,7 @@ interface ChangelogRelease {
         @if (isLoading()) {
           <p class="text-sm text-gray-600 dark:text-gray-300">Loading changelog...</p>
         } @else if (errorMessage()) {
-          <p class="text-sm text-red-600 dark:text-red-400">{{ errorMessage() }}</p>
+          <p class="text-sm text-danger">{{ errorMessage() }}</p>
         } @else {
           @if (releases().length > 0) {
             <div class="space-y-6">

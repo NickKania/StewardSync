@@ -1,11 +1,38 @@
-import { mutation, query } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import { cacheQueryDocuments } from "./lib/queryCache";
+import { internalQuery, action, internalMutation, mutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { requireCorrectionActor } from "./lib/discordAuth";
+import { assertCorrectionActorAndTarget } from "./lib/testMode";
+import type { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
-import { checkUserDriverConflict } from "./lib/reports";
+import {
+  checkUserDriverConflict,
+  getReportingWindow,
+  latestReviewForCurrentTarget,
+} from "./lib/reports";
 import { UserFacingError } from "./lib/errors";
 import { Result, success, failure } from "./lib/result";
-import { requireRole } from "./lib/auth";
+import { requireExactRole, requireRole } from "./lib/auth";
 import { reportCounter } from "./reportCounter";
+import { recordChanges, compareAndBuildChanges } from "./lib/audit";
+import {
+  getEffectiveLicensePoints,
+  recalculateSeriesLicensePoints,
+} from "./lib/penalties";
+import {
+  validateAtFaultDriverForReport,
+  validateReportedDriverForReport,
+} from "./lib/reportValidation";
+
+const REPORT_AUDIT_FIELDS = [
+  "isSelfReport",
+  "isAdjusted",
+  "adjustedReason",
+  "appliedPenalty",
+  "atFaultDriverId",
+  "finalDecision",
+  "isNoDriverAtFault",
+] as const;
 
 export const list = query({
   args: {
@@ -21,52 +48,48 @@ export const list = query({
     limit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    let reports = await ctx.db.query("reports").order("desc").collect();
-
-    if (args.status) {
-      reports = reports.filter((r) => r.status === args.status);
-    }
-
-    if (args.eventId) {
-      reports = reports.filter((r) => r.eventId === args.eventId);
-    }
-
-    if (args.limit) {
-      reports = reports.slice(0, args.limit);
-    }
+    const get = cacheQueryDocuments(ctx.db);
+    const { eventId, status, limit } = args;
+    const table = ctx.db.query("reports");
+    const source = eventId && status
+      ? table.withIndex("by_event_and_status", (q) =>
+          q.eq("eventId", eventId).eq("status", status))
+      : eventId
+        ? table.withIndex("by_event", (q) => q.eq("eventId", eventId))
+        : status
+          ? table.withIndex("by_status", (q) => q.eq("status", status))
+          : table;
+    const ordered = source.order("desc");
+    const reports = limit && limit > 0 && Number.isSafeInteger(Math.trunc(limit))
+      ? await ordered.take(Math.trunc(limit))
+      : (await ordered.collect()).slice(0, limit || undefined);
 
     const populatedReports = await Promise.all(
       reports.map(async (report) => {
         const reportingDriver = report.reportingDriverId
-          ? await ctx.db.get(report.reportingDriverId)
+          ? await get(report.reportingDriverId)
           : null;
         const reportingUser = report.reportingUserId
-          ? await ctx.db.get(report.reportingUserId)
+          ? await get(report.reportingUserId)
           : null;
         const reportedDriver = report.reportedDriverId
-          ? await ctx.db.get(report.reportedDriverId)
+          ? await get(report.reportedDriverId)
           : null;
-        const event = report.eventId ? await ctx.db.get(report.eventId) : null;
-        const race = report.raceId ? await ctx.db.get(report.raceId) : null;
-
-        const reviews = await ctx.db
-          .query("reviews")
-          .withIndex("by_report", (q) => q.eq("reportId", report._id))
-          .collect();
+        const event = report.eventId ? await get(report.eventId) : null;
+        const race = report.raceId ? await get(report.raceId) : null;
 
         let atFaultDriver = report.atFaultDriverId
-          ? await ctx.db.get(report.atFaultDriverId)
+          ? await get(report.atFaultDriverId)
           : null;
 
-        if (!atFaultDriver && reviews.length > 0) {
-          const latestReview = reviews.reduce((latest, current) => {
-            const latestDate = latest.reviewDate || latest.createdAt || 0;
-            const currentDate = current.reviewDate || current.createdAt || 0;
-            return currentDate > latestDate ? current : latest;
-          });
-
-          if (latestReview.atFaultDriverId) {
-            atFaultDriver = await ctx.db.get(latestReview.atFaultDriverId);
+        if (!report.isNoDriverAtFault && !atFaultDriver) {
+          const reviews = await ctx.db
+            .query("reviews")
+            .withIndex("by_report", (q) => q.eq("reportId", report._id))
+            .collect();
+          const latestReview = latestReviewForCurrentTarget(reviews, report);
+          if (latestReview?.atFaultDriverId) {
+            atFaultDriver = await get(latestReview.atFaultDriverId);
           }
         }
 
@@ -92,6 +115,24 @@ export const getById = query({
     const report = await ctx.db.get(args.reportId);
     if (!report) return null;
 
+    const populateDriverWithClass = async (
+      driverId: Id<"drivers"> | null | undefined,
+    ) => {
+      if (!driverId) return null;
+      const driver = await ctx.db.get(driverId);
+      if (!driver) return null;
+
+      const driverClass = driver.driverClassId
+        ? await ctx.db.get(driver.driverClassId)
+        : null;
+
+      return {
+        ...driver,
+        driverClass: driverClass?.displayName ?? null,
+        driverClassObj: driverClass,
+      };
+    };
+
     const reportingDriver = report.reportingDriverId
       ? await ctx.db.get(report.reportingDriverId)
       : null;
@@ -104,28 +145,26 @@ export const getById = query({
     const editedByUser = report.editedBy
       ? await ctx.db.get(report.editedBy)
       : null;
-    const reportedDriver = report.reportedDriverId
-      ? await ctx.db.get(report.reportedDriverId)
-      : null;
+    const reportedDriver = await populateDriverWithClass(
+      report.reportedDriverId,
+    );
 
     const reportReviews = await ctx.db
       .query("reviews")
       .withIndex("by_report", (q) => q.eq("reportId", args.reportId))
       .collect();
 
-    let atFaultDriver = report.atFaultDriverId
-      ? await ctx.db.get(report.atFaultDriverId)
-      : null;
+    let atFaultDriver = await populateDriverWithClass(report.atFaultDriverId);
 
-    if (!atFaultDriver && reportReviews.length > 0) {
-      const latestReview = reportReviews.reduce((latest, current) => {
-        const latestDate = latest.reviewDate || latest.createdAt || 0;
-        const currentDate = current.reviewDate || current.createdAt || 0;
-        return currentDate > latestDate ? current : latest;
-      });
-
-      if (latestReview.atFaultDriverId) {
-        atFaultDriver = await ctx.db.get(latestReview.atFaultDriverId);
+    if (!report.isNoDriverAtFault && !atFaultDriver) {
+      const latestReview = latestReviewForCurrentTarget(
+        reportReviews,
+        report,
+      );
+      if (latestReview?.atFaultDriverId) {
+        atFaultDriver = await populateDriverWithClass(
+          latestReview.atFaultDriverId,
+        );
       }
     }
 
@@ -172,6 +211,7 @@ export const getById = query({
         return {
           ...review,
           reviewer: user,
+          atFaultDriver: await populateDriverWithClass(review.atFaultDriverId),
           recommendedPenaltyObj,
           secondSteward,
           linkedReview: linkedReviewWithReviewer,
@@ -198,6 +238,7 @@ export const getById = query({
 export const getPendingForReview = query({
   args: {},
   handler: async (ctx) => {
+    const get = cacheQueryDocuments(ctx.db);
     const reports = await ctx.db
       .query("reports")
       .withIndex("by_status", (q) => q.eq("status", "pending"))
@@ -207,16 +248,16 @@ export const getPendingForReview = query({
     const populatedReports = await Promise.all(
       reports.map(async (report) => {
         const reportingDriver = report.reportingDriverId
-          ? await ctx.db.get(report.reportingDriverId)
+          ? await get(report.reportingDriverId)
           : null;
         const reportingUser = report.reportingUserId
-          ? await ctx.db.get(report.reportingUserId)
+          ? await get(report.reportingUserId)
           : null;
         const reportedDriver = report.reportedDriverId
-          ? await ctx.db.get(report.reportedDriverId)
+          ? await get(report.reportedDriverId)
           : null;
-        const event = report.eventId ? await ctx.db.get(report.eventId) : null;
-        const race = report.raceId ? await ctx.db.get(report.raceId) : null;
+        const event = report.eventId ? await get(report.eventId) : null;
+        const race = report.raceId ? await get(report.raceId) : null;
 
         const reviews = await ctx.db
           .query("reviews")
@@ -226,18 +267,13 @@ export const getPendingForReview = query({
         const reviewCount = reviews.length;
 
         let atFaultDriver = report.atFaultDriverId
-          ? await ctx.db.get(report.atFaultDriverId)
+          ? await get(report.atFaultDriverId)
           : null;
 
-        if (!atFaultDriver && reviews.length > 0) {
-          const latestReview = reviews.reduce((latest, current) => {
-            const latestDate = latest.reviewDate || latest.createdAt || 0;
-            const currentDate = current.reviewDate || current.createdAt || 0;
-            return currentDate > latestDate ? current : latest;
-          });
-
-          if (latestReview.atFaultDriverId) {
-            atFaultDriver = await ctx.db.get(latestReview.atFaultDriverId);
+        if (!atFaultDriver) {
+          const latestReview = latestReviewForCurrentTarget(reviews, report);
+          if (latestReview?.atFaultDriverId) {
+            atFaultDriver = await get(latestReview.atFaultDriverId);
           }
         }
 
@@ -261,15 +297,16 @@ export const getPendingForReview = query({
 export const getReadyForFinalization = query({
   args: {},
   handler: async (ctx) => {
+    const get = cacheQueryDocuments(ctx.db);
     const populateDriverWithClass = async (
       driverId: Id<"drivers"> | null | undefined,
     ) => {
       if (!driverId) return null;
-      const driver = await ctx.db.get(driverId);
+      const driver = await get(driverId);
       if (!driver) return null;
 
       const driverClass = driver.driverClassId
-        ? await ctx.db.get(driver.driverClassId)
+        ? await get(driver.driverClassId)
         : null;
 
       return {
@@ -281,18 +318,17 @@ export const getReadyForFinalization = query({
 
     const reports = await ctx.db
       .query("reports")
-      .withIndex("by_status")
-      .filter((q) => q.eq(q.field("status"), "reviewed"))
+      .withIndex("by_status", (q) => q.eq("status", "reviewed"))
       .order("desc")
       .collect();
 
     const populatedReports = await Promise.all(
       reports.map(async (report) => {
         const reportingDriver = report.reportingDriverId
-          ? await ctx.db.get(report.reportingDriverId)
+          ? await get(report.reportingDriverId)
           : null;
         const reportingUser = report.reportingUserId
-          ? await ctx.db.get(report.reportingUserId)
+          ? await get(report.reportingUserId)
           : null;
         const reportedDriver = await populateDriverWithClass(
           report.reportedDriverId,
@@ -305,25 +341,22 @@ export const getReadyForFinalization = query({
 
         const reviewCount = reviews.length;
 
-        // Get atFaultDriverId from latest review if not set on report
-        let atFaultDriver = await populateDriverWithClass(report.atFaultDriverId);
+        // Get atFaultDriverId from latest current-target review if not set
+        let atFaultDriver = await populateDriverWithClass(
+          report.atFaultDriverId,
+        );
 
-        if (!atFaultDriver && reviews.length > 0) {
-          const latestReview = reviews.reduce((latest, current) => {
-            const latestDate = latest.reviewDate || latest.createdAt || 0;
-            const currentDate = current.reviewDate || current.createdAt || 0;
-            return currentDate > latestDate ? current : latest;
-          });
-
-          if (latestReview.atFaultDriverId) {
+        if (!atFaultDriver) {
+          const latestReview = latestReviewForCurrentTarget(reviews, report);
+          if (latestReview?.atFaultDriverId) {
             atFaultDriver = await populateDriverWithClass(
               latestReview.atFaultDriverId,
             );
           }
         }
 
-        const event = report.eventId ? await ctx.db.get(report.eventId) : null;
-        const race = report.raceId ? await ctx.db.get(report.raceId) : null;
+        const event = report.eventId ? await get(report.eventId) : null;
+        const race = report.raceId ? await get(report.raceId) : null;
 
         return {
           ...report,
@@ -344,7 +377,7 @@ export const getReadyForFinalization = query({
 
 export const create = mutation({
   args: {
-    reportingUserId: v.optional(v.id("users")),
+    reportingUserId: v.id("users"),
     reportingDriverId: v.optional(v.id("drivers")),
     reportedDriverId: v.id("drivers"),
     eventId: v.id("events"),
@@ -352,9 +385,11 @@ export const create = mutation({
     lap: v.string(),
     turn: v.string(),
     description: v.string(),
+    videoLink: v.optional(v.string()),
     videoTimestamp: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    await requireRole(ctx, args.reportingUserId, ["driver"]);
     // Validate that reporting and reported drivers are different if reportingDriverId is provided
     if (
       args.reportingDriverId &&
@@ -391,6 +426,32 @@ export const create = mutation({
       throw new UserFacingError("Reports have been locked for this series");
     }
 
+    // Check if reporting window has closed
+    if (series && series.reportingOpenTime && series.reportingCloseDuration) {
+      const { closeTime } = getReportingWindow(
+        new Date(event.eventDate),
+        series.reportingOpenTime,
+        series.reportingCloseDuration,
+      );
+      const now = new Date();
+      if (now > closeTime) {
+        throw new UserFacingError(
+          `Reporting closed at ${closeTime.toISOString()}. Reports can no longer be submitted for this event.`,
+        );
+      }
+    }
+
+    const trimmedVideoLink = args.videoLink?.trim();
+    const trimmedVideoTimestamp = args.videoTimestamp?.trim();
+    if (
+      series?.requireVideoEvidence &&
+      (!trimmedVideoLink || !trimmedVideoTimestamp)
+    ) {
+      throw new UserFacingError(
+        "Video link and video timestamp are required for this series",
+      );
+    }
+
     // Generate next reportId using sharded counter
     await reportCounter.inc(ctx, "reportId");
     const nextReportId = await reportCounter.count(ctx, "reportId");
@@ -405,7 +466,8 @@ export const create = mutation({
       lap: args.lap,
       turn: args.turn,
       description: args.description,
-      videoTimestamp: args.videoTimestamp,
+      videoLink: trimmedVideoLink,
+      videoTimestamp: trimmedVideoTimestamp,
       reportDate: now,
       status: "pending",
       isFinalized: false,
@@ -420,16 +482,19 @@ export const create = mutation({
 
 export const update = mutation({
   args: {
+    currentUserId: v.id("users"),
     reportId: v.id("reports"),
+    reportedDriverId: v.optional(v.id("drivers")),
     eventId: v.optional(v.id("events")),
     raceId: v.optional(v.id("races")),
     lap: v.optional(v.string()),
     turn: v.optional(v.string()),
     description: v.optional(v.string()),
+    videoLink: v.optional(v.string()),
     videoTimestamp: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { reportId, ...updates } = args;
+    const { currentUserId, reportId, ...updates } = args;
 
     const report = await ctx.db.get(reportId);
     if (!report) {
@@ -439,6 +504,13 @@ export const update = mutation({
     if (report.isFinalized) {
       throw new UserFacingError("Cannot edit a finalized report");
     }
+
+    const caller = await ctx.db.get(currentUserId);
+    if (!caller) {
+      throw new UserFacingError("User not found");
+    }
+    // Report edits are league-manager-only data-integrity corrections.
+    await requireRole(ctx, currentUserId as Id<"users">, ["league_manager"]);
 
     const nextEventId = updates.eventId ?? report.eventId;
     const nextRaceId = updates.raceId ?? report.raceId;
@@ -460,8 +532,92 @@ export const update = mutation({
       }
     }
 
+    const nextEvent = await ctx.db.get(nextEventId);
+    if (!nextEvent) {
+      throw new UserFacingError("Event not found");
+    }
+    const nextSeries = await ctx.db.get(nextEvent.seriesId);
+
+    const reportedDriverChanged =
+      updates.reportedDriverId !== undefined &&
+      String(updates.reportedDriverId) !== String(report.reportedDriverId);
+    const eventChanged =
+      updates.eventId !== undefined &&
+      String(nextEventId) !== String(report.eventId);
+    let seriesChanged = false;
+    if (eventChanged) {
+      const previousEvent = await ctx.db.get(report.eventId);
+      seriesChanged =
+        String(previousEvent?.seriesId ?? "") !== String(nextEvent.seriesId);
+    }
+
+    // Only re-validate the reported driver when the target itself changes or
+    // the report moves to another series. An unchanged legacy driver (e.g.
+    // one without a championship) must not block unrelated edits.
+    if (reportedDriverChanged || seriesChanged) {
+      const effectiveReportedDriverId =
+        updates.reportedDriverId ?? report.reportedDriverId;
+      const reportedDriverError = await validateReportedDriverForReport(
+        ctx,
+        { eventId: nextEventId, reportingDriverId: report.reportingDriverId },
+        effectiveReportedDriverId,
+      );
+      if (reportedDriverError) {
+        throw new UserFacingError(reportedDriverError);
+      }
+    }
+
+    let existingReviews: any[] = [];
+    if (reportedDriverChanged) {
+      existingReviews = await ctx.db
+        .query("reviews")
+        .withIndex("by_report", (q) => q.eq("reportId", reportId))
+        .collect();
+
+      const nextReportedDriver = await ctx.db.get(
+        updates.reportedDriverId as Id<"drivers">,
+      );
+      if (nextReportedDriver?.userId) {
+        const reviewerConflict = existingReviews.some(
+          (review: any) =>
+            String(review.userId) === String(nextReportedDriver.userId) ||
+            (review.secondStewardId &&
+              String(review.secondStewardId) ===
+                String(nextReportedDriver.userId)),
+        );
+        if (reviewerConflict) {
+          throw new UserFacingError(
+            "Cannot change the reported driver: the new reported driver authored an existing review on this report",
+          );
+        }
+      }
+    }
+
+    const nextVideoLink =
+      updates.videoLink !== undefined
+        ? updates.videoLink.trim()
+        : report.videoLink?.trim();
+    const nextVideoTimestamp =
+      updates.videoTimestamp !== undefined
+        ? updates.videoTimestamp.trim()
+        : report.videoTimestamp?.trim();
+
+    if (
+      nextSeries?.requireVideoEvidence &&
+      (!nextVideoLink || !nextVideoTimestamp)
+    ) {
+      throw new UserFacingError(
+        "Video link and video timestamp are required for this series",
+      );
+    }
+
     const cleanUpdates = Object.fromEntries(
-      Object.entries(updates).filter(([_, v]) => v !== undefined),
+      Object.entries({
+        ...updates,
+        videoLink: updates.videoLink !== undefined ? nextVideoLink : undefined,
+        videoTimestamp:
+          updates.videoTimestamp !== undefined ? nextVideoTimestamp : undefined,
+      }).filter(([_, v]) => v !== undefined),
     );
 
     await ctx.db.patch(reportId, {
@@ -469,13 +625,104 @@ export const update = mutation({
       updatedAt: Date.now(),
     });
 
+    if (reportedDriverChanged) {
+      // Reviews written before assessed-driver tracking assessed the previous
+      // driver (the target could not change before this mutation supported
+      // it). Stamp that provenance so latest-review defaults stay accurate.
+      for (const review of existingReviews) {
+        if ((review as any).assessedReportedDriverId === undefined) {
+          await ctx.db.patch(review._id, {
+            assessedReportedDriverId: report.reportedDriverId,
+          });
+        }
+      }
+
+      await recordChanges(ctx, {
+        tableName: "reports",
+        documentId: reportId.toString(),
+        changes: [
+          {
+            fieldName: "reportedDriverId",
+            fromValue: report.reportedDriverId,
+            toValue: updates.reportedDriverId,
+          },
+        ],
+        changedByUserId: currentUserId as Id<"users">,
+        source: "manual",
+      });
+    }
+
     return reportId;
   },
 });
 
-export const markAsReviewed = mutation({
-  args: { reportId: v.id("reports") },
+const finalizedDetailArgs = {
+  reportId: v.id("reports"),
+  lap: v.string(),
+  turn: v.string(),
+  description: v.string(),
+  videoLink: v.string(),
+  videoTimestamp: v.string(),
+};
+
+/** Verify the actor before correcting finalized incident details. */
+export const updateFinalizedDetails = action({
+  args: { discordAccessToken: v.string(), ...finalizedDetailArgs },
+  handler: async (ctx, args): Promise<Id<"reports">> => {
+    const { discordAccessToken, ...updates } = args;
+    const { userId: currentUserId, testSessionToken } = await requireCorrectionActor(ctx, discordAccessToken);
+    return await ctx.runMutation(internal.reports.updateFinalizedDetailsVerified, { ...updates, currentUserId, testSessionToken });
+  },
+});
+
+export const updateFinalizedDetailsVerified = internalMutation({
+  args: { currentUserId: v.id("users"), testSessionToken: v.optional(v.string()), ...finalizedDetailArgs },
   handler: async (ctx, args) => {
+    await requireRole(ctx, args.currentUserId, ["league_manager"]);
+    const report = await ctx.db.get(args.reportId);
+    if (!report) throw new UserFacingError("Report not found");
+    await assertCorrectionActorAndTarget(ctx, args.currentUserId, args.testSessionToken, report);
+    if (!report.isFinalized) {
+      throw new UserFacingError("Use the standard editor for reports that are not finalized");
+    }
+    const updates = {
+      lap: args.lap.trim(),
+      turn: args.turn.trim(),
+      description: args.description.trim(),
+      videoLink: args.videoLink.trim(),
+      videoTimestamp: args.videoTimestamp.trim(),
+    };
+    if (!updates.lap || !updates.turn || updates.description.length < 20) {
+      throw new UserFacingError("Lap, turn, and a description of at least 20 characters are required");
+    }
+    const event = await ctx.db.get(report.eventId);
+    if (!event) throw new UserFacingError("Event not found");
+    const series = await ctx.db.get(event.seriesId);
+    if (!series) throw new UserFacingError("Series not found");
+    if (series.requireVideoEvidence && (!updates.videoLink || !updates.videoTimestamp)) {
+      throw new UserFacingError("Video link and video timestamp are required for this series");
+    }
+    const changes = compareAndBuildChanges(report, updates, [
+      "lap", "turn", "description", "videoLink", "videoTimestamp",
+    ]);
+    if (changes.length > 0) {
+      await ctx.db.patch(report._id, { ...updates, updatedAt: Date.now() });
+      await recordChanges(ctx, {
+        tableName: "reports",
+        documentId: report._id,
+        changes,
+        changedByUserId: args.currentUserId,
+        source: "manual",
+      });
+    }
+    return report._id;
+  },
+});
+
+export const markAsReviewed = mutation({
+  args: { currentUserId: v.id("users"), reportId: v.id("reports") },
+  handler: async (ctx, args) => {
+    await requireExactRole(ctx, args.currentUserId, ["steward", "head_steward", "league_manager"]);
     const report = await ctx.db.get(args.reportId);
     if (!report) {
       throw new Error("Report not found");
@@ -516,6 +763,7 @@ export const finalize = mutation({
     adjustedReason: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    await requireExactRole(ctx, args.userId, ["head_steward", "league_manager"]);
     const report = await ctx.db.get(args.reportId);
     if (!report) {
       throw new Error("Report not found");
@@ -546,7 +794,16 @@ export const finalize = mutation({
     const isNoDriverAtFault = args.isNoDriverAtFault ?? false;
     const effectiveAtFaultDriverId = isNoDriverAtFault
       ? undefined
-      : args.atFaultDriverId ?? report.reportedDriverId;
+      : (args.atFaultDriverId ?? report.reportedDriverId);
+
+    const atFaultDriverError = await validateAtFaultDriverForReport(
+      ctx,
+      report,
+      effectiveAtFaultDriverId,
+    );
+    if (atFaultDriverError) {
+      return failure(atFaultDriverError);
+    }
 
     let appliedPenaltyDoc: any = null;
     if (args.appliedPenalty) {
@@ -567,154 +824,35 @@ export const finalize = mutation({
       updatedAt: now,
     });
 
-    if (effectiveAtFaultDriverId && appliedPenaltyDoc) {
-      const atFaultDriver = await ctx.db.get(effectiveAtFaultDriverId);
-      const pointsToAdd = appliedPenaltyDoc.licensePoints ?? 0;
+    const finalizeValues = {
+      isSelfReport: args.isSelfReport,
+      isAdjusted: args.isAdjusted,
+      adjustedReason: args.adjustedReason,
+      appliedPenalty: args.appliedPenalty,
+      atFaultDriverId: effectiveAtFaultDriverId,
+      finalDecision: args.finalDecision,
+      isNoDriverAtFault,
+    };
 
-      if (atFaultDriver && pointsToAdd > 0) {
-        await ctx.db.patch(effectiveAtFaultDriverId, {
-          accumulatedLicensePoints:
-            (atFaultDriver.accumulatedLicensePoints || 0) + pointsToAdd,
-        });
-      }
+    const auditChanges = compareAndBuildChanges(
+      report as any,
+      finalizeValues,
+      REPORT_AUDIT_FIELDS as any,
+    );
+
+    if (auditChanges.length > 0) {
+      await recordChanges(ctx, {
+        tableName: "reports",
+        documentId: args.reportId.toString(),
+        changes: auditChanges,
+        changedByUserId: args.userId,
+        source: "manual",
+      });
     }
 
     const event = await ctx.db.get(report.eventId);
     if (event) {
-      const events = await ctx.db
-        .query("events")
-        .withIndex("by_series", (q) => q.eq("seriesId", event.seriesId))
-        .collect();
-
-      const drivers = await ctx.db
-        .query("drivers")
-        .withIndex("by_championship", (q) =>
-          q.eq("championshipId", event.seriesId),
-        )
-        .collect();
-
-      const penaltyAccumulator: Record<string, number> = {};
-
-      for (const evt of events) {
-        const evtReports = await ctx.db
-          .query("reports")
-          .withIndex("by_event", (q) => q.eq("eventId", evt._id))
-          .collect();
-
-        const finalizedReports = evtReports.filter(
-          (r) => r.status === "finalized",
-        );
-
-        for (const finalizedReport of finalizedReports) {
-          if (finalizedReport.isNoDriverAtFault) {
-            continue;
-          }
-
-          let penalty: any = null;
-          if (finalizedReport.appliedPenalty) {
-            penalty = await ctx.db.get(finalizedReport.appliedPenalty as any);
-          }
-
-          const points = penalty?.licensePoints ?? 0;
-          const driverId =
-            finalizedReport.atFaultDriverId?.toString() ||
-            finalizedReport.reportedDriverId.toString();
-
-          if (penaltyAccumulator[driverId]) {
-            penaltyAccumulator[driverId] += points;
-          } else {
-            penaltyAccumulator[driverId] = points;
-          }
-        }
-      }
-
-      const seriesPenalties = await ctx.db
-        .query("seriesPenalties")
-        .withIndex("by_series", (q) => q.eq("seriesId", event.seriesId))
-        .collect();
-
-      for (const driver of drivers) {
-        const driverId = driver._id.toString();
-        const totalPoints = penaltyAccumulator[driverId] ?? 0;
-        const driverClassId = driver.driverClassId || null;
-
-        console.log(
-          `[FINALIZE] Checking driver ${driver.driverNumber} (${driverId}): totalPoints=${totalPoints}, driverClassId=${driverClassId}`,
-        );
-
-        const existingDriverSeriesPenalties = await ctx.db
-          .query("driverSeriesPenalties")
-          .withIndex("by_driver_and_series", (q) =>
-            q.eq("driverId", driver._id).eq("seriesId", event.seriesId),
-          )
-          .collect();
-
-        const assignedThresholds: string[] = [];
-        for (const dsp of existingDriverSeriesPenalties) {
-          const linkedReview = dsp.raceBanReviewId
-            ? await ctx.db.get(dsp.raceBanReviewId)
-            : await ctx.db
-                .query("raceBanReviews")
-                .withIndex("by_driver_series_penalty", (q) =>
-                  q.eq("driverSeriesPenaltyId", dsp._id),
-                )
-                .first();
-          const thresholdDoc = await ctx.db.get(dsp.seriesPenaltyThresholdId);
-          const requiresReview =
-            dsp.requiresReview ?? thresholdDoc?.requiresReview ?? false;
-          const stillActive =
-            !dsp.isServed ||
-            (requiresReview && linkedReview?.status !== "completed");
-          if (stillActive) {
-            assignedThresholds.push(dsp.seriesPenaltyThresholdId.toString());
-          }
-        }
-
-        console.log(
-          `[FINALIZE] Driver ${driver.driverNumber} has ${existingDriverSeriesPenalties.length} existing penalties, ${assignedThresholds.length} unserved`,
-        );
-
-        for (const seriesPenalty of seriesPenalties) {
-          const thresholds = await ctx.db
-            .query("seriesPenaltyThresholds")
-            .withIndex("by_series_penalty", (q) =>
-              q.eq("seriesPenaltyId", seriesPenalty._id),
-            )
-            .collect();
-
-          for (const threshold of thresholds) {
-            const appliesToDriver =
-              driverClassId &&
-              threshold.driverClassIds &&
-              threshold.driverClassIds.includes(driverClassId as any);
-            const thresholdMet = totalPoints >= threshold.threshold;
-            const alreadyAssigned = assignedThresholds.includes(
-              threshold._id.toString(),
-            );
-
-            console.log(
-              `[FINALIZE] Checking threshold for ${seriesPenalty.penaltyName}: applies=${appliesToDriver}, threshold=${threshold.threshold}, met=${thresholdMet}, alreadyAssigned=${alreadyAssigned}`,
-            );
-
-            if (appliesToDriver && thresholdMet && !alreadyAssigned) {
-              console.log(
-                `[FINALIZE] >>> ASSIGNING penalty ${seriesPenalty.penaltyName} to driver ${driver.driverNumber}`,
-              );
-              const insertedId = await ctx.db.insert("driverSeriesPenalties", {
-                driverId: driver._id,
-                seriesId: event.seriesId,
-                seriesPenaltyId: seriesPenalty._id,
-                seriesPenaltyThresholdId: threshold._id,
-                isServed: false,
-                requiresReview: threshold.requiresReview ?? false,
-                pointsAtAssignment: totalPoints,
-                assignedAt: Date.now(),
-              });
-              console.log(`[FINALIZE] >>> ASSIGNED with ID: ${insertedId}`);
-            }
-          }
-        }
-      }
+      await recalculateSeriesLicensePoints(ctx, event.seriesId);
     }
 
     return success(args.reportId);
@@ -746,10 +884,9 @@ export const updateFinalizedDecision = mutation({
       );
     }
 
-    await requireRole(ctx, args.userId, ["head_steward", "league_manager"]);
+    await requireExactRole(ctx, args.userId, ["head_steward", "league_manager"]);
 
-    const now = Date.now();
-    await ctx.db.patch(args.reportId, {
+    const updates = {
       finalDecision: args.finalDecision,
       appliedPenalty: args.appliedPenalty,
       atFaultDriverId: args.isNoDriverAtFault
@@ -758,11 +895,46 @@ export const updateFinalizedDecision = mutation({
       isNoDriverAtFault: args.isNoDriverAtFault ?? false,
       officialNotes: args.officialNotes,
       isSelfReport: args.isSelfReport,
+    };
+
+    const atFaultDriverError = await validateAtFaultDriverForReport(
+      ctx,
+      report,
+      updates.atFaultDriverId,
+    );
+    if (atFaultDriverError) {
+      return failure(atFaultDriverError);
+    }
+
+    const now = Date.now();
+    await ctx.db.patch(args.reportId, {
+      ...updates,
       isEdited: true,
       editedBy: args.userId,
       editedAt: now,
       updatedAt: now,
     });
+
+    const auditChanges = compareAndBuildChanges(
+      report as any,
+      updates as any,
+      REPORT_AUDIT_FIELDS as any,
+    );
+
+    if (auditChanges.length > 0) {
+      await recordChanges(ctx, {
+        tableName: "reports",
+        documentId: args.reportId.toString(),
+        changes: auditChanges,
+        changedByUserId: args.userId,
+        source: "manual",
+      });
+    }
+
+    const event = await ctx.db.get(report.eventId);
+    if (event) {
+      await recalculateSeriesLicensePoints(ctx, event.seriesId);
+    }
 
     return success(args.reportId);
   },
@@ -782,6 +954,7 @@ export const createBySteward = mutation({
     recommendedPenalty: v.string(),
     atFaultDriverId: v.optional(v.id("drivers")),
     isNoDriverAtFault: v.optional(v.boolean()),
+    videoLink: v.optional(v.string()),
     videoTimestamp: v.optional(v.string()),
     secondStewardId: v.optional(v.id("users")),
     isSelfReport: v.optional(v.boolean()),
@@ -791,6 +964,7 @@ export const createBySteward = mutation({
     reportNumber: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    await requireExactRole(ctx, args.reportingUserId, ["steward", "head_steward", "league_manager"]);
     const now = Date.now();
 
     // Check if series is locked
@@ -857,6 +1031,7 @@ export const createBySteward = mutation({
       lap: args.lap,
       turn: args.turn,
       description: args.description ?? args.incidentDescription,
+      videoLink: args.videoLink,
       videoTimestamp: args.videoTimestamp,
       reportDate: now,
       status: "pending",
@@ -921,10 +1096,12 @@ export const createBySteward = mutation({
 
 export const reject = mutation({
   args: {
+    currentUserId: v.id("users"),
     reportId: v.id("reports"),
     finalDecision: v.string(),
   },
   handler: async (ctx, args) => {
+    await requireExactRole(ctx, args.currentUserId, ["head_steward", "league_manager"]);
     const report = await ctx.db.get(args.reportId);
     if (!report) {
       throw new Error("Report not found");
@@ -946,18 +1123,28 @@ export const reject = mutation({
   },
 });
 
+function summarizeReports(reports: Iterable<Doc<"reports">>) {
+  const counts = { total: 0, pending: 0, reviewed: 0, finalized: 0, rejected: 0 };
+  for (const report of reports) {
+    counts.total++;
+    counts[report.status]++;
+  }
+  return counts;
+}
+
 export const getStats = query({
   args: {},
-  handler: async (ctx) => {
-    const reports = await ctx.db.query("reports").collect();
+  handler: async (ctx) => summarizeReports(await ctx.db.query("reports").collect()),
+});
 
-    return {
-      total: reports.length,
-      pending: reports.filter((r) => r.status === "pending").length,
-      reviewed: reports.filter((r) => r.status === "reviewed").length,
-      finalized: reports.filter((r) => r.status === "finalized").length,
-      rejected: reports.filter((r) => r.status === "rejected").length,
-    };
+export const getQueueCounts = query({
+  args: {},
+  handler: async (ctx) => {
+    const [pending, reviewed] = await Promise.all([
+      ctx.db.query("reports").withIndex("by_status", (q) => q.eq("status", "pending")).collect(),
+      ctx.db.query("reports").withIndex("by_status", (q) => q.eq("status", "reviewed")).collect(),
+    ]);
+    return { pending: pending.length, readyForFinalization: reviewed.length };
   },
 });
 
@@ -973,34 +1160,20 @@ export const getDashboardStats = query({
     seriesId: v.optional(v.id("series")),
   },
   handler: async (ctx, args) => {
-    const reports = await ctx.db.query("reports").collect();
-    const eventSeriesCache = new Map<string, string | null>();
-
-    const filteredReports = [];
-    for (const report of reports) {
-      if (!args.seriesId) {
-        filteredReports.push(report);
-        continue;
-      }
-
-      const eventId = report.eventId.toString();
-      if (!eventSeriesCache.has(eventId)) {
-        const event = await ctx.db.get(report.eventId);
-        eventSeriesCache.set(eventId, event?.seriesId?.toString() ?? null);
-      }
-
-      if (eventSeriesCache.get(eventId) === args.seriesId.toString()) {
-        filteredReports.push(report);
-      }
+    const { seriesId } = args;
+    if (!seriesId) {
+      return summarizeReports(await ctx.db.query("reports").collect());
     }
 
-    return {
-      total: filteredReports.length,
-      pending: filteredReports.filter((r) => r.status === "pending").length,
-      reviewed: filteredReports.filter((r) => r.status === "reviewed").length,
-      finalized: filteredReports.filter((r) => r.status === "finalized").length,
-      rejected: filteredReports.filter((r) => r.status === "rejected").length,
-    };
+    const events = await ctx.db.query("events")
+      .withIndex("by_series", (q) => q.eq("seriesId", seriesId))
+      .collect();
+    const reportsByEvent = await Promise.all(events.map((event) =>
+      ctx.db.query("reports")
+        .withIndex("by_event", (q) => q.eq("eventId", event._id))
+        .collect(),
+    ));
+    return summarizeReports(reportsByEvent.flat());
   },
 });
 
@@ -1215,8 +1388,8 @@ export const getDriverIndividualPenalties = query({
   handler: async (ctx, args) => {
     const reports = await ctx.db
       .query("reports")
-      .withIndex("by_reported_driver", (q) =>
-        q.eq("reportedDriverId", args.driverId),
+      .withIndex("by_at_fault_driver", (q) =>
+        q.eq("atFaultDriverId", args.driverId),
       )
       .filter((q) => q.eq(q.field("status"), "finalized"))
       .collect();
@@ -1241,6 +1414,7 @@ export const getDriverIndividualPenalties = query({
           turn: report.turn,
           appliedPenalty,
           finalDecision: report.finalDecision,
+          isSelfReport: report.isSelfReport ?? false,
         };
       }),
     );
@@ -1250,8 +1424,14 @@ export const getDriverIndividualPenalties = query({
     );
 
     return penaltiesWithPenalty.sort((a, b) => {
-      const pointsA = (a.appliedPenalty as any)?.licensePoints ?? 0;
-      const pointsB = (b.appliedPenalty as any)?.licensePoints ?? 0;
+      const pointsA = getEffectiveLicensePoints(
+        a.appliedPenalty as any,
+        a.isSelfReport,
+      );
+      const pointsB = getEffectiveLicensePoints(
+        b.appliedPenalty as any,
+        b.isSelfReport,
+      );
 
       if (pointsA !== pointsB) {
         return pointsB - pointsA;
@@ -1288,13 +1468,7 @@ export const getEventExportData = query({
           .withIndex("by_report", (q) => q.eq("reportId", report._id))
           .collect();
 
-        if (reviews.length > 0) {
-          review = reviews.reduce((latest, current) => {
-            const latestDate = latest.reviewDate || latest.createdAt || 0;
-            const currentDate = current.reviewDate || current.createdAt || 0;
-            return currentDate > latestDate ? current : latest;
-          });
-        }
+        review = latestReviewForCurrentTarget(reviews, report);
 
         if (report.status === "reviewed" && !review?.recommendedPenalty) {
           return null;
@@ -1309,7 +1483,8 @@ export const getEventExportData = query({
           return null;
         }
 
-        const atFaultDriverId = report.atFaultDriverId || report.reportedDriverId;
+        const atFaultDriverId =
+          report.atFaultDriverId || report.reportedDriverId;
         const atFaultDriver = await ctx.db.get(atFaultDriverId);
 
         if (
@@ -1326,9 +1501,9 @@ export const getEventExportData = query({
           userOfficialName = user?.officialName;
         }
         const displayName = atFaultDriver
-          ? (userOfficialName ||
-              atFaultDriver.officialName ||
-              atFaultDriver.driverName)
+          ? userOfficialName ||
+            atFaultDriver.officialName ||
+            atFaultDriver.driverName
           : null;
 
         let driverClassDisplayName: string | null = null;
@@ -1359,14 +1534,19 @@ export const getEventExportData = query({
 
         if (appliedPenalty) {
           const baseTimePenalty = isLap1
-            ? (appliedPenalty.timePenaltyLap1 ?? appliedPenalty.timePenalty ?? 0)
+            ? (appliedPenalty.timePenaltyLap1 ??
+              appliedPenalty.timePenalty ??
+              0)
             : (appliedPenalty.timePenalty ?? 0);
           const selfReportReduction = appliedPenalty.selfReportReduction ?? 0;
           timePenaltySeconds =
             appliedPenalty && report.isSelfReport
               ? Math.max(0, baseTimePenalty - selfReportReduction)
               : baseTimePenalty;
-          licensePoints = appliedPenalty.licensePoints ?? null;
+          licensePoints = getEffectiveLicensePoints(
+            appliedPenalty,
+            report.isSelfReport,
+          );
         }
 
         const stewardNames: string[] = [];
@@ -1429,7 +1609,7 @@ export const getEventExportData = query({
   },
 });
 
-export const debugReportState = query({
+export const debugReportState = internalQuery({
   args: { reportId: v.id("reports") },
   handler: async (ctx, args) => {
     console.log(`[DEBUG] Getting debug state for report: ${args.reportId}`);

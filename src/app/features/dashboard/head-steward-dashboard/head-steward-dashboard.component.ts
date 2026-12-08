@@ -32,7 +32,7 @@ import { EventStatusCardComponent } from "../event-status-card/event-status-card
             Manage active reviews, finalization queue, and series penalties.
           </p>
         </div>
-        <a [routerLink]="['/reviews']" [queryParams]="{ tab: 'search' }">
+        <a [routerLink]="['/reviews', 'search']">
           <app-button variant="secondary">Search Reviews</app-button>
         </a>
       </div>
@@ -59,9 +59,11 @@ import { EventStatusCardComponent } from "../event-status-card/event-status-card
         [limit]="15"
       />
 
-      <app-dashboard-race-review-request-list />
+      <app-dashboard-race-review-request-list #pendingRequests />
 
-      <app-dashboard-race-review-requirements />
+      <app-dashboard-race-review-requirements
+        (reviewCompleted)="pendingRequests.loadRequests()"
+      />
 
       <app-dashboard-series-penalty-list />
     </div>

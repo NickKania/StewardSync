@@ -10,21 +10,35 @@
 
 import type * as actions from "../actions.js";
 import type * as auth from "../auth.js";
+import type * as changeHistory from "../changeHistory.js";
 import type * as cleanup from "../cleanup.js";
 import type * as debug from "../debug.js";
+import type * as discord from "../discord.js";
 import type * as driverClasses from "../driverClasses.js";
+import type * as driverMeetingDiscord from "../driverMeetingDiscord.js";
+import type * as driverMeetingThreads from "../driverMeetingThreads.js";
 import type * as driverSeriesPenalties from "../driverSeriesPenalties.js";
 import type * as drivers from "../drivers.js";
 import type * as events from "../events.js";
 import type * as lib_aiMatcher from "../lib/aiMatcher.js";
+import type * as lib_audit from "../lib/audit.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_deterministicMatcher from "../lib/deterministicMatcher.js";
+import type * as lib_discordAuth from "../lib/discordAuth.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_formatting from "../lib/formatting.js";
+import type * as lib_licensePoints from "../lib/licensePoints.js";
+import type * as lib_penalties from "../lib/penalties.js";
+import type * as lib_queryCache from "../lib/queryCache.js";
 import type * as lib_raceMatcher from "../lib/raceMatcher.js";
+import type * as lib_reportValidation from "../lib/reportValidation.js";
+import type * as lib_reportingWindow from "../lib/reportingWindow.js";
 import type * as lib_reports from "../lib/reports.js";
 import type * as lib_result from "../lib/result.js";
 import type * as lib_selfReportParser from "../lib/selfReportParser.js";
+import type * as lib_simgridCsv from "../lib/simgridCsv.js";
+import type * as lib_simgridRaces from "../lib/simgridRaces.js";
+import type * as lib_testMode from "../lib/testMode.js";
 import type * as migrations from "../migrations.js";
 import type * as migrations_backfillReportIds from "../migrations/backfillReportIds.js";
 import type * as penalties from "../penalties.js";
@@ -39,10 +53,12 @@ import type * as seed from "../seed.js";
 import type * as selfReportDiscord from "../selfReportDiscord.js";
 import type * as selfReportLinking from "../selfReportLinking.js";
 import type * as series from "../series.js";
+import type * as seriesCopy from "../seriesCopy.js";
 import type * as seriesPenalties from "../seriesPenalties.js";
 import type * as seriesPenaltyThresholds from "../seriesPenaltyThresholds.js";
 import type * as statistics from "../statistics.js";
 import type * as steamUserMappings from "../steamUserMappings.js";
+import type * as testMode from "../testMode.js";
 import type * as users from "../users.js";
 
 import type {
@@ -54,21 +70,35 @@ import type {
 declare const fullApi: ApiFromModules<{
   actions: typeof actions;
   auth: typeof auth;
+  changeHistory: typeof changeHistory;
   cleanup: typeof cleanup;
   debug: typeof debug;
+  discord: typeof discord;
   driverClasses: typeof driverClasses;
+  driverMeetingDiscord: typeof driverMeetingDiscord;
+  driverMeetingThreads: typeof driverMeetingThreads;
   driverSeriesPenalties: typeof driverSeriesPenalties;
   drivers: typeof drivers;
   events: typeof events;
   "lib/aiMatcher": typeof lib_aiMatcher;
+  "lib/audit": typeof lib_audit;
   "lib/auth": typeof lib_auth;
   "lib/deterministicMatcher": typeof lib_deterministicMatcher;
+  "lib/discordAuth": typeof lib_discordAuth;
   "lib/errors": typeof lib_errors;
   "lib/formatting": typeof lib_formatting;
+  "lib/licensePoints": typeof lib_licensePoints;
+  "lib/penalties": typeof lib_penalties;
+  "lib/queryCache": typeof lib_queryCache;
   "lib/raceMatcher": typeof lib_raceMatcher;
+  "lib/reportValidation": typeof lib_reportValidation;
+  "lib/reportingWindow": typeof lib_reportingWindow;
   "lib/reports": typeof lib_reports;
   "lib/result": typeof lib_result;
   "lib/selfReportParser": typeof lib_selfReportParser;
+  "lib/simgridCsv": typeof lib_simgridCsv;
+  "lib/simgridRaces": typeof lib_simgridRaces;
+  "lib/testMode": typeof lib_testMode;
   migrations: typeof migrations;
   "migrations/backfillReportIds": typeof migrations_backfillReportIds;
   penalties: typeof penalties;
@@ -83,10 +113,12 @@ declare const fullApi: ApiFromModules<{
   selfReportDiscord: typeof selfReportDiscord;
   selfReportLinking: typeof selfReportLinking;
   series: typeof series;
+  seriesCopy: typeof seriesCopy;
   seriesPenalties: typeof seriesPenalties;
   seriesPenaltyThresholds: typeof seriesPenaltyThresholds;
   statistics: typeof statistics;
   steamUserMappings: typeof steamUserMappings;
+  testMode: typeof testMode;
   users: typeof users;
 }>;
 
@@ -117,28 +149,5 @@ export declare const internal: FilterApi<
 >;
 
 export declare const components: {
-  shardedCounter: {
-    public: {
-      add: FunctionReference<
-        "mutation",
-        "internal",
-        { count: number; name: string; shard?: number; shards?: number },
-        number
-      >;
-      count: FunctionReference<"query", "internal", { name: string }, number>;
-      estimateCount: FunctionReference<
-        "query",
-        "internal",
-        { name: string; readFromShards?: number; shards?: number },
-        any
-      >;
-      rebalance: FunctionReference<
-        "mutation",
-        "internal",
-        { name: string; shards?: number },
-        any
-      >;
-      reset: FunctionReference<"mutation", "internal", { name: string }, any>;
-    };
-  };
+  shardedCounter: import("@convex-dev/sharded-counter/_generated/component.js").ComponentApi<"shardedCounter">;
 };

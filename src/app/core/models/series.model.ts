@@ -9,6 +9,7 @@ export interface Series {
   reportingOpenTime?: string;
   reportingCloseDuration?: number;
   isReportingLocked?: boolean;
+  requireVideoEvidence?: boolean;
   isActive?: boolean;
   seriesPenaltyNotes?: string;
   scheduledImportTime?: string;
@@ -91,7 +92,7 @@ export interface DriverSeriesPenaltyDetails {
 
 export interface SeriesLicensePointsWithPenalties {
   driverId: string;
-  driverNumber: number;
+  driverNumber?: number;
   driverName: string;
   totalLicensePoints: number;
   seriesPenalties: DriverSeriesPenalty[];
@@ -105,7 +106,69 @@ export interface Penalty {
   selfReportReduction?: number;
   timePenaltyLap1: number;
   licensePoints: number;
+  selfReportLicensePointReduction?: number;
   allowNoDriverAtFault?: boolean;
   createdAt: number;
   series?: Series;
+}
+
+export interface SeriesCopyPenaltyPreview {
+  name: string;
+  timePenalty: number;
+  selfReportReduction?: number;
+  timePenaltyLap1: number;
+  licensePoints: number;
+  selfReportLicensePointReduction?: number;
+  allowNoDriverAtFault?: boolean;
+}
+
+export interface SeriesCopyThresholdPreview {
+  threshold: number;
+  requiresReview: boolean;
+  sourceClasses: string[];
+  matchedClassIds: Id<'driverClasses'>[];
+  matchedClasses?: Array<{
+    id: Id<'driverClasses'>;
+    className: string;
+    displayName: string;
+  }>;
+  unmatchedClasses: string[];
+}
+
+export interface SeriesCopySeriesPenaltyPreview {
+  penaltyName: string;
+  penaltyDescription?: string;
+  alreadyExists: boolean;
+  thresholds: SeriesCopyThresholdPreview[];
+}
+
+export interface SeriesCopySessionPreview {
+  raceNumber?: number;
+  sessionName?: string;
+}
+
+export interface SeriesCopyPreview {
+  penalties: {
+    toCreate: SeriesCopyPenaltyPreview[];
+    alreadyExists: string[];
+  };
+  seriesPenalties: SeriesCopySeriesPenaltyPreview[];
+  sessions: {
+    byEvent: Record<string, {
+      toCreate: SeriesCopySessionPreview[];
+      alreadyExists: string[];
+    }>;
+    eventsNotFound: number[];
+  };
+}
+
+export interface SeriesCopyResult {
+  penaltiesCreated: number;
+  penaltiesSkipped: number;
+  seriesPenaltiesCreated: number;
+  seriesPenaltiesSkipped: number;
+  thresholdsCreated: number;
+  sessionsCreated: number;
+  sessionsSkipped: number;
+  warnings: string[];
 }

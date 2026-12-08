@@ -1,116 +1,63 @@
-import { action } from "./_generated/server";
+import { action, internalAction, internalQuery } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
-import { api } from "./_generated/api";
-
-interface SimGridDriver {
-  username: string;
-  realName: string;
-  identifier: string;
-  steam64Id: string;
-  platform: string;
-  carNumber: string;
-  carClass: string;
-  carName: string;
-  fiaEsportsLicenceNumber: string;
-  registeredAt: string;
-}
-
-function parseCSV(csvText: string): SimGridDriver[] {
-  const lines = csvText.trim().split('\n');
-  const headers = lines[0].split(',').map(h => h.trim());
-  
-  const drivers: SimGridDriver[] = [];
-  
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line.trim()) continue;
-    
-    const values: string[] = [];
-    let inQuotes = false;
-    let current = '';
-    
-    for (let char of line) {
-      if (char === '"') {
-        inQuotes = !inQuotes;
-      } else if (char === ',' && !inQuotes) {
-        values.push(current.trim());
-        current = '';
-      } else {
-        current += char;
-      }
-    }
-    values.push(current.trim());
-    
-    const driver: Partial<SimGridDriver> = {};
-    headers.forEach((header, index) => {
-      const value = values[index] || '';
-      switch (header.toLowerCase()) {
-        case 'username':
-          driver.username = value;
-          break;
-        case 'real name':
-          driver.realName = value;
-          break;
-        case 'identifier':
-          driver.identifier = value;
-          break;
-        case 'steam64_id':
-          driver.steam64Id = value;
-          break;
-        case 'platform':
-          driver.platform = value;
-          break;
-        case 'car number':
-          driver.carNumber = value;
-          break;
-        case 'car class':
-          driver.carClass = value;
-          break;
-        case 'car name':
-          driver.carName = value;
-          break;
-        case 'fia esports licence number':
-          driver.fiaEsportsLicenceNumber = value;
-          break;
-        case 'registered at':
-          driver.registeredAt = value;
-          break;
-      }
-    });
-    
-    drivers.push(driver as SimGridDriver);
-  }
-  
-  return drivers;
-}
+import { internal } from "./_generated/api";
+import { parseSimGridDriversCsv } from "./lib/simgridCsv";
+import { requireRole } from "./lib/auth";
 
 interface ImportOrUpdateDriverResult {
   action: "created" | "updated";
-  driverId: string;
+  driverId: Id<"drivers">;
 }
 
 // Helper function to avoid circular type inference in Convex
 async function runImportOrUpdateDriver(
   ctx: any,
   args: {
-    championshipId: string;
-    driverNumber: number;
+    championshipId: Id<"series">;
+    driverNumber?: number;
     driverName: string;
     username?: string;
     steamId?: string;
-    driverClassId?: string;
+    driverClassId?: Id<"driverClasses">;
   },
 ): Promise<ImportOrUpdateDriverResult> {
   // @ts-ignore - Circular type inference in Convex API
-  return ctx.runMutation(api.drivers.importOrUpdateDriver, args);
+  return ctx.runMutation(internal.drivers.importOrUpdateDriver, args);
 }
 
-export const importDriversFromSimGrid = action({
-  args: {
-    championshipId: v.id("series"),
-    simgridChampionshipId: v.string(),
+const driverImportArgs = {
+  championshipId: v.id("series"),
+  simgridChampionshipId: v.string(),
+};
+
+export const authorizeSimGridImport = internalQuery({
+  args: { currentUserId: v.id("users") },
+  handler: async (ctx, { currentUserId }) => {
+    await requireRole(ctx, currentUserId, ["event_manager", "league_manager"]);
   },
-  handler: async (ctx: any, args) => {
+});
+
+export const importDriversFromSimGrid = action({
+  args: { currentUserId: v.id("users"), ...driverImportArgs },
+  handler: async (ctx, { currentUserId, ...args }): Promise<DriverImportResult> => {
+    await ctx.runQuery(internal.actions.authorizeSimGridImport, { currentUserId });
+    return ctx.runAction(internal.actions.runDriverImport, args);
+  },
+});
+
+type DriverImportResult =
+  | {
+      success: true;
+      imported: number;
+      markedInactive: number;
+      results: Array<{ action: string; driverId: Id<"drivers">; name: string }>;
+    }
+  | { success: false; error: string };
+
+export const runDriverImport = internalAction({
+  args: driverImportArgs,
+  handler: async (ctx: any, args): Promise<DriverImportResult> => {
     const apiKey = process.env["SIMGRID_API_KEY"];
     if (!apiKey) {
       throw new Error("SIMGRID_API_KEY environment variable not configured");
@@ -130,20 +77,23 @@ export const importDriversFromSimGrid = action({
       }
       
       const csvText = await response.text();
-      const simgridDrivers = parseCSV(csvText);
+      const simgridDrivers = parseSimGridDriversCsv(csvText);
 
-      const results: Array<{ action: string; driverId: string; name: string }> = [];
+      const results: Array<{
+        action: string;
+        driverId: Id<"drivers">;
+        name: string;
+      }> = [];
 
       for (const simgridDriver of simgridDrivers) {
-        const carNumber = parseInt(simgridDriver.carNumber, 10);
-        if (isNaN(carNumber)) {
-          continue;
-        }
+        const carNumber = simgridDriver.carNumber?.trim()
+          ? Number(simgridDriver.carNumber)
+          : undefined;
 
         // Get or create driver class based on carClass from SimGrid
-        let driverClassId: string | undefined;
+        let driverClassId: Id<"driverClasses"> | undefined;
         if (simgridDriver.carClass) {
-          const classResult: any = await ctx.runMutation(api.driverClasses.getOrCreate, {
+          const classResult: any = await ctx.runMutation(internal.driverClasses.getOrCreate, {
             seriesId: args.championshipId,
             className: simgridDriver.carClass,
           });
@@ -152,7 +102,7 @@ export const importDriversFromSimGrid = action({
 
         const result = await runImportOrUpdateDriver(ctx, {
           championshipId: args.championshipId,
-          driverNumber: carNumber,
+          ...(carNumber === undefined ? {} : { driverNumber: carNumber }),
           driverName: simgridDriver.realName,
           username: simgridDriver.username,
           steamId: simgridDriver.steam64Id || undefined,
@@ -166,10 +116,9 @@ export const importDriversFromSimGrid = action({
         });
       }
 
-      const activeNumbers = simgridDrivers.map((d) => parseInt(d.carNumber, 10));
-      const inactiveResult: any = await ctx.runMutation(api.drivers.markInactiveDrivers, {
+      const inactiveResult: any = await ctx.runMutation(internal.drivers.markInactiveDrivers, {
         championshipId: args.championshipId,
-        activeDriverNumbers: activeNumbers,
+        activeDriverIds: results.map((result) => result.driverId),
       });
 
       return {
