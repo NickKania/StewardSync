@@ -180,6 +180,9 @@ describe("SelfReportAutoDetectPanelComponent", () => {
     expect(component.result()).toEqual(MATCH);
     expect(component.error()).toBe("");
     expect(component.busy()).toBeNull();
+
+    component.updateMessageUrl("https://discord.com/channels/1/2/999");
+    expect(component.result()).toBeNull();
   });
 
   it("hides bulk linking on truncated scans and applies link status to the selected candidate only", async () => {

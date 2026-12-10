@@ -1,7 +1,7 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { DiscordMessage } from "../selfReportDiscord";
 import { matchSelfReportsWithAI, type AIMatchResult, type AIReportInput, type AISelfReportInput } from "./aiMatcher";
-import { normalizeDriverName, normalizeUsername, type DriverIdentity } from "./deterministicMatcher";
+import { matchSelfReportsDeterministic, normalizeDriverName, normalizeUsername, type DriverIdentity } from "./deterministicMatcher";
 import { getDiscordMessageId } from "./discordMessage";
 import { matchRace, normalizeTrackName, type EventWithRaces, type RaceMatchResult } from "./raceMatcher";
 import { parseSelfReportMessages, testPatterns, type ParsedDriver, type ParsedSelfReport } from "./selfReportParser";
@@ -226,6 +226,7 @@ export async function analyzeMessages(
   const inputs: AISelfReportInput[] = [];
   const candidatesById = new Map<string, SelfReportLinkCandidate>();
   const candidateIdentities = new Map<string, { discordId?: string; username?: string }>();
+  const authorMismatchCandidates = new Set<string>();
   const reportsById = new Map<string, EventReport>(reports.map((report) => [report.reportId, report]));
   const linkedMessageIds = new Set(reports.flatMap((report) => (report.selfReportMessageId ? [report.selfReportMessageId] : [])));
 
@@ -264,11 +265,17 @@ export async function analyzeMessages(
         ((raceMatch.matchType !== "fallback" && trackSpecified) || hasSeriesDriver);
       if (!isAlreadyLinked && !belongsToEvent) continue;
 
+      const authorMismatch = !!message.authorId && (
+        (!!parsed.reportingDiscordId && parsed.reportingDiscordId !== message.authorId) ||
+        (!!atFault.discordId && atFault.discordId !== message.authorId)
+      );
+
       result.selfReportMessages++;
       for (const affected of otherDrivers) {
         const candidateId = await candidateKey(message.id, atFault, driverKey(affected), parsed);
         if (candidatesById.has(candidateId)) continue;
         const warnings: string[] = [];
+        if (authorMismatch) warnings.push("Discord message author does not match the named reporting driver");
         if (!atFault.driverId) warnings.push("Reporting driver was not found in this series");
         if (!affected.driverId) warnings.push("Involved party was not found in this series");
         if (!parsed.lap || !parsed.turn) warnings.push("Lap or turn is missing");
@@ -297,6 +304,7 @@ export async function analyzeMessages(
           description: parsed.description,
         };
         candidatesById.set(candidateId, candidate);
+        if (authorMismatch) authorMismatchCandidates.add(candidateId);
         candidateIdentities.set(candidateId, {
           discordId: atFault.discordId || message.authorId || undefined,
           username: atFault.username || message.authorUsername || undefined,
@@ -327,27 +335,60 @@ export async function analyzeMessages(
 
   const matchableReports = reports.filter((report) => report.status !== "rejected");
   const openReports = matchableReports.filter((report) => !report.isFinalized);
+  const finalizedReports = matchableReports.filter((report) => report.isFinalized);
+  const eligibleInputs = inputs.filter((input) => !candidatesById.get(input.candidateId!)?.linked && !messagesToReconcile.has(input.messageId));
   const matches = await matchSelfReportsWithAI(
-    inputs.filter((input) => !candidatesById.get(input.candidateId!)?.linked && !messagesToReconcile.has(input.messageId)),
-    matchableReports,
+    eligibleInputs,
+    openReports,
     debug,
     useAI,
   );
   const matchedOrSuggestedReportIds = new Set<string>();
+  const matchedOpenCandidateIds = new Set<string>();
   let hasConfirmedNoMatch = false;
   for (const match of matches) {
     const candidate = candidatesById.get(match.candidateId);
     if (!candidate) continue;
     const resolvedReportId = match.matchedReportId ?? match.suggestedReportId ?? "";
     const resolvedReport = resolvedReportId ? reportsById.get(resolvedReportId) : undefined;
-    const finalMatch = resolvedReport?.isFinalized ? { ...match, autoLinkEligible: false } : match;
+    const isAuthorMismatch = authorMismatchCandidates.has(match.candidateId);
+    const finalMatch: AIMatchResult = isAuthorMismatch
+      ? {
+          ...match,
+          matchedReportId: null,
+          ...(resolvedReportId ? { suggestedReportId: resolvedReportId } : {}),
+          autoLinkEligible: false,
+          matchReason: match.matchReason.includes("author mismatch")
+            ? match.matchReason
+            : `${match.matchReason} (author mismatch requires manual review)`,
+        }
+      : match;
     setMatch(candidate, resolvedReport, finalMatch);
     if (resolvedReport) matchedOrSuggestedReportIds.add(resolvedReport.reportId);
+    if (match.matchedReportId) matchedOpenCandidateIds.add(match.candidateId);
     if (finalMatch.noMatchConfirmed) {
       hasConfirmedNoMatch = true;
       const identity = candidateIdentities.get(match.candidateId);
       if (identity) {
         candidate.reportedUserChatHistory = collectChatHistory(uniqueMessages, startDate, endDate, identity);
+      }
+    }
+  }
+
+  if (finalizedReports.length) {
+    const unmatchedInputs = eligibleInputs.filter((input) => !matchedOpenCandidateIds.has(input.candidateId!));
+    if (unmatchedInputs.length) {
+      for (const finalizedMatch of matchSelfReportsDeterministic(unmatchedInputs, finalizedReports)) {
+        const candidate = candidatesById.get(finalizedMatch.candidateId);
+        if (!candidate) continue;
+        const resolvedReportId = finalizedMatch.matchedReportId ?? finalizedMatch.suggestedReportId ?? "";
+        const resolvedReport = resolvedReportId ? reportsById.get(resolvedReportId) : undefined;
+        if (!resolvedReport) continue;
+        const beatsOpenSuggestion = !candidate.ticket ||
+          (!!finalizedMatch.matchedReportId && finalizedMatch.confidence > (candidate.match?.confidence ?? 0));
+        if (!beatsOpenSuggestion) continue;
+        setMatch(candidate, resolvedReport, { ...finalizedMatch, autoLinkEligible: false });
+        candidate.reportedUserChatHistory = undefined;
       }
     }
   }

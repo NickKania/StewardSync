@@ -118,6 +118,12 @@ describe("race matching", () => {
     expect(matchRace("Git Gud Daytona", 1, [daytona], {
       targetEventId: daytona._id, seriesName: "GT3 Sprint Season 4", otherSeriesNames: ["Git Gud Season 4"], timestamp: EVENT_TIME,
     })).toBeNull();
+    expect(matchRace("GT3 Cup Season 2 Daytona", 1, [daytona], {
+      targetEventId: daytona._id, seriesName: "GT3 Cup Season 1", otherSeriesNames: ["GT3 Cup Season 2"], timestamp: EVENT_TIME,
+    })).toBeNull();
+    expect(matchRace("GT3 Cup Season 1 Daytona", 1, [daytona], {
+      targetEventId: daytona._id, seriesName: "GT3 Cup Season 1", otherSeriesNames: ["GT3 Cup Season 2"], timestamp: EVENT_TIME,
+    })).toMatchObject({ eventId: daytona._id, raceId: "daytona-r1", matchType: "exact" });
     expect(matchRace("Git Gud Daytoner", 1, [daytona], {
       targetEventId: daytona._id, seriesName: "Git Gud Season 4", otherSeriesNames: ["GT3 Sprint Season 4"], timestamp: EVENT_TIME,
     })).toMatchObject({ eventId: daytona._id, raceId: "daytona-r1", matchType: "fuzzy" });

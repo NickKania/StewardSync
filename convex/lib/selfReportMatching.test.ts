@@ -446,3 +446,77 @@ it("matches finalized staff-filed tickets as read-only without marking them auto
   });
   expect(analysis.candidates[0].match?.matchReason).toContain("involved party in description (car #4)");
 });
+
+it("blocks auto-linking when the Discord author differs from the named reporting driver and keeps open tickets ahead of finalized ones", async () => {
+  const openReport: EventReport = {
+    ...report,
+    reportId: "open-ticket" as Id<"reports">,
+    ticketNumber: 10,
+    isFinalized: false,
+    expectedReportedDriverId: "at-fault" as Id<"drivers">,
+    expectedEventId: "event" as Id<"events">,
+    expectedRaceId: "race" as Id<"races">,
+  };
+  const finalizedReport: EventReport = {
+    ...openReport,
+    reportId: "finalized-ticket" as Id<"reports">,
+    ticketNumber: 9,
+    isFinalized: true,
+    status: "finalized",
+  };
+  const context: EventMatchContext = {
+    event,
+    events: [event],
+    startDate: eventTime - 3600000,
+    endDate: eventTime + 86400000,
+    drivers: [
+      { _id: "at-fault", driverNumber: 34, driverName: "Alex", userId: "alex-user" },
+      { _id: "affected", driverNumber: 12, driverName: "Bob", userId: "bob-user" },
+    ] as Doc<"drivers">[],
+    users: [
+      { _id: "alex-user", discordId: "111111111111111111", discordUsername: "alex" },
+      { _id: "bob-user", discordId: "222222222222222222", discordUsername: "bob" },
+    ] as Doc<"users">[],
+    reports: [finalizedReport, openReport],
+  };
+
+  const valid = await analyzeMessages([{
+    id: "valid-msg",
+    authorId: "111111111111111111",
+    authorUsername: "alex",
+    timestamp: eventTime,
+    url: "",
+    content: [
+      "Your Name & Car Number: <@111111111111111111>",
+      "Name & Car Number of Other Driver: <@222222222222222222>",
+      "Race and Race Number: Spa Race 2",
+      "Lap Number and Location: Lap 3 Turn 4",
+      `Description of Incident: ${shared.description}`,
+    ].join("\n"),
+  }], context, false);
+  expect(valid.candidates[0]).toMatchObject({
+    ticket: { reportId: "open-ticket", isFinalized: false },
+    match: { matchedReportId: "open-ticket", autoLinkEligible: true },
+  });
+
+  const spoofed = await analyzeMessages([{
+    id: "spoofed-msg",
+    authorId: "999999999999999999",
+    authorUsername: "someone-else",
+    timestamp: eventTime,
+    url: "",
+    content: [
+      "Your Name & Car Number: <@111111111111111111>",
+      "Name & Car Number of Other Driver: <@222222222222222222>",
+      "Race and Race Number: Spa Race 2",
+      "Lap Number and Location: Lap 3 Turn 4",
+      `Description of Incident: ${shared.description}`,
+    ].join("\n"),
+  }], context, false);
+  expect(spoofed.candidates[0].warnings).toContain("Discord message author does not match the named reporting driver");
+  expect(spoofed.candidates[0].match).toMatchObject({
+    matchedReportId: null,
+    suggestedReportId: "open-ticket",
+    autoLinkEligible: false,
+  });
+});

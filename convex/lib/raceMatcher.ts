@@ -144,17 +144,18 @@ function stripSeriesSuffix(normalizedSeries: string): string {
     .trim();
 }
 
-function getSeriesLabels(seriesName?: string): string[] {
-  if (!seriesName) return [];
+function getSeriesLabelVariants(seriesName?: string): { full: string; base?: string } {
+  if (!seriesName) return { full: "" };
   const full = normalizeLabel(seriesName);
-  if (!full) return [];
+  if (!full) return { full: "" };
   const base = stripSeriesSuffix(full);
-  return base.length >= 4 && base !== full ? [full, base] : [full];
+  return base.length >= 4 && base !== full ? { full, base } : { full };
 }
 
 function stripSeriesPrefix(parsedTrack: string, seriesName?: string): string {
   const normalizedInput = normalizeLabel(parsedTrack);
-  for (const label of getSeriesLabels(seriesName)) {
+  const { full, base } = getSeriesLabelVariants(seriesName);
+  for (const label of [full, base].filter((value): value is string => !!value)) {
     if (containsWholeLabel(normalizedInput, label)) {
       return ` ${normalizedInput} `.replace(` ${label} `, " ").replace(/\s+/g, " ").trim();
     }
@@ -170,14 +171,26 @@ function mentionsOtherSeries(
   if (!otherSeriesNames?.length) return false;
   const normalizedInput = normalizeLabel(parsedTrack);
   if (!normalizedInput) return false;
-  const currentLabels = getSeriesLabels(seriesName);
-  if (currentLabels.some((label) => containsWholeLabel(normalizedInput, label))) return false;
-  return otherSeriesNames.some((other) =>
-    getSeriesLabels(other).some((label) =>
-      !currentLabels.includes(label) &&
-      !currentLabels.some((current) => containsWholeLabel(current, label)) &&
-      containsWholeLabel(normalizedInput, label),
-    ),
+  const current = getSeriesLabelVariants(seriesName);
+  const others = otherSeriesNames
+    .map(getSeriesLabelVariants)
+    .filter((other) => other.full && other.full !== current.full);
+
+  if (current.full && containsWholeLabel(normalizedInput, current.full)) return false;
+  if (others.some((other) => containsWholeLabel(normalizedInput, other.full))) return true;
+
+  const currentBaseShared = !!current.base && others.some((other) =>
+    other.base === current.base || containsWholeLabel(other.full, current.base!),
+  );
+  if (current.base && !currentBaseShared && containsWholeLabel(normalizedInput, current.base)) {
+    return false;
+  }
+
+  return others.some((other) =>
+    !!other.base &&
+    other.base !== current.base &&
+    (!current.full || !containsWholeLabel(current.full, other.base)) &&
+    containsWholeLabel(normalizedInput, other.base),
   );
 }
 
