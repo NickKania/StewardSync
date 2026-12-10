@@ -3,6 +3,7 @@ import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { requireRole } from "./lib/auth";
+import { getSelfReportDateRange } from "./lib/selfReportWindow";
 import { fetchSimGridRaces } from "./lib/simgridRaces";
 
 interface ImportOrUpdateEventResult {
@@ -74,12 +75,11 @@ export const getWithRaces = query({
     const event = await ctx.db.get(args.eventId);
     if (!event) return null;
 
-    const series = await ctx.db.get(event.seriesId);
-
-    const races = await ctx.db
-      .query("races")
-      .withIndex("by_event", (q) => q.eq("eventId", args.eventId))
-      .collect();
+    const [series, races, seriesEvents] = await Promise.all([
+      ctx.db.get(event.seriesId),
+      ctx.db.query("races").withIndex("by_event", (q) => q.eq("eventId", args.eventId)).collect(),
+      ctx.db.query("events").withIndex("by_series", (q) => q.eq("seriesId", event.seriesId)).collect(),
+    ]);
 
     const racesWithSessionNames = races
       .map((race) => ({
@@ -97,7 +97,10 @@ export const getWithRaces = query({
         return a.sessionName.localeCompare(b.sessionName);
       });
 
-    return { ...event, series, races: racesWithSessionNames };
+    return {
+      ...event, series, races: racesWithSessionNames,
+      selfReportDateRange: getSelfReportDateRange(event.eventDate, seriesEvents),
+    };
   },
 });
 
