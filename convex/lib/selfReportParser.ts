@@ -39,11 +39,11 @@ const MENTION = /<@!?(\d+)>|(?<![\w<])@([a-z0-9_][a-z0-9_.]*[a-z0-9_]|[a-z0-9_])
 const TEST_MODE_MENTION = /<@!?(\d+|test-mode-[\w-]+)>|(?<![\w<])@(test-mode-[\w-]+|[a-z0-9_][a-z0-9_.]*[a-z0-9_]|[a-z0-9_])/gi;
 const UNKNOWN_DRIVER = /^(?:unknown|none|n\/a|[-–—])$/i;
 const LABELS = [
-  /^(?:1\s*[:.)]\s*)?Your Name\s*&\s*Car Number\s*:/i,
-  /^(?:2\s*[:.)]\s*)?Name\s*&\s*Car Number of Other Drivers?\s*:/i,
-  /^(?:3\s*[:.)]\s*)?Race and Race Number\s*:/i,
-  /^(?:4\s*[:.)]\s*)?Lap Numb?er and Location\s*:/i,
-  /^(?:5\s*[:.)]\s*)?Description of Incident\s*:/i,
+  /^(?:1\s*[:.)]\s*)?Your Name\s*(?:&|and)\s*Car Number\s*:/i,
+  /^(?:2\s*[:.)]\s*)?Name\s*(?:&|and)\s*Car Number of Other Drivers?\s*:/i,
+  /^(?:3\s*[:.)]\s*)?(?:Race|Track|Event)(?:\s*(?:&|and)\s*(?:Race|Session)\s*(?:Number|#))?\s*:/i,
+  /^(?:4\s*[:.)]\s*)?Lap\s*(?:Numb?er|#)?\s*(?:&|and)\s*(?:Location|Turn)\s*:/i,
+  /^(?:5\s*[:.)]\s*)?Description(?:\s+of\s+Incident)?\s*:/i,
 ];
 const ROUND = /\b(?:round|rd)\.?\s*#?(\d+)\b/i;
 const RACE = /\b(?:race\s*(?:number\s*)?#?\s*|r\s*)(\d+)\b/gi;
@@ -57,7 +57,7 @@ function parseDrivers(text: string, allowTestMode: boolean): ParsedDriver[] {
     const parseDetails = (value: string): ParsedDriver => {
       const inline = value.replace(mentionPattern, "");
       const car = [...inline.matchAll(carPattern)][0];
-      const name = inline.replace(carPattern, "").replace(/^[\s:()\-]+|[\s:()\-]+$/g, "");
+      const name = inline.replace(carPattern, "").replace(/^[\s:()\-.,]+|[\s:()\-.,]+$/g, "");
       return {
         ...(name && !UNKNOWN_DRIVER.test(name) ? { name } : {}),
         ...(car ? { carNumber: Number(car[1] ?? car[2] ?? car[3]) } : {}),
@@ -70,9 +70,16 @@ function parseDrivers(text: string, allowTestMode: boolean): ParsedDriver[] {
     return mentions.map((mention, index) => {
       const start = index === 0 ? 0 : mention.index;
       const end = mentions[index + 1]?.index ?? part.length;
+      const details = parseDetails(part.slice(start, end));
+      if (!mention[1] && details.name) {
+        return {
+          ...details,
+          name: `${mention[2]} ${details.name}`,
+        };
+      }
       return {
         ...(mention[1] ? { discordId: mention[1] } : { username: mention[2] }),
-        ...parseDetails(part.slice(start, end)),
+        ...details,
       };
     });
   });
@@ -97,8 +104,16 @@ function extractLocation(text: string, description: string): { lap: string; turn
     : source.match(/\b(?:lap\s*#?\s*|l)(\d+)(?=\b|t\d)/i)?.[1]
       ?? (source === text ? source.match(/^\s*(\d+)(?=\s*[, ]\s*(?:t|turn))/i)?.[1] : undefined)
       ?? "";
-  const turn = source.match(/(?:\b|(?<=\d))(?:turn\s*#?\s*|t\s*)(\d+(?:\s*\/\s*\d+)*)\b/i)?.[1] ?? "";
-  return { lap, turn: turn.replace(/\s+/g, "") };
+  const numericTurn = source.match(/(?:\b|(?<=\d))(?:turn\s*#?\s*|t\s*)(\d+(?:\s*\/\s*\d+)*)\b/i)?.[1] ?? "";
+  if (numericTurn) return { lap, turn: numericTurn.replace(/\s+/g, "") };
+  if (source !== text) return { lap, turn: "" };
+  const namedLocation = text
+    .replace(/\blast\s+lap\b|\blap\s+last\b/gi, "")
+    .replace(/\b(?:lap\s*#?\s*|l)\d+\b/gi, "")
+    .replace(/\blap\b/gi, "")
+    .replace(/^[\s,;:\-–—]+|[\s,;:\-–—]+$/g, "")
+    .replace(/\s+/g, " ");
+  return { lap, turn: namedLocation && !UNKNOWN_DRIVER.test(namedLocation) ? namedLocation : "" };
 }
 
 function normalizedLine(line: string): string {

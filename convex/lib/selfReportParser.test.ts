@@ -119,9 +119,37 @@ describe("Discord self-report parsing", () => {
     ["lap 14 t5(?)", "14", "5"],
     ["L16 T5", "16", "5"],
     ["T5/6", "", "5/6"],
+    ["Lap 4, Corkscrew Exit", "4", "Corkscrew Exit"],
     ["unknown", "8", "6"],
   ])("extracts lap and turn from %s", (location, lap, turn) => {
     const description = "After checking the replay, I saw the contact on lap 8 at Turn 6.";
     expect(parseSelfReportMessage(incident({ location, description })).data).toMatchObject({ lap, turn });
+  });
+
+  it("parses Track & Race Number, Lap Number & Location, short Description, multi-word @mentions, and named corners", () => {
+    const content = [
+      "Your name & car number: @Kreamy Von Kreme #462 ",
+      "Name & Car Number of other driver: @Dixon #85 ",
+      "Track & Race Number: Laguna Seca R1",
+      "Lap Number & Location: Lap 4, Corkscrew Exit",
+      "Description: My wheel disconnected as I was exiting the Corkscrew and I tried to pull over to reset it, only to hit the curb and launch myself back onto the racetrack.  Sorry man...",
+    ].join("\n");
+    expect(isSelfReportFormat(content)).toBe(true);
+    const result = parseSelfReportMessages(content);
+    expect(result).toMatchObject({
+      success: true,
+      errors: [],
+      data: [{
+        blockIndex: 0,
+        reportingDriverName: "Kreamy Von Kreme",
+        reportingCarNumber: 462,
+        otherDrivers: [{ username: "Dixon", carNumber: 85 }],
+        reportedCarNumbers: [85],
+        raceInfo: { track: "Laguna Seca", raceNumber: 1 },
+        lap: "4",
+        turn: "Corkscrew Exit",
+        description: "My wheel disconnected as I was exiting the Corkscrew and I tried to pull over to reset it, only to hit the curb and launch myself back onto the racetrack.  Sorry man...",
+      }],
+    });
   });
 });
