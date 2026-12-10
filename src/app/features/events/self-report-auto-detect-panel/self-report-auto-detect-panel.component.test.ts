@@ -1,17 +1,29 @@
 import "@angular/compiler";
-import { Injector, runInInjectionContext } from "@angular/core";
+import { createEnvironmentInjector, Injector, runInInjectionContext, signal, ɵEffectScheduler, ɵINJECTOR_SCOPE, type EnvironmentInjector } from "@angular/core";
 import { SIGNAL } from "@angular/core/primitives/signals";
-import { describe, expect, it, mock, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 
 import { AuthService } from "@core/services/auth.service";
 import { ConvexService } from "@core/services/convex.service";
+import { SelfReportDiscordCacheService } from "@core/services/self-report-discord-cache.service";
 import { ToastService } from "@core/services/toast.service";
 import type { Id } from "@convex/_generated/dataModel";
-import type { LinkingResult, SelfReportLinkCandidate } from "@convex/lib/selfReportAnalysis";
+import type { FetchedChannelBatch, LinkingResult, SelfReportLinkCandidate } from "@convex/lib/selfReportAnalysis";
 import { parseSelfReportMessage } from "@convex/lib/selfReportParser";
 import { SelfReportAutoDetectPanelComponent } from "./self-report-auto-detect-panel.component";
 
 const EVENT_DATE = Date.UTC(2026, 4, 9);
+const EVENT_ID = "event" as Id<"events">;
+const RANGE = { startDate: EVENT_DATE - 1_000, endDate: EVENT_DATE + 1_000 };
+const DISCORD_BATCH: FetchedChannelBatch = {
+  ...RANGE,
+  truncated: false,
+  messages: [{
+    id: "123", content: "Channel message", authorId: "100001", authorUsername: "racer",
+    url: "https://discord.com/channels/1/2/123", timestamp: EVENT_DATE,
+    mentions: [{ id: "100002", username: "other-racer" }],
+  }],
+};
 const CONTENT = [
   "Your Name & Car Number: <@test-mode-driver_2>",
   "Name & Car Number of Other Driver: <@test-mode-driver>",
@@ -24,35 +36,115 @@ const MATCH: LinkingResult = {
   candidates: [], reportedUserChatHistories: [], truncated: false, skipped: [], linked: [],
 };
 
-function createPanel() {
-  const action = mock(async () => MATCH);
+let injector: EnvironmentInjector;
+
+function createPanel(mode: "discord" | "paste" = "paste") {
+  const userId = signal<Id<"users"> | null>("staff" as Id<"users">);
+  const action = mock<(reference: string, args: unknown) => Promise<LinkingResult>>(async () => MATCH);
   const success = mock();
-  const injector = Injector.create({
-    providers: [
-      { provide: AuthService, useValue: { requireDiscordAccessToken: () => "fixture-token" } },
-      { provide: ToastService, useValue: { success } },
-      {
-        provide: ConvexService,
-        useValue: {
-          api: { selfReportLinking: {
-            analyzeSelfReportMessages: "analyze", linkSelfReportToReport: "link", unlinkSelfReport: "unlink",
-          } },
-          action,
-        },
+  injector = createEnvironmentInjector([
+    { provide: ɵINJECTOR_SCOPE, useValue: "root" },
+    {
+      provide: AuthService,
+      useValue: {
+        getUserId: userId, sessionVersion: signal(0), hasRole: () => true, requireDiscordAccessToken: () => "fixture-token",
       },
-    ],
-  });
-  const component = runInInjectionContext(injector, () => new SelfReportAutoDetectPanelComponent());
-  const eventIdInput = component.eventId[SIGNAL];
-  eventIdInput.applyValueToInputSignal(eventIdInput, "event" as Id<"events">);
-  const eventDateInput = component.eventDate[SIGNAL];
-  eventDateInput.applyValueToInputSignal(eventDateInput, EVENT_DATE);
-  component.changeMode("paste");
-  component.pastedText.set(`\n${CONTENT}\n`);
-  return { component, action, success };
+    },
+    { provide: ToastService, useValue: { success } },
+    {
+      provide: ConvexService,
+      useValue: {
+        api: { selfReportLinking: {
+          analyzeSelfReportMessages: "analyze", linkSelfReportToReport: "link", unlinkSelfReport: "unlink",
+          processSelfReportsForEvent: "process",
+        } },
+        action,
+      },
+    },
+  ], Injector.NULL as EnvironmentInjector);
+  const open = () => {
+    const component = runInInjectionContext(injector, () => new SelfReportAutoDetectPanelComponent());
+    const eventIdInput = component.eventId[SIGNAL];
+    eventIdInput.applyValueToInputSignal(eventIdInput, EVENT_ID);
+    const eventDateInput = component.eventDate[SIGNAL];
+    eventDateInput.applyValueToInputSignal(eventDateInput, EVENT_DATE);
+    const dateRangeInput = component.dateRange[SIGNAL];
+    dateRangeInput.applyValueToInputSignal(dateRangeInput, RANGE);
+    component.changeMode(mode);
+    component.pastedText.set(`\n${CONTENT}\n`);
+    injector.get(ɵEffectScheduler).flush();
+    return component;
+  };
+  return { component: open(), open, action, success, cache: injector.get(SelfReportDiscordCacheService) };
 }
 
 describe("SelfReportAutoDetectPanelComponent", () => {
+  afterEach(() => injector.destroy());
+
+  it("requests and caches the fetched batch on the first Discord scan", async () => {
+    const { component, action, cache } = createPanel("discord");
+    action.mockResolvedValueOnce({ ...MATCH, fetchedChannelBatch: DISCORD_BATCH });
+    await component.scan();
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(action).toHaveBeenCalledWith("process", {
+      eventId: EVENT_ID, discordAccessToken: "fixture-token", includeMessages: true,
+    });
+    expect(cache.get(EVENT_ID, RANGE)).toMatchObject(DISCORD_BATCH);
+    expect(component.result()).toEqual(MATCH);
+    expect(component.cachedDiscordFetchedAt()).toBeNull();
+  });
+
+  it("analyzes the cached batch against current tickets on repeat scans and when revisiting", async () => {
+    const { component, open, action, cache } = createPanel("discord");
+    action.mockResolvedValueOnce({ ...MATCH, fetchedChannelBatch: DISCORD_BATCH });
+    await component.scan();
+
+    const analysisArgs = {
+      eventId: EVENT_ID, discordAccessToken: "fixture-token", messages: DISCORD_BATCH.messages, truncated: false,
+    };
+    await component.scan();
+    expect(action.mock.calls[1]).toEqual(["analyze", analysisArgs]);
+
+    const currentMatch = { ...MATCH, linked: [{ messageId: "123", reportId: "report" as Id<"reports"> }] };
+    action.mockResolvedValueOnce(currentMatch);
+    const revisited = open();
+    await Promise.resolve();
+    expect(action.mock.calls[2]).toEqual(["analyze", analysisArgs]);
+    expect(action).toHaveBeenCalledTimes(3);
+    expect(revisited.result()).toEqual(currentMatch);
+    expect(revisited.cachedDiscordFetchedAt()).toBe(cache.get(EVENT_ID, RANGE)?.fetchedAt ?? null);
+  });
+
+  it("refreshes directly from Discord and replaces the cached batch", async () => {
+    const { component, action, cache } = createPanel("discord");
+    const updatedBatch = { ...DISCORD_BATCH, messages: [] };
+    action.mockResolvedValueOnce({ ...MATCH, fetchedChannelBatch: DISCORD_BATCH });
+    await component.scan();
+    await component.scan();
+    action.mockResolvedValueOnce({ ...MATCH, fetchedChannelBatch: updatedBatch });
+    await component.refreshFromDiscord();
+    expect(action.mock.calls[2]).toEqual(["process", {
+      eventId: EVENT_ID, discordAccessToken: "fixture-token", includeMessages: true,
+    }]);
+    expect(cache.get(EVENT_ID, RANGE)).toMatchObject(updatedBatch);
+    expect(component.cachedDiscordFetchedAt()).toBeNull();
+  });
+
+  it("passes truncation through when re-analyzing a cached Discord batch", async () => {
+    const { component, action } = createPanel("discord");
+    const truncated = { ...MATCH, truncated: true };
+    action
+      .mockResolvedValueOnce({ ...truncated, fetchedChannelBatch: { ...DISCORD_BATCH, truncated: true } })
+      .mockResolvedValueOnce(truncated);
+    await component.scan();
+    await component.scan();
+    expect(action.mock.calls[1]).toEqual(["analyze", {
+      eventId: EVENT_ID, discordAccessToken: "fixture-token", messages: DISCORD_BATCH.messages, truncated: true,
+    }]);
+    expect(component.result()?.truncated).toBe(true);
+    expect(component.autoLinkCandidates()).toEqual([]);
+  });
+
   it.each([
     ["https://discord.com.example/channels/1/2/3", "100001", "Enter a Discord message link"],
     ["", "test-mode-driver_2", "Enter a valid Discord author ID"],

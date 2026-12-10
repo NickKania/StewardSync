@@ -9,25 +9,15 @@ import { getDiscordMessageId, isDiscordAuthorId } from "./lib/discordMessage";
 import { requireCorrectionActor } from "./lib/discordAuth";
 import { UserFacingError } from "./lib/errors";
 import { matchTrack, type EventWithRaces } from "./lib/raceMatcher";
-import { analyzeMessages, type EventMatchContext, type EventReport, type LinkingResult, type SelfReportLinkCandidate } from "./lib/selfReportAnalysis";
+import { analyzeMessages, type EventMatchContext, type EventReport, type FetchedChannelBatch, type LinkingResult, type SelfReportLinkCandidate } from "./lib/selfReportAnalysis";
 import { clearSelfReportEvidence, hasLinkedSelfReport, selfReportLinkChanges } from "./lib/selfReportEvidence";
+import { getSelfReportDateRange } from "./lib/selfReportWindow";
 import { assertCorrectionActorAndTarget, findTestModeOwnership } from "./lib/testMode";
 import { discordMessageValidator, type DiscordMessage } from "./selfReportDiscord";
 
 const STAFF_ROLES = ["steward", "head_steward", "event_manager", "league_manager"] as const;
-const HOUR_MS = 60 * 60 * 1000;
 const AUTO_LINK_CONFIDENCE = 0.8;
 type VerifiedActor = { currentUserId: Id<"users">; testSessionToken?: string };
-
-function getEventDateRange(event: Doc<"events">, events: Doc<"events">[]) {
-  const nextDate = Math.min(...events
-    .filter((other) => other.eventDate > event.eventDate)
-    .map((other) => other.eventDate));
-  return {
-    startDate: event.eventDate - 6 * HOUR_MS,
-    endDate: Number.isFinite(nextDate) ? nextDate : event.eventDate + 7 * 24 * HOUR_MS,
-  };
-}
 
 export const getEventReportsWithDrivers = internalQuery({
   args: { currentUserId: v.id("users"), testSessionToken: v.optional(v.string()), eventId: v.id("events") },
@@ -129,7 +119,7 @@ export const getEventReportsWithDrivers = internalQuery({
     });
 
     return {
-      event: target, ...getEventDateRange(event, seriesEvents), events, drivers: knownDrivers, users,
+      event: target, ...getSelfReportDateRange(event.eventDate, seriesEvents), events, drivers: knownDrivers, users,
       reports: eventReports, allowTestMode: !!args.testSessionToken,
     };
   },
@@ -294,22 +284,28 @@ interface AnalysisArgs {
   minConfidence?: number;
   debug?: boolean;
   useAI?: boolean;
+  includeMessages?: boolean;
 }
 
-async function processMessages(ctx: ActionCtx, args: AnalysisArgs, suppliedMessages?: DiscordMessage[]): Promise<LinkingResult> {
+async function processMessages(
+  ctx: ActionCtx,
+  args: AnalysisArgs,
+  suppliedBatch?: Pick<FetchedChannelBatch, "messages" | "truncated">,
+): Promise<LinkingResult> {
   const actor = await verifyActor(ctx, args.discordAccessToken);
   const context = await ctx.runQuery(internal.selfReportLinking.getEventReportsWithDrivers, { ...actor, eventId: args.eventId });
-  if (suppliedMessages?.some(({ authorId }) => authorId && !isDiscordAuthorId(authorId, !!actor.testSessionToken))) {
+  if (suppliedBatch?.messages.some(({ authorId }) => authorId && !isDiscordAuthorId(authorId, !!actor.testSessionToken))) {
     throw new UserFacingError("Enter a valid Discord author ID");
   }
-  const { messages, truncated } = suppliedMessages ? { messages: suppliedMessages, truncated: false } :
-    await ctx.runAction(internal.selfReportDiscord.fetchMessagesInDateRange, {
-      startDate: context.startDate,
-      endDate: context.endDate,
-    });
+  const { startDate, endDate } = context;
+  const { messages, truncated } = suppliedBatch ??
+    await ctx.runAction(internal.selfReportDiscord.fetchMessagesInDateRange, { startDate, endDate });
 
   const result = await analyzeMessages(messages, context, args.useAI ?? true, args.debug);
   result.truncated = truncated;
+  if (args.includeMessages && !suppliedBatch) {
+    result.fetchedChannelBatch = { messages, truncated, startDate, endDate };
+  }
   if (!args.autoLink || truncated) return result;
 
   const threshold = Math.max(MIN_MATCH_CONFIDENCE, args.minConfidence ?? AUTO_LINK_CONFIDENCE);
@@ -335,13 +331,14 @@ async function processMessages(ctx: ActionCtx, args: AnalysisArgs, suppliedMessa
 }
 
 export const processSelfReportsForEvent = action({
-  args: analysisArgs,
+  args: { ...analysisArgs, includeMessages: v.optional(v.boolean()) },
   handler: async (ctx, args): Promise<LinkingResult> => processMessages(ctx, args),
 });
 
 export const analyzeSelfReportMessages = action({
-  args: { ...analysisArgs, messages: v.array(discordMessageValidator) },
-  handler: async (ctx, { messages, ...args }): Promise<LinkingResult> => processMessages(ctx, args, messages),
+  args: { ...analysisArgs, messages: v.array(discordMessageValidator), truncated: v.optional(v.boolean()) },
+  handler: async (ctx, { messages, truncated = false, ...args }): Promise<LinkingResult> =>
+    processMessages(ctx, args, { messages, truncated }),
 });
 
 export const analyzeManualSelfReports = analyzeSelfReportMessages;

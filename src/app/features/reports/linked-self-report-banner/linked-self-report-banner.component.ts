@@ -17,6 +17,7 @@ const STAFF_ROLES = ["steward", "head_steward", "event_manager", "league_manager
   selector: "app-linked-self-report-banner",
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { class: "block min-w-0 empty:hidden" },
   imports: [PercentPipe, DateFormatPipe, BadgeComponent, ButtonComponent],
   template: `
     @if (canViewEvidence() && evidence(); as linked) {

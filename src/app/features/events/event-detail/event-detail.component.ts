@@ -290,6 +290,7 @@ import { SelfReportAutoDetectPanelComponent } from "../self-report-auto-detect-p
           *appHasRole="['steward', 'head_steward', 'event_manager', 'league_manager']"
           [eventId]="event()._id"
           [eventDate]="event().eventDate"
+          [dateRange]="event().selfReportDateRange"
         />
       } @else {
         <app-card>
@@ -431,9 +432,7 @@ export class EventDetailComponent implements OnInit, OnDestroy {
         eventDate: parsedDate,
       });
 
-      this.event.update((existing) =>
-        existing ? { ...existing, eventDate: parsedDate } : existing,
-      );
+      await this.loadEvent();
       this.dateDraft.set(this.toDateInputValue(parsedDate));
       this.toast.success("Event date updated successfully");
     } catch (error: any) {
