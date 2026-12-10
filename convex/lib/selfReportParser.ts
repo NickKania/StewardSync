@@ -53,11 +53,11 @@ function parseDrivers(text: string, allowTestMode: boolean): ParsedDriver[] {
   if (UNKNOWN_DRIVER.test(text)) return [];
   return text.split(/\s*[,;/&]\s*|\s+and\s+/i).flatMap((part) => {
     const mentions = Array.from(part.matchAll(mentionPattern));
-    const carPattern = /#\s*(\d+)\b|^\s*(\d+)\b|\s+(\d+)\s*$/g;
+    const carPattern = /(?:\b(?:car|no\.?|number)\s*#?\s*|#\s*)(\d+)\b|^\s*(\d+)\b|\s+(\d+)\s*$/gi;
     const parseDetails = (value: string): ParsedDriver => {
       const inline = value.replace(mentionPattern, "");
       const car = [...inline.matchAll(carPattern)][0];
-      const name = inline.replace(carPattern, "").replace(/^[\s:()\-.,]+|[\s:()\-.,]+$/g, "");
+      const name = inline.replace(carPattern, "").replace(/^[\s:()\-.,|]+|[\s:()\-.,|]+$/g, "");
       return {
         ...(name && !UNKNOWN_DRIVER.test(name) ? { name } : {}),
         ...(car ? { carNumber: Number(car[1] ?? car[2] ?? car[3]) } : {}),

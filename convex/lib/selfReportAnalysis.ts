@@ -1,7 +1,7 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { DiscordMessage } from "../selfReportDiscord";
 import { matchSelfReportsWithAI, type AIMatchResult, type AIReportInput, type AISelfReportInput } from "./aiMatcher";
-import { matchSelfReportsDeterministic, normalizeDriverName, normalizeUsername, type DriverIdentity } from "./deterministicMatcher";
+import { isInitialLastNameMatch, matchSelfReportsDeterministic, normalizeDriverName, normalizeUsername, type DriverIdentity } from "./deterministicMatcher";
 import { getDiscordMessageId } from "./discordMessage";
 import { matchRace, normalizeTrackName, type EventWithRaces, type RaceMatchResult } from "./raceMatcher";
 import { parseSelfReportMessages, testPatterns, type ParsedDriver, type ParsedSelfReport } from "./selfReportParser";
@@ -45,6 +45,7 @@ export interface SelfReportLinkCandidate {
   messageId: string;
   messageUrl: string;
   parsed: ParsedSelfReport;
+  displayDescription?: string;
   raceMatch: RaceMatchResult | null;
   reportingDriver: CandidateDriver;
   reportedDriver: CandidateDriver;
@@ -91,15 +92,69 @@ export interface EventMatchContext extends SelfReportDateRange {
   reports: EventReport[];
 }
 
+const DISPLAY_CAR_NUMBER = /#\s*(\d{1,4})\b|\b(?:car|no\.?|number)\s*#?\s*(\d{1,4})\b|(?:^|[\s|])\s*(\d{1,3})\s*$/i;
+const DISPLAY_CAR_STRIP = /#\s*\d{1,4}\b|\b(?:car|no\.?|number)\s*#?\s*\d{1,4}\b|(?:[|/\-–—]\s*\d{1,4}|\s+\d{1,3})\s*$/gi;
+
+function extractCarNumberFromDisplayName(label: string | undefined): number | undefined {
+  if (!label) return undefined;
+  const match = label.match(DISPLAY_CAR_NUMBER);
+  const raw = match?.[1] ?? match?.[2] ?? match?.[3];
+  return raw ? Number(raw) : undefined;
+}
+
+function stripDisplayDecorations(label: string): string {
+  return label
+    .replace(/[\[\({][^\]\)}]*[\]\)}]/g, " ")
+    .replace(DISPLAY_CAR_STRIP, " ")
+    .replace(/^[\s|/\-–—:.,]+|[\s|/\-–—:.,]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractCleanedDisplayNames(labels: Array<string | undefined>): Set<string> {
+  const cleaned = new Set<string>();
+  for (const label of labels) {
+    if (!label) continue;
+    const whole = normalizeDriverName(stripDisplayDecorations(label));
+    if (whole) cleaned.add(whole);
+    if (label.includes("|")) {
+      for (const segment of label.split("|")) {
+        const part = normalizeDriverName(stripDisplayDecorations(segment));
+        if (part) cleaned.add(part);
+      }
+    }
+  }
+  return cleaned;
+}
+
+function driverMatchesCleanedNames(
+  cleanedNames: Set<string>,
+  driver: Doc<"drivers">,
+  allowInitialMatch: boolean,
+): boolean {
+  if (!cleanedNames.size) return false;
+  const driverNames = [driver.driverName, driver.officialName].map(normalizeDriverName).filter(Boolean);
+  for (const candidate of cleanedNames) {
+    for (const target of driverNames) {
+      if (candidate === target) return true;
+      if (allowInitialMatch && isInitialLastNameMatch(candidate, target)) return true;
+    }
+  }
+  return false;
+}
+
 function driverLookup(drivers: Doc<"drivers">[], users: Doc<"users">[]) {
   const usersById = new Map(users.map((user) => [user._id, user]));
   return (person: ParsedDriver, message: DiscordMessage): DriverIdentity => {
     const author = person.discordId && person.discordId === message.authorId;
     const mention = message.mentions?.find((entry) => entry.id === person.discordId);
     const username = mention?.username || (author ? message.authorUsername : "") || person.username;
-    const names = [mention?.displayName, mention?.globalName, author ? message.authorDisplayName : undefined, person.name];
+    const displayNames = [mention?.displayName, mention?.globalName, author ? message.authorDisplayName : undefined];
+    const names = [...displayNames, person.name];
     const normalizedUsername = normalizeUsername(username);
     const normalizedNames = new Set(names.map(normalizeDriverName).filter(Boolean));
+    const cleanedNames = extractCleanedDisplayNames(names);
+    const displayCarNumber = displayNames.map(extractCarNumberFromDisplayName).find((value) => value !== undefined);
     const unique = (predicate: (driver: Doc<"drivers">) => boolean) => {
       const matches = drivers.filter((driver) => {
         const linkedDiscordId = driver.userId ? usersById.get(driver.userId)?.discordId : undefined;
@@ -113,17 +168,31 @@ function driverLookup(drivers: Doc<"drivers">[], users: Doc<"users">[]) {
         normalizeUsername(entry.username) === normalizedUsername ||
         (!!entry.userId && normalizeUsername(usersById.get(entry.userId)?.discordUsername) === normalizedUsername)
       ) : undefined) ??
-      (person.carNumber !== undefined ? unique((entry) => entry.driverNumber === person.carNumber) : undefined) ??
+      (person.carNumber !== undefined
+        ? (unique((entry) => entry.driverNumber === person.carNumber) ??
+          unique((entry) => entry.driverNumber === person.carNumber && driverMatchesCleanedNames(cleanedNames, entry, true)))
+        : undefined) ??
       unique((entry) => normalizedNames.has(normalizeDriverName(entry.driverName)) ||
-        normalizedNames.has(normalizeDriverName(entry.officialName)));
+        normalizedNames.has(normalizeDriverName(entry.officialName))) ??
+      (displayCarNumber !== undefined
+        ? unique((entry) => entry.driverNumber === displayCarNumber && driverMatchesCleanedNames(cleanedNames, entry, true))
+        : undefined) ??
+      unique((entry) => driverMatchesCleanedNames(cleanedNames, entry, false)) ??
+      unique((entry) => driverMatchesCleanedNames(cleanedNames, entry, true)) ??
+      (displayCarNumber !== undefined ? unique((entry) => entry.driverNumber === displayCarNumber) : undefined);
     const user = driver?.userId ? usersById.get(driver.userId) : undefined;
+    const rawName = names.find(Boolean) || username || undefined;
+    const fallbackCarNumber = person.carNumber ?? displayCarNumber;
+    const fallbackName = rawName && !driver && person.carNumber === undefined && displayCarNumber !== undefined
+      ? (stripDisplayDecorations(rawName) || rawName)
+      : rawName;
 
     return {
       driverId: driver?._id,
       discordId: person.discordId || user?.discordId,
       username: username || user?.discordUsername || driver?.username,
-      name: driver?.driverName || names.find(Boolean) || username || undefined,
-      carNumber: driver?.driverNumber ?? person.carNumber,
+      name: driver?.driverName || fallbackName,
+      carNumber: driver?.driverNumber ?? fallbackCarNumber,
     };
   };
 }
@@ -172,15 +241,68 @@ function messageInTimeRange(message: DiscordMessage, startDate: number, endDate:
   return message.timestamp === undefined || (message.timestamp >= startDate && message.timestamp <= endDate);
 }
 
-function toChatHistoryMessage(message: DiscordMessage): ChatHistoryMessage {
+function buildDiscordMentionLabels(
+  messages: DiscordMessage[],
+  drivers: Doc<"drivers">[],
+  users: Doc<"users">[],
+): Map<string, string> {
+  const labels = new Map<string, string>();
+  const driversByUserId = new Map<Id<"users">, Doc<"drivers">>();
+  for (const driver of drivers) {
+    if (driver.userId && !driversByUserId.has(driver.userId)) driversByUserId.set(driver.userId, driver);
+  }
+  for (const user of users) {
+    if (!user.discordId) continue;
+    const driver = driversByUserId.get(user._id);
+    const label = driver
+      ? `${driver.driverName}${driver.driverNumber != null ? ` #${driver.driverNumber}` : ""}`
+      : (user.officialName || user.name || user.discordUsername || "");
+    if (label) labels.set(user.discordId, label);
+  }
+  const setPreferred = (id: string | undefined, displayName?: string, globalName?: string, username?: string) => {
+    if (!id) return;
+    const best = displayName || globalName || username;
+    if (!best) return;
+    if (displayName || !labels.has(id)) labels.set(id, best);
+  };
+  for (const message of messages) {
+    setPreferred(message.authorId, message.authorDisplayName, undefined, message.authorUsername);
+    for (const mention of message.mentions ?? []) {
+      setPreferred(mention.id, mention.displayName, mention.globalName, mention.username);
+    }
+  }
+  return labels;
+}
+
+function formatDiscordMentions(
+  text: string,
+  message: DiscordMessage,
+  discordLabels: Map<string, string>,
+  allowTestMode = false,
+): string {
+  if (!text.includes("<@")) return text;
+  const pattern = allowTestMode ? /<@!?(\d+|test-mode-[\w-]+)>/gi : /<@!?(\d+)>/g;
+  return text.replace(pattern, (raw, id: string) => {
+    const mention = message.mentions?.find((entry) => entry.id === id);
+    const label = mention?.displayName || mention?.globalName || mention?.username || discordLabels.get(id);
+    return label ? `@${label}` : raw;
+  });
+}
+
+function toChatHistoryMessage(
+  message: DiscordMessage,
+  discordLabels: Map<string, string>,
+  allowTestMode = false,
+): ChatHistoryMessage {
   const safeUrl = message.url && getDiscordMessageId(message.url) === message.id ? message.url : "";
+  const formatted = formatDiscordMentions(message.content.trim(), message, discordLabels, allowTestMode);
   return {
     messageId: message.id,
     messageUrl: safeUrl,
     authorId: message.authorId,
     authorName: message.authorDisplayName || message.authorUsername || (message.authorId ? `Discord user ${message.authorId}` : "Unknown author"),
     timestamp: message.timestamp ?? 0,
-    content: message.content.trim().slice(0, 1000),
+    content: formatted.slice(0, 1000),
   };
 }
 
@@ -189,6 +311,8 @@ function collectChatHistory(
   startDate: number,
   endDate: number,
   identity: { discordId?: string | null; username?: string | null },
+  discordLabels: Map<string, string>,
+  allowTestMode = false,
 ): ChatHistoryMessage[] {
   const targetDiscordId = identity.discordId?.trim() || "";
   const targetUsername = normalizeUsername(identity.username);
@@ -202,7 +326,7 @@ function collectChatHistory(
       return false;
     })
     .sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0))
-    .map(toChatHistoryMessage);
+    .map((message) => toChatHistoryMessage(message, discordLabels, allowTestMode));
 }
 
 export async function analyzeMessages(
@@ -236,6 +360,10 @@ export async function analyzeMessages(
     if (seenMessageIds.has(message.id)) continue;
     seenMessageIds.add(message.id);
     uniqueMessages.push(message);
+  }
+  const discordLabels = buildDiscordMentionLabels(uniqueMessages, context.drivers, context.users);
+
+  for (const message of uniqueMessages) {
     if (!testPatterns(message.content).hasLine1) continue;
     const parsedMessage = parseSelfReportMessages(message.content, message.authorId, context.allowTestMode);
     for (const reason of parsedMessage.errors) result.skipped.push({ messageId: message.id, reason });
@@ -283,8 +411,9 @@ export async function analyzeMessages(
         else if (!raceMatch?.raceId) warnings.push("Confirm the race session before linking");
         else if (!raceMatch.autoLinkEligible) warnings.push("Confirm the event and message date before linking");
 
+        const displayDescription = formatDiscordMentions(parsed.description, message, discordLabels, context.allowTestMode);
         const candidate: SelfReportLinkCandidate = {
-          candidateId, messageId: message.id, messageUrl: message.url, parsed, raceMatch,
+          candidateId, messageId: message.id, messageUrl: message.url, parsed, displayDescription, raceMatch,
           reportingDriver: candidateDriver(atFault),
           reportedDriver: candidateDriver(affected),
           match: null, ticket: null, linked: false, warnings,
@@ -301,7 +430,7 @@ export async function analyzeMessages(
           raceNumber: raceMatch?.raceNumber ?? parsed.raceInfo.raceNumber,
           raceId: raceMatch?.raceId ?? undefined, raceMatchEligible: raceMatch?.autoLinkEligible ?? false,
           lap: parsed.lap, turn: parsed.turn,
-          description: parsed.description,
+          description: displayDescription,
         };
         candidatesById.set(candidateId, candidate);
         if (authorMismatch) authorMismatchCandidates.add(candidateId);
@@ -370,7 +499,9 @@ export async function analyzeMessages(
       hasConfirmedNoMatch = true;
       const identity = candidateIdentities.get(match.candidateId);
       if (identity) {
-        candidate.reportedUserChatHistory = collectChatHistory(uniqueMessages, startDate, endDate, identity);
+        candidate.reportedUserChatHistory = collectChatHistory(
+          uniqueMessages, startDate, endDate, identity, discordLabels, context.allowTestMode,
+        );
       }
     }
   }
@@ -402,7 +533,7 @@ export async function analyzeMessages(
       const history = collectChatHistory(uniqueMessages, startDate, endDate, {
         discordId: report.reportedDiscordId,
         username: report.reportedUsername,
-      });
+      }, discordLabels, context.allowTestMode);
       if (!history.length) continue;
       result.reportedUserChatHistories.push({
         reportId: report.reportId,

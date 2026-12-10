@@ -159,10 +159,10 @@
                   }
                 </div>
               }
-              @if (candidate.parsed.description) {
+              @if (candidate.displayDescription || candidate.parsed.description) {
                 <details class="text-sm text-gray-600 dark:text-gray-400">
                   <summary class="cursor-pointer">Incident description</summary>
-                  <p class="mt-1 whitespace-pre-wrap break-words">{{ candidate.parsed.description }}</p>
+                  <p class="mt-1 whitespace-pre-wrap break-words">{{ candidate.displayDescription || candidate.parsed.description }}</p>
                 </details>
               }
               @if (candidate.warnings.length) {

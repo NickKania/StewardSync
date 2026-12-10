@@ -336,7 +336,7 @@ async function processMessages(
         expectedEventId: candidate.ticket.expectedEventId,
         expectedRaceId: candidate.ticket.expectedRaceId,
         candidateId: candidate.candidateId, confidence: candidate.match.confidence, reason: candidate.match.matchReason,
-        snippet: candidate.parsed.description,
+        snippet: candidate.displayDescription ?? candidate.parsed.description,
       });
       candidate.linked = true;
       result.linked.push({ messageId: candidate.messageId, reportId });

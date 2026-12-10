@@ -144,7 +144,7 @@ export class SelfReportAutoDetectPanelComponent {
             candidateId: candidate.candidateId,
             confidence: candidate.match.confidence,
             reason: candidate.match.matchReason,
-            snippet: candidate.parsed.description,
+            snippet: candidate.displayDescription ?? candidate.parsed.description,
           });
           this.updateLinked(candidate.candidateId, true);
           linked++;

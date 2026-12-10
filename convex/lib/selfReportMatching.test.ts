@@ -520,3 +520,89 @@ it("blocks auto-linking when the Discord author differs from the named reporting
     autoLinkEligible: false,
   });
 });
+
+it("resolves Discord mention tags for display and matches drivers from Discord display names and car numbers", async () => {
+  const imola = {
+    _id: "imola-event",
+    seriesId: "series",
+    eventNumber: 2,
+    eventDate: eventTime,
+    trackName: "Imola",
+    races: [{ _id: "imola-r1", raceNumber: 1 }],
+  };
+  const context: EventMatchContext = {
+    event: imola,
+    events: [imola],
+    startDate: eventTime - 3600000,
+    endDate: eventTime + 86400000,
+    drivers: [
+      { _id: "kreamy", driverNumber: 462, driverName: "Kreamy Von Kreme" },
+      { _id: "anthony", driverNumber: 664, driverName: "D. Anthony" },
+      { _id: "cunha", driverNumber: 22, driverName: "P. Cunha" },
+      { _id: "zamora", driverNumber: 66, driverName: "G. Zamora" },
+      { _id: "smith", driverNumber: 99, driverName: "Alex Smith" },
+    ] as Doc<"drivers">[],
+    users: [],
+    reports: [],
+  };
+
+  const analysis = await analyzeMessages([
+    {
+      id: "imola-mentions",
+      authorId: "111",
+      authorUsername: "kreamy",
+      authorDisplayName: "Kreamy Von Kreme #462",
+      timestamp: eventTime,
+      url: "",
+      mentions: [
+        { id: "424399112935309322", username: "devinanthony", displayName: "D. Anthony [NRU] #664" },
+        { id: "509107580379987978", username: "phylos", displayName: "_Phylos_Cunha" },
+        { id: "1547790421558698136", username: "gzamora", displayName: "Gaston Zamora #99" },
+      ],
+      content: [
+        "Your Name & Car Number: <@111>",
+        "Name & Car Number of Other Drivers: <@424399112935309322>, <@509107580379987978>, <@1547790421558698136>",
+        "Track & Race Number: Imola Race 1",
+        "Lap Number & Location: Lap 1 Turn 1",
+        "Description: Tapped <@424399112935309322> and collected <@509107580379987978> and <@1547790421558698136>.",
+      ].join("\n"),
+    },
+    {
+      id: "imola-typed-car",
+      authorId: "222",
+      authorUsername: "speedracer",
+      authorDisplayName: "SpeedRacer #664",
+      timestamp: eventTime + 1000,
+      url: "",
+      content: [
+        "Your Name & Car Number: <@222>",
+        "Name & Car Number of Other Driver: Devin Anthony Car 664",
+        "Track & Race Number: Imola Race 1",
+        "Lap Number & Location: Lap 2 Turn 3",
+        "Description: Contact into turn 3.",
+      ].join("\n"),
+    },
+  ], context, false);
+
+  const fromMentions = analysis.candidates.filter((candidate) => candidate.messageId === "imola-mentions");
+  expect(fromMentions.map((candidate) => ({
+    reportingId: candidate.reportingDriver.driverId,
+    reportedId: candidate.reportedDriver.driverId,
+    reportedName: candidate.reportedDriver.name,
+    reportedNumber: candidate.reportedDriver.carNumber,
+    warnings: candidate.warnings,
+  }))).toEqual([
+    { reportingId: "kreamy", reportedId: "anthony", reportedName: "D. Anthony", reportedNumber: 664, warnings: [] },
+    { reportingId: "kreamy", reportedId: "cunha", reportedName: "P. Cunha", reportedNumber: 22, warnings: [] },
+    { reportingId: "kreamy", reportedId: "zamora", reportedName: "G. Zamora", reportedNumber: 66, warnings: [] },
+  ]);
+  expect(fromMentions[0].displayDescription).toBe(
+    "Tapped @D. Anthony [NRU] #664 and collected @_Phylos_Cunha and @Gaston Zamora #99.",
+  );
+  expect(fromMentions[0].parsed.description).toContain("<@424399112935309322>");
+
+  const fromTyped = analysis.candidates.find((candidate) => candidate.messageId === "imola-typed-car")!;
+  expect(fromTyped.reportingDriver).toMatchObject({ driverId: "anthony", name: "D. Anthony", carNumber: 664 });
+  expect(fromTyped.reportedDriver).toMatchObject({ driverId: "anthony", name: "D. Anthony", carNumber: 664 });
+  expect(fromTyped.warnings).toEqual([]);
+});
