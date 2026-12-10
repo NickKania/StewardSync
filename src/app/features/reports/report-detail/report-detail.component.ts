@@ -26,11 +26,14 @@ import {
   getEffectiveLicensePoints as calculateEffectiveLicensePoints,
 } from "@core/utils/penalties";
 
+import { LinkedSelfReportBannerComponent } from "../linked-self-report-banner/linked-self-report-banner.component";
+
 @Component({
   selector: "app-report-detail",
   standalone: true,
   imports: [
     CommonModule,
+    LinkedSelfReportBannerComponent,
     RouterLink,
     CardComponent,
     ButtonComponent,
@@ -128,6 +131,8 @@ import {
             </div>
           </div>
         </div>
+
+        <app-linked-self-report-banner [report]="report()" />
 
         <div class="grid lg:grid-cols-3 gap-6">
           <!-- Main content -->

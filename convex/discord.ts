@@ -58,7 +58,7 @@ function parseRetryDelayMs(response: Response, responseText: string, attempt: nu
   return Math.min(250 * 2 ** attempt, MAX_RETRY_DELAY_MS);
 }
 
-async function discordRequest<T>(
+export async function discordRequest<T>(
   method: "GET" | "POST" | "PUT" | "PATCH",
   path: string,
   body?: Record<string, unknown>,

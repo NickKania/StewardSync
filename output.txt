@@ -1,0 +1,1409 @@
+{
+  "candidates": [
+    {
+      "aiMatch": {
+        "confidence": 0.3,
+        "matchReason": "Best match: 30%",
+        "matchedReportId": null
+      },
+      "authorId": "304044624471916545",
+      "authorUsername": "michaelberkhoff",
+      "messageContent": "Your Name & Car Number: <@304044624471916545> \nName & Car Number of Other Driver: <@1346539824357834805> \nRace and Race Number: Race 1 Race 2\nLap Number and Location: Last lap T7\nDescription of Incident: I totally forgot what corner was coming up. I was expecting the fast left hander. Very sorry. FML",
+      "messageId": "1473519608521556119",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473519608521556119",
+      "parsed": {
+        "description": "I totally forgot what corner was coming up. I was expecting the fast left hander. Very sorry. FML",
+        "lap": "last",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "Race 1"
+        },
+        "rawContent": "Your Name & Car Number: <@304044624471916545> \nName & Car Number of Other Driver: <@1346539824357834805> \nRace and Race Number: Race 1 Race 2\nLap Number and Location: Last lap T7\nDescription of Incident: I totally forgot what corner was coming up. I was expecting the fast left hander. Very sorry. FML",
+        "reportedDiscordId": "1346539824357834805",
+        "reportingDiscordId": "304044624471916545",
+        "turn": "7"
+      },
+      "raceMatch": null,
+      "reportedDriver": null,
+      "reportingDriver": null,
+      "timestamp": 1771384851342,
+      "warnings": [
+        "Could not match race: \"Race 1 race 2\"",
+        "Reporting driver not found for Discord ID: 304044624471916545",
+        "Reported driver not found for Discord ID: 1346539824357834805"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.75,
+        "matchReason": "self-report, R2, L16, T5",
+        "matchedReportId": "k577vp8wb4bt3xxqr0yh23zp9n81dqk9"
+      },
+      "authorId": "210583494592561154",
+      "authorUsername": "jschaefy",
+      "messageContent": "Your Name & Car Number: <@210583494592561154> \nName & Car Number of Other Driver: <@509107580379987978> \nRace and Race Number: Nurb GP R2\nLap Number and Location: L16 T5\nDescription of Incident: Carried too much speed and ended up tapping you and caused you to lose it. Was hoping you'd collect it and give the place back <:PepeHands:950767526764249118>",
+      "messageId": "1473520225050824857",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473520225050824857",
+      "parsed": {
+        "description": "Carried too much speed and ended up tapping you and caused you to lose it. Was hoping you'd collect it and give the place back <:PepeHands:950767526764249118>",
+        "lap": "16",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "Nurb GP"
+        },
+        "rawContent": "Your Name & Car Number: <@210583494592561154> \nName & Car Number of Other Driver: <@509107580379987978> \nRace and Race Number: Nurb GP R2\nLap Number and Location: L16 T5\nDescription of Incident: Carried too much speed and ended up tapping you and caused you to lose it. Was hoping you'd collect it and give the place back <:PepeHands:950767526764249118>",
+        "reportedDiscordId": "509107580379987978",
+        "reportingDiscordId": "210583494592561154",
+        "turn": "5"
+      },
+      "raceMatch": {
+        "confidence": 1.0999999999999999,
+        "eventId": "jn78e33frgwzv0dd5e8fecjfsd818vys",
+        "matchType": "exact",
+        "raceId": "k17bpkf6dzp7x1bc0fwg2v945s819fmw",
+        "raceNumber": 2,
+        "trackName": "Nurburgring"
+      },
+      "reportedDriver": {
+        "_creationTime": 1770617752991.8408,
+        "_id": "jh716gkx44bc8ekbg36e8kwvms80tw94",
+        "accumulatedLicensePoints": 4,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617752991,
+        "driverClassId": "j973gycyvg1441k6be00v2n0x580w56t",
+        "driverName": "Drew Freiberger",
+        "driverNumber": 419,
+        "isActive": true,
+        "officialName": "D. Freiberger",
+        "steamId": "76561198051268355",
+        "userId": "m17f20rdqnkxbn3gcrn5wxfgj580wvh1",
+        "username": "drewn3ss"
+      },
+      "reportingDriver": {
+        "_creationTime": 1770617752574.4192,
+        "_id": "jh755zq8h1bx5bwb1t79d7k1fh80t3wm",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617752574,
+        "driverClassId": "j970mgwhbxb006v4x7jnhsw37n80w7f9",
+        "driverName": "Jake Schaefbauer | BSR",
+        "driverNumber": 93,
+        "isActive": true,
+        "officialName": "J. Schaefbauer | BSR",
+        "steamId": "76561198051945061",
+        "userId": "m17cc9082zx00g8ytq5y97m0m1819xgc",
+        "username": "jschaefy"
+      },
+      "timestamp": 1771384998334,
+      "warnings": []
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.25,
+        "matchReason": "Best match: 25%",
+        "matchedReportId": null
+      },
+      "authorId": "509107580379987978",
+      "authorUsername": "drewn3ss",
+      "messageContent": "Your Name & Car Number: <@509107580379987978> \nName & Car Number of Other Driver: <@1184226418285097015> \nRace and Race Number: Nurb GP R1\nLap Number and Location: Lap 1 Turn 0\nDescription of Incident: I'm sorry I ended up causing you some bobbles when I went 3 wide coming up to T1.  I had way too much power off the line.",
+      "messageId": "1473520619722375229",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473520619722375229",
+      "parsed": {
+        "description": "I'm sorry I ended up causing you some bobbles when I went 3 wide coming up to T1.  I had way too much power off the line.",
+        "lap": "1",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Nurb GP"
+        },
+        "rawContent": "Your Name & Car Number: <@509107580379987978> \nName & Car Number of Other Driver: <@1184226418285097015> \nRace and Race Number: Nurb GP R1\nLap Number and Location: Lap 1 Turn 0\nDescription of Incident: I'm sorry I ended up causing you some bobbles when I went 3 wide coming up to T1.  I had way too much power off the line.",
+        "reportedDiscordId": "1184226418285097015",
+        "reportingDiscordId": "509107580379987978",
+        "turn": "0"
+      },
+      "raceMatch": {
+        "confidence": 1.0999999999999999,
+        "eventId": "jn78e33frgwzv0dd5e8fecjfsd818vys",
+        "matchType": "exact",
+        "raceId": "k17ckmvfjjac8691aj3ax08rk5818dd2",
+        "raceNumber": 1,
+        "trackName": "Nurburgring"
+      },
+      "reportedDriver": null,
+      "reportingDriver": {
+        "_creationTime": 1770617752991.8408,
+        "_id": "jh716gkx44bc8ekbg36e8kwvms80tw94",
+        "accumulatedLicensePoints": 4,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617752991,
+        "driverClassId": "j973gycyvg1441k6be00v2n0x580w56t",
+        "driverName": "Drew Freiberger",
+        "driverNumber": 419,
+        "isActive": true,
+        "officialName": "D. Freiberger",
+        "steamId": "76561198051268355",
+        "userId": "m17f20rdqnkxbn3gcrn5wxfgj580wvh1",
+        "username": "drewn3ss"
+      },
+      "timestamp": 1771385092431,
+      "warnings": [
+        "Reported driver not found for Discord ID: 1184226418285097015"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.75,
+        "matchReason": "self-report, R1, L1, T12",
+        "matchedReportId": "k574a8tkfr8vy01bcwbd4p0x6181exqj"
+      },
+      "authorId": "385562074442629151",
+      "authorUsername": "imtheump",
+      "messageContent": "Your Name & Car Number: <@385562074442629151> \nName & Car Number of Other Driver: <@763356298854531082> \nRace and Race Number: Rookies AMs Race 1\nLap Number and Location: Lap 1, Turn 12\nDescription of Incident: I was trying to get alongside you, but not spin you. I should have left you more room. Sorry.",
+      "messageId": "1473520942700429505",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473520942700429505",
+      "parsed": {
+        "description": "I was trying to get alongside you, but not spin you. I should have left you more room. Sorry.",
+        "lap": "1",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Rookies AMs"
+        },
+        "rawContent": "Your Name & Car Number: <@385562074442629151> \nName & Car Number of Other Driver: <@763356298854531082> \nRace and Race Number: Rookies AMs Race 1\nLap Number and Location: Lap 1, Turn 12\nDescription of Incident: I was trying to get alongside you, but not spin you. I should have left you more room. Sorry.",
+        "reportedDiscordId": "763356298854531082",
+        "reportingDiscordId": "385562074442629151",
+        "turn": "12"
+      },
+      "raceMatch": null,
+      "reportedDriver": null,
+      "reportingDriver": {
+        "_creationTime": 1770617753357.0437,
+        "_id": "jh754qr388jyavtmc70j84qqq580t2px",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753357,
+        "driverClassId": "j973gycyvg1441k6be00v2n0x580w56t",
+        "driverName": "Glenn Jacobs",
+        "driverNumber": 713,
+        "isActive": true,
+        "officialName": "G. Jacobs",
+        "steamId": "76561198076410658",
+        "userId": "m179fv1y516hamn1hy1mazvy6d81c6fb",
+        "username": "imtheump"
+      },
+      "timestamp": 1771385169435,
+      "warnings": [
+        "Could not match race: \"Rookies AMs race 1\"",
+        "Reported driver not found for Discord ID: 763356298854531082"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.15,
+        "matchReason": "Best match: 15%",
+        "matchedReportId": null
+      },
+      "authorId": "328329444949491724",
+      "authorUsername": "hillaryisathot",
+      "messageContent": "Your Name & Car Number: <@328329444949491724> \nName & Car Number of Other Driver: <@385562074442629151> \nRace and Race Number: Nurb GP R1\nLap Number and Location: unknown\nDescription of Incident: coming into turn 1 there was like 4 of us and under braking i clipped your rear and spun you around. sorry about that, i was standing on my brakes and tried my best to avoid it",
+      "messageId": "1473521110145306645",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473521110145306645",
+      "parsed": {
+        "description": "coming into turn 1 there was like 4 of us and under braking i clipped your rear and spun you around. sorry about that, i was standing on my brakes and tried my best to avoid it",
+        "lap": "",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Nurb GP"
+        },
+        "rawContent": "Your Name & Car Number: <@328329444949491724> \nName & Car Number of Other Driver: <@385562074442629151> \nRace and Race Number: Nurb GP R1\nLap Number and Location: unknown\nDescription of Incident: coming into turn 1 there was like 4 of us and under braking i clipped your rear and spun you around. sorry about that, i was standing on my brakes and tried my best to avoid it",
+        "reportedDiscordId": "385562074442629151",
+        "reportingDiscordId": "328329444949491724",
+        "turn": ""
+      },
+      "raceMatch": {
+        "confidence": 1.0999999999999999,
+        "eventId": "jn78e33frgwzv0dd5e8fecjfsd818vys",
+        "matchType": "exact",
+        "raceId": "k17ckmvfjjac8691aj3ax08rk5818dd2",
+        "raceNumber": 1,
+        "trackName": "Nurburgring"
+      },
+      "reportedDriver": {
+        "_creationTime": 1770617753357.0437,
+        "_id": "jh754qr388jyavtmc70j84qqq580t2px",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753357,
+        "driverClassId": "j973gycyvg1441k6be00v2n0x580w56t",
+        "driverName": "Glenn Jacobs",
+        "driverNumber": 713,
+        "isActive": true,
+        "officialName": "G. Jacobs",
+        "steamId": "76561198076410658",
+        "userId": "m179fv1y516hamn1hy1mazvy6d81c6fb",
+        "username": "imtheump"
+      },
+      "reportingDriver": null,
+      "timestamp": 1771385209357,
+      "warnings": [
+        "Reporting driver not found for Discord ID: 328329444949491724"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.6,
+        "matchReason": "Best match: 60%",
+        "matchedReportId": null
+      },
+      "authorId": "164556503812931584",
+      "authorUsername": "krytoz",
+      "messageContent": "Your Name & Car Number: <@164556503812931584> \nName & Car Number of Other Driver: <@430369867359846450> \nRace and Race Number: Rookies PRO race 1\nLap Number and Location: Lap 2, Turn 8\nDescription of Incident: I apologize for the bonk in the rear. I was having severe FPS issues and missed my breaking point.",
+      "messageId": "1473521518112935949",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473521518112935949",
+      "parsed": {
+        "description": "I apologize for the bonk in the rear. I was having severe FPS issues and missed my breaking point.",
+        "lap": "2",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Rookies PRO"
+        },
+        "rawContent": "Your Name & Car Number: <@164556503812931584> \nName & Car Number of Other Driver: <@430369867359846450> \nRace and Race Number: Rookies PRO race 1\nLap Number and Location: Lap 2, Turn 8\nDescription of Incident: I apologize for the bonk in the rear. I was having severe FPS issues and missed my breaking point.",
+        "reportedDiscordId": "430369867359846450",
+        "reportingDiscordId": "164556503812931584",
+        "turn": "8"
+      },
+      "raceMatch": null,
+      "reportedDriver": {
+        "_creationTime": 1771216452398.3967,
+        "_id": "jh70bt7m3cnpwxhg9ykrt509td819x2b",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771216452398,
+        "driverClassId": "j974tb9njt8gcfjgpv66twd7es818avc",
+        "driverName": "Ziad Galal",
+        "driverNumber": 707,
+        "isActive": true,
+        "officialName": "Z. Galal",
+        "steamId": "76561198964268614",
+        "userId": "m17aqx32qf7d04y5efhd8efrz581dpf4",
+        "username": "cmdrstarzee"
+      },
+      "reportingDriver": {
+        "_creationTime": 1770617753780.118,
+        "_id": "jh70t2216j1jayhx5jkd67wa7d80vcdh",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753780,
+        "driverClassId": "j97bngfn3fh74zhjq73mmtgr8d80wq1g",
+        "driverName": "Austin Gerber",
+        "driverNumber": 11,
+        "isActive": true,
+        "officialName": "A. Gerber",
+        "steamId": "76561198018253933",
+        "userId": "m172nyn9vs5f7gfh79z52mabrx80wmgg",
+        "username": "krytoz"
+      },
+      "timestamp": 1771385306624,
+      "warnings": [
+        "Could not match race: \"Rookies PRO race 1\""
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.65,
+        "matchReason": "Best match: 65%",
+        "matchedReportId": null
+      },
+      "authorId": "164556503812931584",
+      "authorUsername": "krytoz",
+      "messageContent": "Your Name & Car Number: <@164556503812931584> \nName & Car Number of Other Driver: <@554018478789754920> \nRace and Race Number: Rookies PRO race 1\nLap Number and Location: Lap , Turn 3\nDescription of Incident: I'm sorry for the huge hit. I had a huge lag spike and ended up in the grass and had no way to stop the car.",
+      "messageId": "1473521930681454614",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473521930681454614",
+      "parsed": {
+        "description": "I'm sorry for the huge hit. I had a huge lag spike and ended up in the grass and had no way to stop the car.",
+        "lap": "",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Rookies PRO"
+        },
+        "rawContent": "Your Name & Car Number: <@164556503812931584> \nName & Car Number of Other Driver: <@554018478789754920> \nRace and Race Number: Rookies PRO race 1\nLap Number and Location: Lap , Turn 3\nDescription of Incident: I'm sorry for the huge hit. I had a huge lag spike and ended up in the grass and had no way to stop the car.",
+        "reportedDiscordId": "554018478789754920",
+        "reportingDiscordId": "164556503812931584",
+        "turn": "3"
+      },
+      "raceMatch": null,
+      "reportedDriver": null,
+      "reportingDriver": {
+        "_creationTime": 1770617753780.118,
+        "_id": "jh70t2216j1jayhx5jkd67wa7d80vcdh",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753780,
+        "driverClassId": "j97bngfn3fh74zhjq73mmtgr8d80wq1g",
+        "driverName": "Austin Gerber",
+        "driverNumber": 11,
+        "isActive": true,
+        "officialName": "A. Gerber",
+        "steamId": "76561198018253933",
+        "userId": "m172nyn9vs5f7gfh79z52mabrx80wmgg",
+        "username": "krytoz"
+      },
+      "timestamp": 1771385404988,
+      "warnings": [
+        "Could not match race: \"Rookies PRO race 1\"",
+        "Reported driver not found for Discord ID: 554018478789754920"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.4,
+        "matchReason": "Best match: 40%",
+        "matchedReportId": null
+      },
+      "authorId": "381928766978523137",
+      "authorUsername": "silentboarder151",
+      "messageContent": "Your Name & Car Number: <@381928766978523137> \nName & Car Number of Other Driver: <@1217189946792607825> \nRace and Race Number: Nurb R1\nLap Number and Location: Lap 1, T1\nDescription of Incident: Ran a little too wide and ended up tagging you. Sorry, was concentrating too much on everything happening in front, didn't realize how close I was to you",
+      "messageId": "1473521944371527803",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473521944371527803",
+      "parsed": {
+        "description": "Ran a little too wide and ended up tagging you. Sorry, was concentrating too much on everything happening in front, didn't realize how close I was to you",
+        "lap": "1",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Nurb"
+        },
+        "rawContent": "Your Name & Car Number: <@381928766978523137> \nName & Car Number of Other Driver: <@1217189946792607825> \nRace and Race Number: Nurb R1\nLap Number and Location: Lap 1, T1\nDescription of Incident: Ran a little too wide and ended up tagging you. Sorry, was concentrating too much on everything happening in front, didn't realize how close I was to you",
+        "reportedDiscordId": "1217189946792607825",
+        "reportingDiscordId": "381928766978523137",
+        "turn": "1"
+      },
+      "raceMatch": {
+        "confidence": 1.0999999999999999,
+        "eventId": "jn78e33frgwzv0dd5e8fecjfsd818vys",
+        "matchType": "exact",
+        "raceId": "k17ckmvfjjac8691aj3ax08rk5818dd2",
+        "raceNumber": 1,
+        "trackName": "Nurburgring"
+      },
+      "reportedDriver": null,
+      "reportingDriver": null,
+      "timestamp": 1771385408252,
+      "warnings": [
+        "Reporting driver not found for Discord ID: 381928766978523137",
+        "Reported driver not found for Discord ID: 1217189946792607825"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.4,
+        "matchReason": "Best match: 40%",
+        "matchedReportId": null
+      },
+      "authorId": "1217189946792607825",
+      "authorUsername": "chongoliopr",
+      "messageContent": "Your Name & Car Number: <@1217189946792607825> \nName & Car Number of Other Driver: <@975859581165125633> \nRace and Race Number: Nurb GP R1\nLap Number and Location: Lap 6 T4\nDescription of Incident: I got excited and misjudged the gap between us and braked too late, ended up bonking you and made you lose a lot of positions, tried to wait for you but you left the race, my bad 🥲",
+      "messageId": "1473521956509712384",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473521956509712384",
+      "parsed": {
+        "description": "I got excited and misjudged the gap between us and braked too late, ended up bonking you and made you lose a lot of positions, tried to wait for you but you left the race, my bad 🥲",
+        "lap": "6",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Nurb GP"
+        },
+        "rawContent": "Your Name & Car Number: <@1217189946792607825> \nName & Car Number of Other Driver: <@975859581165125633> \nRace and Race Number: Nurb GP R1\nLap Number and Location: Lap 6 T4\nDescription of Incident: I got excited and misjudged the gap between us and braked too late, ended up bonking you and made you lose a lot of positions, tried to wait for you but you left the race, my bad 🥲",
+        "reportedDiscordId": "975859581165125633",
+        "reportingDiscordId": "1217189946792607825",
+        "turn": "4"
+      },
+      "raceMatch": {
+        "confidence": 1.0999999999999999,
+        "eventId": "jn78e33frgwzv0dd5e8fecjfsd818vys",
+        "matchType": "exact",
+        "raceId": "k17ckmvfjjac8691aj3ax08rk5818dd2",
+        "raceNumber": 1,
+        "trackName": "Nurburgring"
+      },
+      "reportedDriver": {
+        "_creationTime": 1770617753061.5178,
+        "_id": "jh7a127nbarnxxna1yece4h4x580vxha",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753061,
+        "driverClassId": "j973gycyvg1441k6be00v2n0x580w56t",
+        "driverName": "Eric Metcalf",
+        "driverNumber": 14,
+        "isActive": true,
+        "officialName": "E. Metcalf",
+        "steamId": "76561199674251574",
+        "userId": "m1758x2e875zngr6w0dw4a4zq181gxwe",
+        "username": "harrypairatestes"
+      },
+      "reportingDriver": null,
+      "timestamp": 1771385411146,
+      "warnings": [
+        "Reporting driver not found for Discord ID: 1217189946792607825"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.3,
+        "matchReason": "Best match: 30%",
+        "matchedReportId": null
+      },
+      "authorId": "381928766978523137",
+      "authorUsername": "silentboarder151",
+      "messageContent": "Your Name & Car Number: <@381928766978523137> \nName & Car Number of Other Driver: <@424410327203971074> \nRace and Race Number: Nurb R1\nLap Number and Location: Lap 8, T6\nDescription of Incident: Ran wide and was on the grass trying to slow down as you turned in for the corner. Couldn't make it in time, sorry about that",
+      "messageId": "1473522268280848464",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473522268280848464",
+      "parsed": {
+        "description": "Ran wide and was on the grass trying to slow down as you turned in for the corner. Couldn't make it in time, sorry about that",
+        "lap": "8",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Nurb"
+        },
+        "rawContent": "Your Name & Car Number: <@381928766978523137> \nName & Car Number of Other Driver: <@424410327203971074> \nRace and Race Number: Nurb R1\nLap Number and Location: Lap 8, T6\nDescription of Incident: Ran wide and was on the grass trying to slow down as you turned in for the corner. Couldn't make it in time, sorry about that",
+        "reportedDiscordId": "424410327203971074",
+        "reportingDiscordId": "381928766978523137",
+        "turn": "6"
+      },
+      "raceMatch": {
+        "confidence": 1.0999999999999999,
+        "eventId": "jn78e33frgwzv0dd5e8fecjfsd818vys",
+        "matchType": "exact",
+        "raceId": "k17ckmvfjjac8691aj3ax08rk5818dd2",
+        "raceNumber": 1,
+        "trackName": "Nurburgring"
+      },
+      "reportedDriver": {
+        "_creationTime": 1770617754634.7495,
+        "_id": "jh70w35qmzmznnc638jgw8xwd980v2ra",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617754634,
+        "driverClassId": "j976jp2knqhnc0d99y16kr1e0580wark",
+        "driverName": "David Alicea",
+        "driverNumber": 44,
+        "isActive": true,
+        "officialName": "D. Alicea",
+        "steamId": "76561198047765340",
+        "userId": "m179xhp8xpj8rt0p91n02ccxwn80wyax",
+        "username": "daveed_c137"
+      },
+      "reportingDriver": null,
+      "timestamp": 1771385485478,
+      "warnings": [
+        "Reporting driver not found for Discord ID: 381928766978523137"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.5,
+        "matchReason": "Best match: 50%",
+        "matchedReportId": null
+      },
+      "authorId": "164556503812931584",
+      "authorUsername": "krytoz",
+      "messageContent": "Your Name & Car Number: <@164556503812931584> \nName & Car Number of Other Driver: <@183735817963831306> \nRace and Race Number: Rookies PRO race 2\nLap Number and Location: Lap 4, Turn 3\nDescription of Incident: Sorry for the smooch in the rear! You know you liked it!",
+      "messageId": "1473522442134749308",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473522442134749308",
+      "parsed": {
+        "description": "Sorry for the smooch in the rear! You know you liked it!",
+        "lap": "4",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "Rookies PRO"
+        },
+        "rawContent": "Your Name & Car Number: <@164556503812931584> \nName & Car Number of Other Driver: <@183735817963831306> \nRace and Race Number: Rookies PRO race 2\nLap Number and Location: Lap 4, Turn 3\nDescription of Incident: Sorry for the smooch in the rear! You know you liked it!",
+        "reportedDiscordId": "183735817963831306",
+        "reportingDiscordId": "164556503812931584",
+        "turn": "3"
+      },
+      "raceMatch": null,
+      "reportedDriver": {
+        "_creationTime": 1770617753902.518,
+        "_id": "jh75mgydqjb9c7z3tjd31847cs80vfn1",
+        "accumulatedLicensePoints": 24,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753902,
+        "driverClassId": "j97bngfn3fh74zhjq73mmtgr8d80wq1g",
+        "driverName": "Shane Dodger | NRUS",
+        "driverNumber": 404,
+        "isActive": true,
+        "officialName": "S. Dodger | NRUS",
+        "steamId": "76561198068906627",
+        "userId": "m175r8n3katddqw0qkfwrjx40d80tj1y",
+        "username": "sierraalpha91"
+      },
+      "reportingDriver": {
+        "_creationTime": 1770617753780.118,
+        "_id": "jh70t2216j1jayhx5jkd67wa7d80vcdh",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753780,
+        "driverClassId": "j97bngfn3fh74zhjq73mmtgr8d80wq1g",
+        "driverName": "Austin Gerber",
+        "driverNumber": 11,
+        "isActive": true,
+        "officialName": "A. Gerber",
+        "steamId": "76561198018253933",
+        "userId": "m172nyn9vs5f7gfh79z52mabrx80wmgg",
+        "username": "krytoz"
+      },
+      "timestamp": 1771385526928,
+      "warnings": [
+        "Could not match race: \"Rookies PRO race 2\""
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.3,
+        "matchReason": "Best match: 30%",
+        "matchedReportId": null
+      },
+      "authorId": "599417012753793024",
+      "authorUsername": "thyago420",
+      "messageContent": "Your Name & Car Number: <@599417012753793024> \nName & Car Number of Other Driver: <@304044624471916545> #716\nRace and Race Number: Rd. 1 Race 2\nLap Number and Location: Lap 10, Turn 15\nDescription of Incident: Spun on my own entering the straight and took you with me, obviously not intentional, I’m sorry",
+      "messageId": "1473522804459831387",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473522804459831387",
+      "parsed": {
+        "description": "Spun on my own entering the straight and took you with me, obviously not intentional, I’m sorry",
+        "lap": "10",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "Rd. 1"
+        },
+        "rawContent": "Your Name & Car Number: <@599417012753793024> \nName & Car Number of Other Driver: <@304044624471916545> #716\nRace and Race Number: Rd. 1 Race 2\nLap Number and Location: Lap 10, Turn 15\nDescription of Incident: Spun on my own entering the straight and took you with me, obviously not intentional, I’m sorry",
+        "reportedDiscordId": "304044624471916545",
+        "reportingDiscordId": "599417012753793024",
+        "turn": "15"
+      },
+      "raceMatch": null,
+      "reportedDriver": null,
+      "reportingDriver": null,
+      "timestamp": 1771385613313,
+      "warnings": [
+        "Could not match race: \"Rd. 1 race 2\"",
+        "Reporting driver not found for Discord ID: 599417012753793024",
+        "Reported driver not found for Discord ID: 304044624471916545"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.65,
+        "matchReason": "Best match: 65%",
+        "matchedReportId": null
+      },
+      "authorId": "269608275039748096",
+      "authorUsername": "sierraalpha91",
+      "messageContent": "Your Name & Car Number: <@269608275039748096> \nName & Car Number of Other Driver: <@288437213862166529> \nRace and Race Number: Race 2 PRO\nLap Number and Location: Lap 1, Turn 3\nDescription of Incident: Wasn't expecting you to snap back in front of me. Should've given a bit more space, my bad man :p",
+      "messageId": "1473524774268567563",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473524774268567563",
+      "parsed": {
+        "description": "Wasn't expecting you to snap back in front of me. Should've given a bit more space, my bad man :p",
+        "lap": "1",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Race 2 PRO"
+        },
+        "rawContent": "Your Name & Car Number: <@269608275039748096> \nName & Car Number of Other Driver: <@288437213862166529> \nRace and Race Number: Race 2 PRO\nLap Number and Location: Lap 1, Turn 3\nDescription of Incident: Wasn't expecting you to snap back in front of me. Should've given a bit more space, my bad man :p",
+        "reportedDiscordId": "288437213862166529",
+        "reportingDiscordId": "269608275039748096",
+        "turn": "3"
+      },
+      "raceMatch": null,
+      "reportedDriver": {
+        "_creationTime": 1771216453554.3538,
+        "_id": "jh7cgw155cddtbpcby8gjhbyqh818dz8",
+        "accumulatedLicensePoints": 2,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771216453554,
+        "driverClassId": "j979grtm1j00zqaqtxretmf0c5818a4b",
+        "driverName": "Nico Menendez",
+        "driverNumber": 756,
+        "isActive": true,
+        "officialName": "N. Menendez",
+        "steamId": "76561198109217819",
+        "userId": "m17d68100zzkt6da5jegm4p2s5819pvr",
+        "username": "niits0"
+      },
+      "reportingDriver": null,
+      "timestamp": 1771386082952,
+      "warnings": [
+        "Could not match race: \"Race 2 PRO race 1\"",
+        "Reporting driver not found for Discord ID: 269608275039748096"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.65,
+        "matchReason": "Best match: 65%",
+        "matchedReportId": null
+      },
+      "authorId": "1000205864826847403",
+      "authorUsername": "legacycz2022",
+      "messageContent": "Your Name & Car Number:  <@1000205864826847403>  \nName & Car Number of Other Driver: <@975859581165125633> \nRace and Race Number: N-ring, R2\nLap Number and Location: Lap 1, Turn 11\nDescription of Incident : I Was on the curb and i hit the gas too early and bumped you. Sorry about that.",
+      "messageId": "1473525450138456145",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473525450138456145",
+      "parsed": {
+        "lap": "1",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "N-ring,"
+        },
+        "rawContent": "Your Name & Car Number:  <@1000205864826847403>  \nName & Car Number of Other Driver: <@975859581165125633> \nRace and Race Number: N-ring, R2\nLap Number and Location: Lap 1, Turn 11\nDescription of Incident : I Was on the curb and i hit the gas too early and bumped you. Sorry about that.",
+        "reportedDiscordId": "975859581165125633",
+        "reportingDiscordId": "1000205864826847403",
+        "turn": "11"
+      },
+      "raceMatch": null,
+      "reportedDriver": {
+        "_creationTime": 1770617753061.5178,
+        "_id": "jh7a127nbarnxxna1yece4h4x580vxha",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753061,
+        "driverClassId": "j973gycyvg1441k6be00v2n0x580w56t",
+        "driverName": "Eric Metcalf",
+        "driverNumber": 14,
+        "isActive": true,
+        "officialName": "E. Metcalf",
+        "steamId": "76561199674251574",
+        "userId": "m1758x2e875zngr6w0dw4a4zq181gxwe",
+        "username": "harrypairatestes"
+      },
+      "reportingDriver": {
+        "_creationTime": 1770617753245.6724,
+        "_id": "jh702ekvshspt2ddd5wrqed8sn80vwpe",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753245,
+        "driverClassId": "j973gycyvg1441k6be00v2n0x580w56t",
+        "driverName": "Michael Cortez",
+        "driverNumber": 716,
+        "isActive": true,
+        "officialName": "M. Cortez",
+        "steamId": "76561199385899152",
+        "userId": "m178b8sd741pcpys3jyvzkvqz981cnvb",
+        "username": "legacycz2022"
+      },
+      "timestamp": 1771386244092,
+      "warnings": [
+        "Could not match race: \"N-ring, race 2\""
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.75,
+        "matchReason": "self-report, R2, L1, T12",
+        "matchedReportId": "k570pkw4gpaqrkqh7gknk3mj8n81e8na"
+      },
+      "authorId": "288437213862166529",
+      "authorUsername": "niits0",
+      "messageContent": "Your Name & Car Number:  <@288437213862166529> \nName & Car Number of Other Driver: <@1184226418285097015> \nRace and Race Number: N-ring, R2\nLap Number and Location: L1 T12\nDescription of Incident : I was hugging the right side all the way through and we somehow still made contact, unlucky",
+      "messageId": "1473525967422099476",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473525967422099476",
+      "parsed": {
+        "lap": "1",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "N-ring,"
+        },
+        "rawContent": "Your Name & Car Number:  <@288437213862166529> \nName & Car Number of Other Driver: <@1184226418285097015> \nRace and Race Number: N-ring, R2\nLap Number and Location: L1 T12\nDescription of Incident : I was hugging the right side all the way through and we somehow still made contact, unlucky",
+        "reportedDiscordId": "1184226418285097015",
+        "reportingDiscordId": "288437213862166529",
+        "turn": "12"
+      },
+      "raceMatch": null,
+      "reportedDriver": null,
+      "reportingDriver": {
+        "_creationTime": 1771216453554.3538,
+        "_id": "jh7cgw155cddtbpcby8gjhbyqh818dz8",
+        "accumulatedLicensePoints": 2,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771216453554,
+        "driverClassId": "j979grtm1j00zqaqtxretmf0c5818a4b",
+        "driverName": "Nico Menendez",
+        "driverNumber": 756,
+        "isActive": true,
+        "officialName": "N. Menendez",
+        "steamId": "76561198109217819",
+        "userId": "m17d68100zzkt6da5jegm4p2s5819pvr",
+        "username": "niits0"
+      },
+      "timestamp": 1771386367422,
+      "warnings": [
+        "Could not match race: \"N-ring, race 2\"",
+        "Reported driver not found for Discord ID: 1184226418285097015"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.3,
+        "matchReason": "Best match: 30%",
+        "matchedReportId": null
+      },
+      "authorId": "936259734510649367",
+      "authorUsername": "waverider_00",
+      "messageContent": "Your Name & Car Number: <@936259734510649367> \nName & Car Number of Other Driver: <@1200908441972117534>  \nRace and Race Number: Nubruring, AM R1\nLap Number and Location: L2 T15\nDescription of Incident: I was carrying too much speed into T15 and could not hold my line. Sorry for the contact at the apex.",
+      "messageId": "1473526043594981396",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473526043594981396",
+      "parsed": {
+        "description": "I was carrying too much speed into T15 and could not hold my line. Sorry for the contact at the apex.",
+        "lap": "2",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Nubruring, AM"
+        },
+        "rawContent": "Your Name & Car Number: <@936259734510649367> \nName & Car Number of Other Driver: <@1200908441972117534>  \nRace and Race Number: Nubruring, AM R1\nLap Number and Location: L2 T15\nDescription of Incident: I was carrying too much speed into T15 and could not hold my line. Sorry for the contact at the apex.",
+        "reportedDiscordId": "1200908441972117534",
+        "reportingDiscordId": "936259734510649367",
+        "turn": "15"
+      },
+      "raceMatch": null,
+      "reportedDriver": null,
+      "reportingDriver": {
+        "_creationTime": 1771216452217.7402,
+        "_id": "jh75sskmc1ac0y30fsnckjc749818tzq",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771216452217,
+        "driverClassId": "j97f8gk1w8gendt0s02dz82p7d8196nz",
+        "driverName": "Jon Ryder",
+        "driverNumber": 619,
+        "isActive": true,
+        "officialName": "J. Ryder",
+        "steamId": "76561199792177876",
+        "userId": "m174trc160cvd0wkq77apkhmws81ccpw",
+        "username": "waverider_00"
+      },
+      "timestamp": 1771386385583,
+      "warnings": [
+        "Could not match race: \"Nubruring, AM race 1\"",
+        "Reported driver not found for Discord ID: 1200908441972117534"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.6,
+        "matchReason": "Best match: 60%",
+        "matchedReportId": null
+      },
+      "authorId": "288437213862166529",
+      "authorUsername": "niits0",
+      "messageContent": "Your Name & Car Number:  <@288437213862166529> \nName & Car Number of Other Driver: <@164556503812931584>  \nRace and Race Number: N-ring, R2\nLap Number and Location: Lap 1, Turn 4\nDescription of Incident: sketchy rejoin, nothing really happened, but sorry for the bump",
+      "messageId": "1473526161178104010",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473526161178104010",
+      "parsed": {
+        "description": "sketchy rejoin, nothing really happened, but sorry for the bump",
+        "lap": "1",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "N-ring,"
+        },
+        "rawContent": "Your Name & Car Number:  <@288437213862166529> \nName & Car Number of Other Driver: <@164556503812931584>  \nRace and Race Number: N-ring, R2\nLap Number and Location: Lap 1, Turn 4\nDescription of Incident: sketchy rejoin, nothing really happened, but sorry for the bump",
+        "reportedDiscordId": "164556503812931584",
+        "reportingDiscordId": "288437213862166529",
+        "turn": "4"
+      },
+      "raceMatch": null,
+      "reportedDriver": {
+        "_creationTime": 1770617753780.118,
+        "_id": "jh70t2216j1jayhx5jkd67wa7d80vcdh",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753780,
+        "driverClassId": "j97bngfn3fh74zhjq73mmtgr8d80wq1g",
+        "driverName": "Austin Gerber",
+        "driverNumber": 11,
+        "isActive": true,
+        "officialName": "A. Gerber",
+        "steamId": "76561198018253933",
+        "userId": "m172nyn9vs5f7gfh79z52mabrx80wmgg",
+        "username": "krytoz"
+      },
+      "reportingDriver": {
+        "_creationTime": 1771216453554.3538,
+        "_id": "jh7cgw155cddtbpcby8gjhbyqh818dz8",
+        "accumulatedLicensePoints": 2,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771216453554,
+        "driverClassId": "j979grtm1j00zqaqtxretmf0c5818a4b",
+        "driverName": "Nico Menendez",
+        "driverNumber": 756,
+        "isActive": true,
+        "officialName": "N. Menendez",
+        "steamId": "76561198109217819",
+        "userId": "m17d68100zzkt6da5jegm4p2s5819pvr",
+        "username": "niits0"
+      },
+      "timestamp": 1771386413617,
+      "warnings": [
+        "Could not match race: \"N-ring, race 2\""
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.4,
+        "matchReason": "Best match: 40%",
+        "matchedReportId": null
+      },
+      "authorId": "1326470788844359715",
+      "authorUsername": "hyp_x.",
+      "messageContent": "Your Name & Car Number: <@1326470788844359715> \nName & Car Number of Other Driver: <@385562074442629151> \nRace and Race Number: AM split race 2\nLap Number and Location: lap 1, T2\nDescription of Incident: An incident up up front caused us to have contact, I could have reacted better and turned away",
+      "messageId": "1473526517559595110",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473526517559595110",
+      "parsed": {
+        "description": "An incident up up front caused us to have contact, I could have reacted better and turned away",
+        "lap": "1",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "AM split"
+        },
+        "rawContent": "Your Name & Car Number: <@1326470788844359715> \nName & Car Number of Other Driver: <@385562074442629151> \nRace and Race Number: AM split race 2\nLap Number and Location: lap 1, T2\nDescription of Incident: An incident up up front caused us to have contact, I could have reacted better and turned away",
+        "reportedDiscordId": "385562074442629151",
+        "reportingDiscordId": "1326470788844359715",
+        "turn": "2"
+      },
+      "raceMatch": null,
+      "reportedDriver": {
+        "_creationTime": 1770617753357.0437,
+        "_id": "jh754qr388jyavtmc70j84qqq580t2px",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753357,
+        "driverClassId": "j973gycyvg1441k6be00v2n0x580w56t",
+        "driverName": "Glenn Jacobs",
+        "driverNumber": 713,
+        "isActive": true,
+        "officialName": "G. Jacobs",
+        "steamId": "76561198076410658",
+        "userId": "m179fv1y516hamn1hy1mazvy6d81c6fb",
+        "username": "imtheump"
+      },
+      "reportingDriver": {
+        "_creationTime": 1771384557557.4258,
+        "_id": "jh7036w1tbnd4bzrjj2t63e8vn81d262",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771384557557,
+        "driverClassId": "j97f8gk1w8gendt0s02dz82p7d8196nz",
+        "driverName": "Jithendra Cheera",
+        "driverNumber": 77,
+        "isActive": true,
+        "officialName": "J. Cheera",
+        "steamId": "76561199763245622",
+        "userId": "m17cdf3z25c67prhk1mzbjkspn81dysh",
+        "username": "hyp_x"
+      },
+      "timestamp": 1771386498585,
+      "warnings": [
+        "Could not match race: \"AM split race 2\""
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.8,
+        "matchReason": "driver, R1, L7, T15",
+        "matchedReportId": "k57ax3rfgxwp3grga4jk1d7vyx81c6cs"
+      },
+      "authorId": "677714786821210135",
+      "authorUsername": "sparrow6ix",
+      "messageContent": "Your Name & Car Number: <@677714786821210135> \nName & Car Number of Other Driver: <@443392133005574144> \nRace and Race Number: Rookies AM race 1\nLap Number and Location: Lap 7, Turn 15\nDescription of Incident: I apologize for us coming together i guess l may have been going a bit slow in the coca-cola kurve",
+      "messageId": "1473527307393171699",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473527307393171699",
+      "parsed": {
+        "description": "I apologize for us coming together i guess l may have been going a bit slow in the coca-cola kurve",
+        "lap": "7",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Rookies AM"
+        },
+        "rawContent": "Your Name & Car Number: <@677714786821210135> \nName & Car Number of Other Driver: <@443392133005574144> \nRace and Race Number: Rookies AM race 1\nLap Number and Location: Lap 7, Turn 15\nDescription of Incident: I apologize for us coming together i guess l may have been going a bit slow in the coca-cola kurve",
+        "reportedDiscordId": "443392133005574144",
+        "reportingDiscordId": "677714786821210135",
+        "turn": "15"
+      },
+      "raceMatch": null,
+      "reportedDriver": {
+        "_creationTime": 1770617753995.779,
+        "_id": "jh76hdr2q5446extnfgdh0y9ks80vshb",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753995,
+        "driverClassId": "j97dsyghyxd197q238fncd3w6x80x03q",
+        "driverName": "Gaston Zamora",
+        "driverNumber": 66,
+        "isActive": true,
+        "officialName": "G. Zamora",
+        "steamId": "76561198081814663",
+        "userId": "m17fx7m62tzkmx9pyff2xfsph180x943",
+        "username": "bloodlessreshi"
+      },
+      "reportingDriver": {
+        "_creationTime": 1771216452043.7405,
+        "_id": "jh7dmcmbnbfnkp1wy0846rnke98197bn",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771216452043,
+        "driverClassId": "j97f8gk1w8gendt0s02dz82p7d8196nz",
+        "driverName": "Alexio Gapa",
+        "driverNumber": 75,
+        "isActive": true,
+        "officialName": "A. Gapa",
+        "steamId": "76561199013559963",
+        "userId": "m1787frvjm5k156dw0h4b2qbx181b1e2",
+        "username": "sparrow6ix"
+      },
+      "timestamp": 1771386686896,
+      "warnings": [
+        "Could not match race: \"Rookies AM race 1\""
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.3,
+        "matchReason": "Best match: 30%",
+        "matchedReportId": null
+      },
+      "authorId": "1326470788844359715",
+      "authorUsername": "hyp_x.",
+      "messageContent": "Your Name & Car Number: <@1326470788844359715> \nName & Car Number of Other Driver: <@388109181934239744> \nRace and Race Number: AM split race 2\nLap Number and Location: Lap 3, T3\nDescription of Incident: I was going too fast into the turn and could have lifted or braked for a bit longer and stayed behind you",
+      "messageId": "1473527770448400404",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473527770448400404",
+      "parsed": {
+        "description": "I was going too fast into the turn and could have lifted or braked for a bit longer and stayed behind you",
+        "lap": "3",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "AM split"
+        },
+        "rawContent": "Your Name & Car Number: <@1326470788844359715> \nName & Car Number of Other Driver: <@388109181934239744> \nRace and Race Number: AM split race 2\nLap Number and Location: Lap 3, T3\nDescription of Incident: I was going too fast into the turn and could have lifted or braked for a bit longer and stayed behind you",
+        "reportedDiscordId": "388109181934239744",
+        "reportingDiscordId": "1326470788844359715",
+        "turn": "3"
+      },
+      "raceMatch": null,
+      "reportedDriver": null,
+      "reportingDriver": {
+        "_creationTime": 1771384557557.4258,
+        "_id": "jh7036w1tbnd4bzrjj2t63e8vn81d262",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771384557557,
+        "driverClassId": "j97f8gk1w8gendt0s02dz82p7d8196nz",
+        "driverName": "Jithendra Cheera",
+        "driverNumber": 77,
+        "isActive": true,
+        "officialName": "J. Cheera",
+        "steamId": "76561199763245622",
+        "userId": "m17cdf3z25c67prhk1mzbjkspn81dysh",
+        "username": "hyp_x"
+      },
+      "timestamp": 1771386797297,
+      "warnings": [
+        "Could not match race: \"AM split race 2\"",
+        "Reported driver not found for Discord ID: 388109181934239744"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.15,
+        "matchReason": "Best match: 15%",
+        "matchedReportId": null
+      },
+      "authorId": "443392133005574144",
+      "authorUsername": "bloodlessreshi",
+      "messageContent": "Your Name & Car Number: <@443392133005574144> \nName & Car Number of Other Driver: <@1341818335205265559> \nRace and Race Number: Nurburgring Race 2\nLap Numer and Location: Lap 5 Turn 7\nDescription of Incident: Personally i feel like i divebombed you a bit, im glad there wasn't any real contact. \n\nYour Name & Car Number: <@443392133005574144> \nName & Car Number of Other Driver: <@677714786821210135> \nRace and Race Number: Nurburgring Race 1\nLap Numer and Location: Lap 7 Turn 15\nDescription of Incident: I was chasing you for a few laps, had finally closed the gap and i rushed trying to overtake hitting you in the rear panel because i missed my braking point.",
+      "messageId": "1473529366976659560",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473529366976659560",
+      "parsed": {
+        "description": "I was chasing you for a few laps, had finally closed the gap and i rushed trying to overtake hitting you in the rear panel because i missed my braking point.",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Nurburgring"
+        },
+        "rawContent": "Your Name & Car Number: <@443392133005574144> \nName & Car Number of Other Driver: <@1341818335205265559> \nRace and Race Number: Nurburgring Race 2\nLap Numer and Location: Lap 5 Turn 7\nDescription of Incident: Personally i feel like i divebombed you a bit, im glad there wasn't any real contact. \n\nYour Name & Car Number: <@443392133005574144> \nName & Car Number of Other Driver: <@677714786821210135> \nRace and Race Number: Nurburgring Race 1\nLap Numer and Location: Lap 7 Turn 15\nDescription of Incident: I was chasing you for a few laps, had finally closed the gap and i rushed trying to overtake hitting you in the rear panel because i missed my braking point.",
+        "reportedDiscordId": "677714786821210135",
+        "reportingDiscordId": "443392133005574144"
+      },
+      "raceMatch": {
+        "confidence": 1.15,
+        "eventId": "jn78e33frgwzv0dd5e8fecjfsd818vys",
+        "matchType": "exact",
+        "raceId": "k17ckmvfjjac8691aj3ax08rk5818dd2",
+        "raceNumber": 1,
+        "trackName": "Nurburgring"
+      },
+      "reportedDriver": {
+        "_creationTime": 1771216452043.7405,
+        "_id": "jh7dmcmbnbfnkp1wy0846rnke98197bn",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771216452043,
+        "driverClassId": "j97f8gk1w8gendt0s02dz82p7d8196nz",
+        "driverName": "Alexio Gapa",
+        "driverNumber": 75,
+        "isActive": true,
+        "officialName": "A. Gapa",
+        "steamId": "76561199013559963",
+        "userId": "m1787frvjm5k156dw0h4b2qbx181b1e2",
+        "username": "sparrow6ix"
+      },
+      "reportingDriver": {
+        "_creationTime": 1770617753995.779,
+        "_id": "jh76hdr2q5446extnfgdh0y9ks80vshb",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh7ac2yqas3hdf6760b7jfcf6x80vhwq",
+        "createdAt": 1770617753995,
+        "driverClassId": "j97dsyghyxd197q238fncd3w6x80x03q",
+        "driverName": "Gaston Zamora",
+        "driverNumber": 66,
+        "isActive": true,
+        "officialName": "G. Zamora",
+        "steamId": "76561198081814663",
+        "userId": "m17fx7m62tzkmx9pyff2xfsph180x943",
+        "username": "bloodlessreshi"
+      },
+      "timestamp": 1771387177939,
+      "warnings": []
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.3,
+        "matchReason": "Best match: 30%",
+        "matchedReportId": null
+      },
+      "authorId": "677714786821210135",
+      "authorUsername": "sparrow6ix",
+      "messageContent": "Your Name & Car Number: <@677714786821210135> \nName & Car Number of Other Driver: <@713834053450727524> \nRace and Race Number: Rookies AM race 1\nLap Number and Location: Lap 1, Turn 6 Ford Kurve\nDescription of Incident: I apologize for the bonk in the rear. I got caught off guard with your braking point that was a bit earlier than l thought",
+      "messageId": "1473529677778915489",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473529677778915489",
+      "parsed": {
+        "description": "I apologize for the bonk in the rear. I got caught off guard with your braking point that was a bit earlier than l thought",
+        "lap": "1",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "Rookies AM"
+        },
+        "rawContent": "Your Name & Car Number: <@677714786821210135> \nName & Car Number of Other Driver: <@713834053450727524> \nRace and Race Number: Rookies AM race 1\nLap Number and Location: Lap 1, Turn 6 Ford Kurve\nDescription of Incident: I apologize for the bonk in the rear. I got caught off guard with your braking point that was a bit earlier than l thought",
+        "reportedDiscordId": "713834053450727524",
+        "reportingDiscordId": "677714786821210135",
+        "turn": "6"
+      },
+      "raceMatch": null,
+      "reportedDriver": null,
+      "reportingDriver": {
+        "_creationTime": 1771216452043.7405,
+        "_id": "jh7dmcmbnbfnkp1wy0846rnke98197bn",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771216452043,
+        "driverClassId": "j97f8gk1w8gendt0s02dz82p7d8196nz",
+        "driverName": "Alexio Gapa",
+        "driverNumber": 75,
+        "isActive": true,
+        "officialName": "A. Gapa",
+        "steamId": "76561199013559963",
+        "userId": "m1787frvjm5k156dw0h4b2qbx181b1e2",
+        "username": "sparrow6ix"
+      },
+      "timestamp": 1771387252040,
+      "warnings": [
+        "Could not match race: \"Rookies AM race 1\"",
+        "Reported driver not found for Discord ID: 713834053450727524"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.3,
+        "matchReason": "Best match: 30%",
+        "matchedReportId": null
+      },
+      "authorId": "1326470788844359715",
+      "authorUsername": "hyp_x.",
+      "messageContent": "Your Name & Car Number: <@1326470788844359715> \nName & Car Number of Other Driver: <@936259734510649367> \nRace and Race Number: AM split race 1\nLap Number and Location: lap 2, turn 1\nDescription of Incident: I could have braked earlier and because I didn't, you lost a position",
+      "messageId": "1473535933860020368",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473535933860020368",
+      "parsed": {
+        "description": "I could have braked earlier and because I didn't, you lost a position",
+        "lap": "2",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "AM split"
+        },
+        "rawContent": "Your Name & Car Number: <@1326470788844359715> \nName & Car Number of Other Driver: <@936259734510649367> \nRace and Race Number: AM split race 1\nLap Number and Location: lap 2, turn 1\nDescription of Incident: I could have braked earlier and because I didn't, you lost a position",
+        "reportedDiscordId": "936259734510649367",
+        "reportingDiscordId": "1326470788844359715",
+        "turn": "1"
+      },
+      "raceMatch": null,
+      "reportedDriver": {
+        "_creationTime": 1771216452217.7402,
+        "_id": "jh75sskmc1ac0y30fsnckjc749818tzq",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771216452217,
+        "driverClassId": "j97f8gk1w8gendt0s02dz82p7d8196nz",
+        "driverName": "Jon Ryder",
+        "driverNumber": 619,
+        "isActive": true,
+        "officialName": "J. Ryder",
+        "steamId": "76561199792177876",
+        "userId": "m174trc160cvd0wkq77apkhmws81ccpw",
+        "username": "waverider_00"
+      },
+      "reportingDriver": {
+        "_creationTime": 1771384557557.4258,
+        "_id": "jh7036w1tbnd4bzrjj2t63e8vn81d262",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771384557557,
+        "driverClassId": "j97f8gk1w8gendt0s02dz82p7d8196nz",
+        "driverName": "Jithendra Cheera",
+        "driverNumber": 77,
+        "isActive": true,
+        "officialName": "J. Cheera",
+        "steamId": "76561199763245622",
+        "userId": "m17cdf3z25c67prhk1mzbjkspn81dysh",
+        "username": "hyp_x"
+      },
+      "timestamp": 1771388743606,
+      "warnings": [
+        "Could not match race: \"AM split race 1\""
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.15,
+        "matchReason": "Best match: 15%",
+        "matchedReportId": null
+      },
+      "authorId": "1326470788844359715",
+      "authorUsername": "hyp_x.",
+      "messageContent": "Your Name & Car Number: <@1326470788844359715> \nName & Car Number of Other Driver: <@1200908441972117534> \nRace and Race Number: AM split race 1\nLap Number and Location: Lap 4, Turn 5\nDescription of Incident: I missed my braking point which caused us to have contact and I should have given the position back",
+      "messageId": "1473539785510355058",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473539785510355058",
+      "parsed": {
+        "description": "I missed my braking point which caused us to have contact and I should have given the position back",
+        "lap": "4",
+        "raceInfo": {
+          "raceNumber": 1,
+          "track": "AM split"
+        },
+        "rawContent": "Your Name & Car Number: <@1326470788844359715> \nName & Car Number of Other Driver: <@1200908441972117534> \nRace and Race Number: AM split race 1\nLap Number and Location: Lap 4, Turn 5\nDescription of Incident: I missed my braking point which caused us to have contact and I should have given the position back",
+        "reportedDiscordId": "1200908441972117534",
+        "reportingDiscordId": "1326470788844359715",
+        "turn": "5"
+      },
+      "raceMatch": null,
+      "reportedDriver": null,
+      "reportingDriver": {
+        "_creationTime": 1771384557557.4258,
+        "_id": "jh7036w1tbnd4bzrjj2t63e8vn81d262",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771384557557,
+        "driverClassId": "j97f8gk1w8gendt0s02dz82p7d8196nz",
+        "driverName": "Jithendra Cheera",
+        "driverNumber": 77,
+        "isActive": true,
+        "officialName": "J. Cheera",
+        "steamId": "76561199763245622",
+        "userId": "m17cdf3z25c67prhk1mzbjkspn81dysh",
+        "username": "hyp_x"
+      },
+      "timestamp": 1771389661911,
+      "warnings": [
+        "Could not match race: \"AM split race 1\"",
+        "Reported driver not found for Discord ID: 1200908441972117534"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.4,
+        "matchReason": "Best match: 40%",
+        "matchedReportId": null
+      },
+      "authorId": "689226197317844992",
+      "authorUsername": "futurelegend",
+      "messageContent": "Your Name & Car Number: <@689226197317844992> \nName & Car Number of Other Driver: <@728272469252636713> <@206616042460413952> \nRace and Race Number: Nurburgring, Ams Race 2\nLap Number and Location: lap 1, t1\nDescription of Incident: So honestly idk how to even report on this one. Idk if it was me braking too cautiously or just not positioning right or what, but basically going into that first turn I had no idea which way to even go as both of you were closing me on both sides and I wound up bumping you both which also seems to cause you both to collide afterwards. I apologize for my part in this and welcome any insight or feedback on what could've been done better",
+      "messageId": "1473837984922210489",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473837984922210489",
+      "parsed": {
+        "description": "So honestly idk how to even report on this one. Idk if it was me braking too cautiously or just not positioning right or what, but basically going into that first turn I had no idea which way to even go as both of you were closing me on both sides and I wound up bumping you both which also seems to cause you both to collide afterwards. I apologize for my part in this and welcome any insight or feedback on what could've been done better",
+        "lap": "1",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "Nurburgring, Ams"
+        },
+        "rawContent": "Your Name & Car Number: <@689226197317844992> \nName & Car Number of Other Driver: <@728272469252636713> <@206616042460413952> \nRace and Race Number: Nurburgring, Ams Race 2\nLap Number and Location: lap 1, t1\nDescription of Incident: So honestly idk how to even report on this one. Idk if it was me braking too cautiously or just not positioning right or what, but basically going into that first turn I had no idea which way to even go as both of you were closing me on both sides and I wound up bumping you both which also seems to cause you both to collide afterwards. I apologize for my part in this and welcome any insight or feedback on what could've been done better",
+        "reportedDiscordId": "728272469252636713",
+        "reportingDiscordId": "689226197317844992",
+        "turn": "1"
+      },
+      "raceMatch": {
+        "confidence": 1.0999999999999999,
+        "eventId": "jn78e33frgwzv0dd5e8fecjfsd818vys",
+        "matchType": "exact",
+        "raceId": "k17bpkf6dzp7x1bc0fwg2v945s819fmw",
+        "raceNumber": 2,
+        "trackName": "Nurburgring"
+      },
+      "reportedDriver": {
+        "_creationTime": 1771216452002.1658,
+        "_id": "jh7f6y8zw903my3ev66f00y8x581877f",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771216452002,
+        "driverClassId": "j97f8gk1w8gendt0s02dz82p7d8196nz",
+        "driverName": "Red De Guzman",
+        "driverNumber": 106,
+        "isActive": true,
+        "officialName": "R. De Guzman",
+        "steamId": "76561198142529000",
+        "userId": "m17c0tks04xzyz0cyeqa96dpch81dchn",
+        "username": "hackdawg"
+      },
+      "reportingDriver": null,
+      "timestamp": 1771460758191,
+      "warnings": [
+        "Reporting driver not found for Discord ID: 689226197317844992"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.4,
+        "matchReason": "Best match: 40%",
+        "matchedReportId": null
+      },
+      "authorId": "689226197317844992",
+      "authorUsername": "futurelegend",
+      "messageContent": "Your Name & Car Number: <@689226197317844992> \nName & Car Number of Other Driver: <@763356298854531082> , <@443392133005574144> <@328329444949491724> \nRace and Race Number: Nurburgring, Ams Race 2\nLap Number and Location: lap 1 t2\nDescription of Incident: Grouping this together as it all happened kinda together as a result of the incident. Another confusing one to explain. I guess the expectation was I was gonna cut into the corner a bit more aggressively (?) so this resulted in a collision with beluga, then i just became a moving obstacle for gaston and serrentino. Not entirely sure if i reacted fast enough to stop my spin, and i hope i didnt cause you guys too much damage. but i do appreciate gaston straighting me back out so i didnt have to spin around to rejoin😂",
+      "messageId": "1473839433869426802",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473839433869426802",
+      "parsed": {
+        "description": "Grouping this together as it all happened kinda together as a result of the incident. Another confusing one to explain. I guess the expectation was I was gonna cut into the corner a bit more aggressively (?) so this resulted in a collision with beluga, then i just became a moving obstacle for gaston and serrentino. Not entirely sure if i reacted fast enough to stop my spin, and i hope i didnt cause you guys too much damage. but i do appreciate gaston straighting me back out so i didnt have to spin around to rejoin😂",
+        "lap": "1",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "Nurburgring, Ams"
+        },
+        "rawContent": "Your Name & Car Number: <@689226197317844992> \nName & Car Number of Other Driver: <@763356298854531082> , <@443392133005574144> <@328329444949491724> \nRace and Race Number: Nurburgring, Ams Race 2\nLap Number and Location: lap 1 t2\nDescription of Incident: Grouping this together as it all happened kinda together as a result of the incident. Another confusing one to explain. I guess the expectation was I was gonna cut into the corner a bit more aggressively (?) so this resulted in a collision with beluga, then i just became a moving obstacle for gaston and serrentino. Not entirely sure if i reacted fast enough to stop my spin, and i hope i didnt cause you guys too much damage. but i do appreciate gaston straighting me back out so i didnt have to spin around to rejoin😂",
+        "reportedDiscordId": "763356298854531082",
+        "reportedDriverName": ", <@443392133005574144> <@328329444949491724>",
+        "reportingDiscordId": "689226197317844992",
+        "turn": "2"
+      },
+      "raceMatch": {
+        "confidence": 1.0999999999999999,
+        "eventId": "jn78e33frgwzv0dd5e8fecjfsd818vys",
+        "matchType": "exact",
+        "raceId": "k17bpkf6dzp7x1bc0fwg2v945s819fmw",
+        "raceNumber": 2,
+        "trackName": "Nurburgring"
+      },
+      "reportedDriver": null,
+      "reportingDriver": null,
+      "timestamp": 1771461103647,
+      "warnings": [
+        "Reporting driver not found for Discord ID: 689226197317844992",
+        "Reported driver not found for Discord ID: 763356298854531082"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.15,
+        "matchReason": "Best match: 15%",
+        "matchedReportId": null
+      },
+      "authorId": "689226197317844992",
+      "authorUsername": "futurelegend",
+      "messageContent": "Your Name & Car Number: <@689226197317844992> \nName & Car Number of Other Driver: <@1403155183386759289> \nRace and Race Number: Nurburgring, Ams Race 2\nLap Number and Location: lap 14 t5(?)\nDescription of Incident: definitely channeled a little too much senna going for the gap and im not sure you saw or anticipated me making that lunge inside. im glad you didnt go spin out or anything",
+      "messageId": "1473842660543561871",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1473842660543561871",
+      "parsed": {
+        "description": "definitely channeled a little too much senna going for the gap and im not sure you saw or anticipated me making that lunge inside. im glad you didnt go spin out or anything",
+        "lap": "14",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "Nurburgring, Ams"
+        },
+        "rawContent": "Your Name & Car Number: <@689226197317844992> \nName & Car Number of Other Driver: <@1403155183386759289> \nRace and Race Number: Nurburgring, Ams Race 2\nLap Number and Location: lap 14 t5(?)\nDescription of Incident: definitely channeled a little too much senna going for the gap and im not sure you saw or anticipated me making that lunge inside. im glad you didnt go spin out or anything",
+        "reportedDiscordId": "1403155183386759289",
+        "reportingDiscordId": "689226197317844992",
+        "turn": "5"
+      },
+      "raceMatch": {
+        "confidence": 1.0999999999999999,
+        "eventId": "jn78e33frgwzv0dd5e8fecjfsd818vys",
+        "matchType": "exact",
+        "raceId": "k17bpkf6dzp7x1bc0fwg2v945s819fmw",
+        "raceNumber": 2,
+        "trackName": "Nurburgring"
+      },
+      "reportedDriver": null,
+      "reportingDriver": null,
+      "timestamp": 1771461872946,
+      "warnings": [
+        "Reporting driver not found for Discord ID: 689226197317844992",
+        "Reported driver not found for Discord ID: 1403155183386759289"
+      ]
+    },
+    {
+      "aiMatch": {
+        "confidence": 0.4,
+        "matchReason": "Best match: 40%",
+        "matchedReportId": null
+      },
+      "authorId": "728272469252636713",
+      "authorUsername": "hackdawg",
+      "messageContent": "Your Name & Car Number: <@728272469252636713> \nName & Car Number of Other Driver: <@689226197317844992> \nRace and Race Number: Nurb race 2\nLap Number and Location: Lap 1 turn 1\nDescription of Incident: Actually I think I am at fault here, I knew we were 3 wide, I thought I was giving you the space turns out I didn't after reviewing replay. I should have gone wider",
+      "messageId": "1474342551275307130",
+      "messageUrl": "https://discord.com/channels/1083509263537807370/1194397170070200380/1474342551275307130",
+      "parsed": {
+        "description": "Actually I think I am at fault here, I knew we were 3 wide, I thought I was giving you the space turns out I didn't after reviewing replay. I should have gone wider",
+        "lap": "1",
+        "raceInfo": {
+          "raceNumber": 2,
+          "track": "Nurb"
+        },
+        "rawContent": "Your Name & Car Number: <@728272469252636713> \nName & Car Number of Other Driver: <@689226197317844992> \nRace and Race Number: Nurb race 2\nLap Number and Location: Lap 1 turn 1\nDescription of Incident: Actually I think I am at fault here, I knew we were 3 wide, I thought I was giving you the space turns out I didn't after reviewing replay. I should have gone wider",
+        "reportedDiscordId": "689226197317844992",
+        "reportingDiscordId": "728272469252636713",
+        "turn": "1"
+      },
+      "raceMatch": {
+        "confidence": 1.0999999999999999,
+        "eventId": "jn78e33frgwzv0dd5e8fecjfsd818vys",
+        "matchType": "exact",
+        "raceId": "k17bpkf6dzp7x1bc0fwg2v945s819fmw",
+        "raceNumber": 2,
+        "trackName": "Nurburgring"
+      },
+      "reportedDriver": null,
+      "reportingDriver": {
+        "_creationTime": 1771216452002.1658,
+        "_id": "jh7f6y8zw903my3ev66f00y8x581877f",
+        "accumulatedLicensePoints": 0,
+        "championshipId": "kh72hed1ttcr3qsz4t72kd6xcx819cxp",
+        "createdAt": 1771216452002,
+        "driverClassId": "j97f8gk1w8gendt0s02dz82p7d8196nz",
+        "driverName": "Red De Guzman",
+        "driverNumber": 106,
+        "isActive": true,
+        "officialName": "R. De Guzman",
+        "steamId": "76561198142529000",
+        "userId": "m17c0tks04xzyz0cyeqa96dpch81dchn",
+        "username": "hackdawg"
+      },
+      "timestamp": 1771581056184,
+      "warnings": [
+        "Reported driver not found for Discord ID: 689226197317844992"
+      ]
+    }
+  ],
+  "linked": [],
+  "selfReportMessages": 28,
+  "skipped": [],
+  "totalMessages": 55
+}

@@ -252,12 +252,22 @@ export default defineSchema({
     videoLink: v.optional(v.string()),
     videoTimestamp: v.optional(v.string()),
     reportId: v.optional(v.number()),
+    selfReportMessageId: v.optional(v.string()),
+    selfReportMessageUrl: v.optional(v.string()),
+    selfReportParsedAt: v.optional(v.number()),
+    selfReportMatchConfidence: v.optional(v.number()),
+    selfReportMatchReason: v.optional(v.string()),
+    selfReportSnippet: v.optional(v.string()),
+    selfReportCandidateId: v.optional(v.string()),
+    selfReportPriorIsSelfReport: v.optional(v.boolean()),
+    incidentChangedAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_status", ["status"])
     .index("by_event", ["eventId"])
     .index("by_event_and_status", ["eventId", "status"])
+    .index("by_event_and_self_report_candidate", ["eventId", "selfReportCandidateId"])
     .index("by_race", ["raceId"])
     .index("by_reporting_driver", ["reportingDriverId"])
     .index("by_reporting_user", ["reportingUserId"])
@@ -280,6 +290,7 @@ export default defineSchema({
     videoTimestamp: v.optional(v.string()),
     linkedReviewId: v.optional(v.id("reviews")),
     isSelfReport: v.optional(v.boolean()),
+    selfReportAssessedAt: v.optional(v.number()),
     isAdjusted: v.optional(v.boolean()),
     adjustedReason: v.optional(v.string()),
     createdAt: v.number(),

@@ -1,0 +1,227 @@
+<app-card title="Self-report detection">
+  <div class="space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <label class="flex flex-wrap items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+        Message source
+        <select #source class="input w-auto" [value]="mode()" [disabled]="!!busy()"
+                (change)="changeMode(source.value === 'discord' ? 'discord' : 'paste')">
+          @if (!localTestMode()) {
+            <option value="discord">Discord channel</option>
+          }
+          <option value="paste">Paste / Test Messages</option>
+        </select>
+      </label>
+      <app-button size="sm" [loading]="busy() === 'scan'"
+                  [disabled]="!!busy() || (mode() === 'paste' && !pastedText().trim())"
+                  (onClick)="scan()">
+        {{ mode() === 'discord' ? 'Scan Discord' : 'Analyze Messages' }}
+      </app-button>
+    </div>
+
+    @if (mode() === 'paste') {
+      <div class="grid gap-3 sm:grid-cols-2">
+        <label class="sm:col-span-2">
+          <span class="label">Discord self-report text</span>
+          <textarea class="input min-h-32 font-mono text-sm" rows="6" [disabled]="!!busy()"
+                    [ngModel]="pastedText()" (ngModelChange)="pastedText.set($event)"
+                    placeholder="Your Name &amp; Car Number: …"></textarea>
+        </label>
+        <label>
+          <span class="label">Discord author ID (optional)</span>
+          <input class="input" [attr.inputmode]="localTestMode() ? null : 'numeric'" [disabled]="!!busy()"
+                 [ngModel]="authorId()" (ngModelChange)="authorId.set($event)" />
+        </label>
+        <label>
+          <span class="label">Discord message link (optional)</span>
+          <input class="input" type="url" [disabled]="!!busy()"
+                 [ngModel]="messageUrl()" (ngModelChange)="messageUrl.set($event)" />
+        </label>
+      </div>
+    }
+
+    @if (error()) {
+      <p role="alert" class="whitespace-pre-line rounded-lg bg-danger-bg p-3 text-sm text-danger-text">{{ error() }}</p>
+    }
+
+    @if (result(); as summary) {
+      @if (summary.truncated) {
+        <p role="alert" class="rounded-lg bg-warning-bg p-3 text-sm text-warning-text">
+          The scan reached the 500-message limit. Older messages in the event window were skipped.
+          Review the matches individually before linking.
+        </p>
+      }
+      <div class="border-y border-gray-200 py-3 dark:border-gray-700">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <dl aria-live="polite" class="grid grow grid-cols-2 gap-3 sm:grid-cols-4">
+            <div><dt class="text-xs text-gray-500 dark:text-gray-400">Messages scanned</dt><dd class="font-semibold tabular-nums">{{ summary.totalMessages }}</dd></div>
+            <div><dt class="text-xs text-gray-500 dark:text-gray-400">Parsed reports</dt><dd class="font-semibold tabular-nums">{{ summary.selfReportMessages }}</dd></div>
+            <div><dt class="text-xs text-gray-500 dark:text-gray-400">Matched tickets</dt><dd class="font-semibold tabular-nums">{{ matchedCount() }}</dd></div>
+            <div><dt class="text-xs text-gray-500 dark:text-gray-400">Linked tickets</dt><dd class="font-semibold tabular-nums">{{ linkedCount() }}</dd></div>
+          </dl>
+          <div class="flex flex-wrap items-center gap-2">
+            <app-badge variant="info">{{ summary.matcherUsed === 'ai' ? 'AI' : 'Deterministic' }}</app-badge>
+            @if (autoLinkCandidates().length) {
+              <app-button size="sm" variant="success" [disabled]="!!busy()" (onClick)="link(autoLinkCandidates())">
+                Auto-Link Matches ({{ autoLinkCandidates().length }})
+              </app-button>
+            }
+          </div>
+        </div>
+      </div>
+
+      @if (summary.skipped.length) {
+        <ul class="space-y-1 rounded-lg bg-warning-bg p-3 text-sm text-warning-text" aria-label="Scan warnings">
+          @for (issue of summary.skipped; track $index) {
+            <li>{{ issue.reason }}</li>
+          }
+        </ul>
+      }
+
+      <ul class="divide-y divide-gray-200 dark:divide-gray-700" aria-label="Self-report candidates">
+        @for (candidate of summary.candidates; track candidate.candidateId) {
+          <li class="grid gap-3 py-4 first:pt-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <div class="min-w-0 space-y-2">
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                <span class="break-words font-semibold text-gray-900 dark:text-gray-100">
+                  {{ candidate.reportingDriver.name }}
+                  @if (candidate.reportingDriver.carNumber !== undefined) { #{{ candidate.reportingDriver.carNumber }} }
+                  <span class="font-normal text-gray-500 dark:text-gray-400"> · at fault</span>
+                </span>
+                <span class="break-words text-gray-700 dark:text-gray-300">
+                  {{ candidate.reportedDriver.name }}
+                  @if (candidate.reportedDriver.carNumber !== undefined) { #{{ candidate.reportedDriver.carNumber }} }
+                  <span class="text-gray-500 dark:text-gray-400"> · other driver</span>
+                </span>
+              </div>
+              <p class="text-sm text-gray-600 dark:text-gray-300">
+                {{ candidate.raceMatch?.trackName || candidate.parsed.raceInfo.track || 'Track unspecified' }}
+                · Race {{ candidate.raceMatch?.raceNumber ?? candidate.parsed.raceInfo.raceNumber ?? 'unconfirmed' }}
+                · Lap {{ candidate.parsed.lap || 'unknown' }} · Turn {{ candidate.parsed.turn || 'unknown' }}
+              </p>
+              @if (candidate.match; as match) {
+                <div class="flex flex-wrap items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
+                  @if (match.noMatchConfirmed) {
+                    <app-badge size="sm" variant="default">No match</app-badge>
+                  } @else if (match.confidence > 0) {
+                    <app-badge size="sm" [variant]="candidate.ticket ? 'success' : 'warning'">
+                      {{ match.confidence | percent }} confidence
+                    </app-badge>
+                  }
+                  @if (match.matcherUsed === 'ai') { <app-badge size="sm" variant="info">AI</app-badge> }
+                  <span>{{ match.matchReason }}</span>
+                </div>
+              }
+              @if (candidate.match?.noMatchConfirmed) {
+                <div class="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm dark:border-gray-700 dark:bg-gray-800/50"
+                     aria-label="Reported user chat history">
+                  <p class="font-medium text-gray-800 dark:text-gray-200">
+                    Reported user chat history (event window)
+                  </p>
+                  @if (candidate.reportedUserChatHistory?.length) {
+                    <ul class="mt-2 space-y-2">
+                      @for (entry of candidate.reportedUserChatHistory; track entry.messageId) {
+                        <li class="space-y-0.5 text-gray-700 dark:text-gray-300">
+                          <div class="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                            <span class="font-medium text-gray-700 dark:text-gray-300">{{ entry.authorName }}</span>
+                            @if (entry.timestamp) {
+                              <span>{{ entry.timestamp | date: 'short' }}</span>
+                            }
+                            @if (hasSafeDiscordUrl(entry.messageUrl)) {
+                              <a class="underline underline-offset-2" [href]="entry.messageUrl" target="_blank" rel="noopener noreferrer">
+                                Open Discord message
+                              </a>
+                            }
+                          </div>
+                          <p class="whitespace-pre-wrap break-words">{{ entry.content }}</p>
+                        </li>
+                      }
+                    </ul>
+                  } @else {
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      No Discord messages found for this user during the event window.
+                    </p>
+                  }
+                </div>
+              }
+              @if (candidate.parsed.description) {
+                <details class="text-sm text-gray-600 dark:text-gray-400">
+                  <summary class="cursor-pointer">Incident description</summary>
+                  <p class="mt-1 whitespace-pre-wrap break-words">{{ candidate.parsed.description }}</p>
+                </details>
+              }
+              @if (candidate.warnings.length) {
+                <ul class="space-y-0.5 text-xs text-amber-800 dark:text-amber-300" aria-label="Candidate warnings">
+                  @for (warning of candidate.warnings; track warning) { <li>{{ warning }}</li> }
+                </ul>
+              }
+            </div>
+            @if (candidate.ticket; as ticket) {
+              <div class="flex flex-wrap items-start gap-2 sm:justify-end">
+                <a class="rounded-md text-sm font-medium underline underline-offset-2"
+                   [routerLink]="['/reports', ticket.reportId]">
+                  <app-badge [variant]="candidate.linked ? 'success' : 'default'">
+                    {{ candidate.linked ? 'Linked · ' : '' }}{{ ticket.ticketNumber === null ? 'Ticket' : 'Ticket #' + ticket.ticketNumber }}
+                  </app-badge>
+                </a>
+                @if (candidate.linked && !ticket.isFinalized) {
+                  <app-button size="sm" variant="secondary" [disabled]="!!busy()" (onClick)="unlink(candidate)">Unlink</app-button>
+                } @else if (!candidate.linked) {
+                  @if (!candidate.raceMatch?.raceId) {
+                    <app-button size="sm" [disabled]="!!busy()" (onClick)="link([candidate])">
+                      Confirm Race {{ ticket.raceNumber }} and link
+                    </app-button>
+                  } @else {
+                    <app-button size="sm" [disabled]="!!busy()" (onClick)="link([candidate])">Link</app-button>
+                  }
+                }
+              </div>
+            }
+          </li>
+        } @empty {
+          <li class="text-sm text-gray-600 dark:text-gray-400">No self-report templates were parsed.</li>
+        }
+      </ul>
+
+      @if (summary.reportedUserChatHistories.length) {
+        <div class="space-y-3 border-t border-gray-200 pt-4 dark:border-gray-700" aria-label="Unmatched ticket chat histories">
+          <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
+            Reported User Chat History (Event Window)
+          </h3>
+          @for (item of summary.reportedUserChatHistories; track item.reportId) {
+            <div class="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm dark:border-gray-700 dark:bg-gray-800/50">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-medium text-gray-900 dark:text-gray-100">
+                  {{ item.reportedDriverName }}
+                  @if (item.reportedDriverNumber !== undefined) { #{{ item.reportedDriverNumber }} }
+                </span>
+                <a class="rounded-md text-xs font-medium underline underline-offset-2" [routerLink]="['/reports', item.reportId]">
+                  <app-badge size="sm" variant="default">
+                    {{ item.ticketNumber === null ? 'Ticket' : 'Ticket #' + item.ticketNumber }}
+                  </app-badge>
+                </a>
+              </div>
+              <ul class="mt-2 space-y-2">
+                @for (entry of item.messages; track entry.messageId) {
+                  <li class="space-y-0.5 text-gray-700 dark:text-gray-300">
+                    <div class="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                      <span class="font-medium text-gray-700 dark:text-gray-300">{{ entry.authorName }}</span>
+                      @if (entry.timestamp) {
+                        <span>{{ entry.timestamp | date: 'short' }}</span>
+                      }
+                      @if (hasSafeDiscordUrl(entry.messageUrl)) {
+                        <a class="underline underline-offset-2" [href]="entry.messageUrl" target="_blank" rel="noopener noreferrer">
+                          Open Discord message
+                        </a>
+                      }
+                    </div>
+                    <p class="whitespace-pre-wrap break-words">{{ entry.content }}</p>
+                  </li>
+                }
+              </ul>
+            </div>
+          }
+        </div>
+      }
+    }
+  </div>
+</app-card>

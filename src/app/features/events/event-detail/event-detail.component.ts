@@ -20,6 +20,7 @@ import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { DateFormatPipe } from "@shared/pipes/date-format.pipe";
 import { HasRoleDirective } from "@shared/directives/has-role.directive";
 import { Id } from "@convex/_generated/dataModel";
+import { SelfReportAutoDetectPanelComponent } from "../self-report-auto-detect-panel/self-report-auto-detect-panel.component";
 
 @Component({
   selector: "app-event-detail",
@@ -34,6 +35,7 @@ import { Id } from "@convex/_generated/dataModel";
     LoadingComponent,
     DateFormatPipe,
     HasRoleDirective,
+    SelfReportAutoDetectPanelComponent,
   ],
   template: `
     <div class="space-y-6">
@@ -284,6 +286,11 @@ import { Id } from "@convex/_generated/dataModel";
             </app-card>
           </div>
         </div>
+        <app-self-report-auto-detect-panel
+          *appHasRole="['steward', 'head_steward', 'event_manager', 'league_manager']"
+          [eventId]="event()._id"
+          [eventDate]="event().eventDate"
+        />
       } @else {
         <app-card>
           <div class="text-center py-12">

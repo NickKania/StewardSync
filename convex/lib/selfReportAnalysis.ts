@@ -1,0 +1,372 @@
+import type { Doc, Id } from "../_generated/dataModel";
+import type { DiscordMessage } from "../selfReportDiscord";
+import { matchSelfReportsWithAI, type AIMatchResult, type AIReportInput, type AISelfReportInput } from "./aiMatcher";
+import { normalizeDriverName, normalizeUsername, type DriverIdentity } from "./deterministicMatcher";
+import { getDiscordMessageId } from "./discordMessage";
+import { matchRace, normalizeTrackName, type EventWithRaces, type RaceMatchResult } from "./raceMatcher";
+import { parseSelfReportMessages, testPatterns, type ParsedDriver, type ParsedSelfReport } from "./selfReportParser";
+
+interface CandidateDriver {
+  driverId?: Id<"drivers">;
+  name: string;
+  carNumber?: number;
+}
+
+export interface ChatHistoryMessage {
+  messageId: string;
+  messageUrl: string;
+  authorId: string;
+  authorName: string;
+  timestamp: number;
+  content: string;
+}
+
+export interface ReportedUserChatHistory {
+  reportId: Id<"reports">;
+  ticketNumber: number | null;
+  reportedDriverName: string;
+  reportedDriverNumber?: number;
+  messages: ChatHistoryMessage[];
+}
+
+export interface CandidateTicket {
+  expectedReportedDriverId: Id<"drivers">;
+  expectedEventId: Id<"events">;
+  expectedRaceId: Id<"races">;
+  reportId: Id<"reports">;
+  ticketNumber: number | null;
+  raceNumber: number;
+  isFinalized: boolean;
+}
+
+export interface SelfReportLinkCandidate {
+  candidateId: string;
+  messageId: string;
+  messageUrl: string;
+  parsed: ParsedSelfReport;
+  raceMatch: RaceMatchResult | null;
+  reportingDriver: CandidateDriver;
+  reportedDriver: CandidateDriver;
+  match: AIMatchResult | null;
+  ticket: CandidateTicket | null;
+  linked: boolean;
+  warnings: string[];
+  reportedUserChatHistory?: ChatHistoryMessage[];
+}
+
+export interface LinkingResult {
+  totalMessages: number;
+  truncated: boolean;
+  selfReportMessages: number;
+  candidates: SelfReportLinkCandidate[];
+  reportedUserChatHistories: ReportedUserChatHistory[];
+  linked: Array<{ messageId: string; reportId: Id<"reports"> }>;
+  skipped: Array<{ messageId: string; reason: string }>;
+  matcherUsed: "deterministic" | "ai";
+}
+
+export interface EventReport extends AIReportInput, CandidateTicket {
+  reportId: Id<"reports">;
+  selfReportMessageId?: string;
+  selfReportCandidateId?: string;
+  selfReportMatchConfidence?: number;
+  selfReportMatchReason?: string;
+}
+
+export interface EventMatchContext {
+  event: EventWithRaces;
+  allowTestMode?: boolean;
+  startDate: number;
+  endDate: number;
+  events: EventWithRaces[];
+  drivers: Doc<"drivers">[];
+  users: Doc<"users">[];
+  reports: EventReport[];
+}
+
+function driverLookup(drivers: Doc<"drivers">[], users: Doc<"users">[]) {
+  const usersById = new Map(users.map((user) => [user._id, user]));
+  return (person: ParsedDriver, message: DiscordMessage): DriverIdentity => {
+    const author = person.discordId && person.discordId === message.authorId;
+    const mention = message.mentions?.find((entry) => entry.id === person.discordId);
+    const username = mention?.username || (author ? message.authorUsername : "") || person.username;
+    const names = [mention?.displayName, mention?.globalName, author ? message.authorDisplayName : undefined, person.name];
+    const normalizedUsername = normalizeUsername(username);
+    const normalizedNames = new Set(names.map(normalizeDriverName).filter(Boolean));
+    const unique = (predicate: (driver: Doc<"drivers">) => boolean) => {
+      const matches = drivers.filter((driver) => {
+        const linkedDiscordId = driver.userId ? usersById.get(driver.userId)?.discordId : undefined;
+        return (!person.discordId || !linkedDiscordId || person.discordId === linkedDiscordId) && predicate(driver);
+      });
+      return matches.length === 1 ? matches[0] : undefined;
+    };
+    const driver =
+      (person.discordId ? unique((entry) => !!entry.userId && usersById.get(entry.userId)?.discordId === person.discordId) : undefined) ??
+      (normalizedUsername ? unique((entry) =>
+        normalizeUsername(entry.username) === normalizedUsername ||
+        (!!entry.userId && normalizeUsername(usersById.get(entry.userId)?.discordUsername) === normalizedUsername)
+      ) : undefined) ??
+      (person.carNumber !== undefined ? unique((entry) => entry.driverNumber === person.carNumber) : undefined) ??
+      unique((entry) => normalizedNames.has(normalizeDriverName(entry.driverName)) ||
+        normalizedNames.has(normalizeDriverName(entry.officialName)));
+    const user = driver?.userId ? usersById.get(driver.userId) : undefined;
+
+    return {
+      driverId: driver?._id,
+      discordId: person.discordId || user?.discordId,
+      username: username || user?.discordUsername || driver?.username,
+      name: driver?.driverName || names.find(Boolean) || username || undefined,
+      carNumber: driver?.driverNumber ?? person.carNumber,
+    };
+  };
+}
+
+function candidateDriver(identity: DriverIdentity): CandidateDriver {
+  return {
+    ...(identity.driverId ? { driverId: identity.driverId as Id<"drivers"> } : {}),
+    name: identity.name ?? (identity.discordId ? `Discord user ${identity.discordId}` : "Unknown driver"),
+    ...(identity.carNumber != null ? { carNumber: identity.carNumber } : {}),
+  };
+}
+
+function candidateTicket(report: EventReport): CandidateTicket {
+  return {
+    reportId: report.reportId, ticketNumber: report.ticketNumber, raceNumber: report.raceNumber, isFinalized: report.isFinalized,
+    expectedReportedDriverId: report.expectedReportedDriverId,
+    expectedEventId: report.expectedEventId,
+    expectedRaceId: report.expectedRaceId,
+  };
+}
+
+function setMatch(candidate: SelfReportLinkCandidate, report: EventReport | undefined, match: AIMatchResult) {
+  candidate.match = match;
+  candidate.ticket = report ? candidateTicket(report) : null;
+}
+
+function driverKey(driver: DriverIdentity): string {
+  if (driver.driverId) return `driver:${driver.driverId}`;
+  if (driver.discordId) return `discord:${driver.discordId}`;
+  if (driver.username) return `username:${normalizeUsername(driver.username)}`;
+  if (driver.carNumber != null) return `car:${driver.carNumber}`;
+  return `name:${normalizeDriverName(driver.name)}`;
+}
+
+async function candidateKey(messageId: string, atFault: DriverIdentity, affectedKey: string, parsed: ParsedSelfReport) {
+  const incident = JSON.stringify([
+    driverKey(atFault), affectedKey, normalizeTrackName(parsed.raceInfo.track), parsed.raceInfo.roundNumber,
+    parsed.raceInfo.raceNumber, normalizeDriverName(parsed.lap), parsed.turn, normalizeDriverName(parsed.description),
+  ]);
+  const fingerprint = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(incident));
+  const hex = Array.from(new Uint8Array(fingerprint), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${messageId}:${hex}`;
+}
+
+function messageInTimeRange(message: DiscordMessage, startDate: number, endDate: number): boolean {
+  return message.timestamp === undefined || (message.timestamp >= startDate && message.timestamp <= endDate);
+}
+
+function toChatHistoryMessage(message: DiscordMessage): ChatHistoryMessage {
+  const safeUrl = message.url && getDiscordMessageId(message.url) === message.id ? message.url : "";
+  return {
+    messageId: message.id,
+    messageUrl: safeUrl,
+    authorId: message.authorId,
+    authorName: message.authorDisplayName || message.authorUsername || (message.authorId ? `Discord user ${message.authorId}` : "Unknown author"),
+    timestamp: message.timestamp ?? 0,
+    content: message.content.trim().slice(0, 1000),
+  };
+}
+
+function collectChatHistory(
+  messages: DiscordMessage[],
+  startDate: number,
+  endDate: number,
+  identity: { discordId?: string | null; username?: string | null },
+): ChatHistoryMessage[] {
+  const targetDiscordId = identity.discordId?.trim() || "";
+  const targetUsername = normalizeUsername(identity.username);
+  if (!targetDiscordId && !targetUsername) return [];
+
+  return messages
+    .filter((message) => {
+      if (!messageInTimeRange(message, startDate, endDate)) return false;
+      if (targetDiscordId && message.authorId && message.authorId === targetDiscordId) return true;
+      if (targetUsername && normalizeUsername(message.authorUsername) === targetUsername) return true;
+      return false;
+    })
+    .sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0))
+    .map(toChatHistoryMessage);
+}
+
+export async function analyzeMessages(
+  messages: DiscordMessage[],
+  context: EventMatchContext,
+  useAI: boolean,
+  debug = false,
+): Promise<LinkingResult> {
+  const { reports, event, events, startDate, endDate } = context;
+  const result: LinkingResult = {
+    totalMessages: messages.length,
+    truncated: false,
+    selfReportMessages: 0,
+    candidates: [],
+    reportedUserChatHistories: [],
+    linked: [],
+    skipped: [],
+    matcherUsed: "deterministic",
+  };
+  const resolve = driverLookup(context.drivers, context.users);
+  const inputs: AISelfReportInput[] = [];
+  const candidatesById = new Map<string, SelfReportLinkCandidate>();
+  const candidateIdentities = new Map<string, { discordId?: string; username?: string }>();
+  const reportsById = new Map<string, EventReport>(reports.map((report) => [report.reportId, report]));
+
+  const uniqueMessages: DiscordMessage[] = [];
+  const seenMessageIds = new Set<string>();
+  for (const message of messages) {
+    if (seenMessageIds.has(message.id)) continue;
+    seenMessageIds.add(message.id);
+    uniqueMessages.push(message);
+    if (!testPatterns(message.content).hasLine1) continue;
+    const parsedMessage = parseSelfReportMessages(message.content, message.authorId, context.allowTestMode);
+    for (const reason of parsedMessage.errors) result.skipped.push({ messageId: message.id, reason });
+
+    for (const parsed of parsedMessage.data) {
+      result.selfReportMessages++;
+      const raceMatch = matchRace(parsed.raceInfo.track, parsed.raceInfo.raceNumber, events, {
+        roundNumber: parsed.raceInfo.roundNumber,
+        targetEventId: event._id,
+        timestamp: message.timestamp,
+        startDate,
+        endDate,
+      });
+      const atFault = resolve({
+        discordId: parsed.reportingDiscordId,
+        name: parsed.reportingDriverName,
+        username: parsed.reportingUsername,
+        carNumber: parsed.reportingCarNumber,
+      }, message);
+      const otherDrivers = (parsed.otherDrivers.length ? parsed.otherDrivers : [{}]).map((driver) => resolve(driver, message));
+      for (const affected of otherDrivers) {
+        const candidateId = await candidateKey(message.id, atFault, driverKey(affected), parsed);
+        if (candidatesById.has(candidateId)) continue;
+        const warnings: string[] = [];
+        if (!atFault.driverId) warnings.push("At-fault driver was not found in this series");
+        if (!affected.driverId) warnings.push("Other driver was not found in this series");
+        if (!parsed.lap || !parsed.turn) warnings.push("Lap or turn is missing");
+        if (raceMatch && raceMatch.eventId !== event._id) warnings.push("Message points to a different event");
+        else if (!raceMatch?.raceId) warnings.push("Confirm the race session before linking");
+        else if (!raceMatch.autoLinkEligible) warnings.push("Confirm the event and message date before linking");
+
+        const candidate: SelfReportLinkCandidate = {
+          candidateId, messageId: message.id, messageUrl: message.url, parsed, raceMatch,
+          reportingDriver: candidateDriver(atFault),
+          reportedDriver: candidateDriver(affected),
+          match: null, ticket: null, linked: false, warnings,
+        };
+        const input: AISelfReportInput = {
+          candidateId, messageId: message.id, messageUrl: message.url,
+          reportingDriverId: atFault.driverId, reportingDiscordId: atFault.discordId,
+          reportingUsername: atFault.username, reportingDriverName: atFault.name ?? null,
+          reportingDriverNumber: atFault.carNumber ?? null,
+          reportedDriverId: affected.driverId, reportedDiscordId: affected.discordId,
+          reportedUsername: affected.username, reportedDriverName: affected.name ?? null,
+          reportedDriverNumber: affected.carNumber ?? null,
+          eventId: event._id, seriesId: event.seriesId, trackName: event.trackName,
+          raceNumber: raceMatch?.raceNumber ?? parsed.raceInfo.raceNumber,
+          raceId: raceMatch?.raceId ?? undefined, raceMatchEligible: raceMatch?.autoLinkEligible ?? false,
+          lap: parsed.lap, turn: parsed.turn,
+          description: parsed.description,
+        };
+        candidatesById.set(candidateId, candidate);
+        candidateIdentities.set(candidateId, {
+          discordId: atFault.discordId || message.authorId || undefined,
+          username: atFault.username || message.authorUsername || undefined,
+        });
+        if (raceMatch?.eventId === event._id) inputs.push(input);
+      }
+    }
+  }
+
+  const messagesToReconcile = new Set<string>();
+  for (const report of reports) {
+    const messageId = report.selfReportMessageId;
+    if (!messageId || !seenMessageIds.has(messageId)) continue;
+    const candidate = candidatesById.get(report.selfReportCandidateId ?? "");
+    if (candidate && candidate.messageId === messageId) {
+      attachExistingLink(candidate, report);
+    } else {
+      messagesToReconcile.add(messageId);
+      const ticket = report.ticketNumber === null ? "a ticket" : `ticket #${report.ticketNumber}`;
+      result.skipped.push({ messageId, reason: `A message linked to ${ticket} changed or has a legacy link. Check the existing link before linking this message again.` });
+    }
+  }
+  for (const candidate of candidatesById.values()) {
+    if (!candidate.linked && messagesToReconcile.has(candidate.messageId)) {
+      candidate.warnings.push("An existing link for this message needs staff reconciliation");
+    }
+  }
+
+  const openReports = reports.filter((report) => !report.isFinalized && report.status !== "rejected");
+  const matches = await matchSelfReportsWithAI(
+    inputs.filter((input) => !candidatesById.get(input.candidateId!)?.linked && !messagesToReconcile.has(input.messageId)),
+    openReports,
+    debug,
+    useAI,
+  );
+  const matchedOrSuggestedReportIds = new Set<string>();
+  let hasConfirmedNoMatch = false;
+  for (const match of matches) {
+    const candidate = candidatesById.get(match.candidateId);
+    if (!candidate) continue;
+    const resolvedReportId = match.matchedReportId ?? match.suggestedReportId ?? "";
+    const resolvedReport = resolvedReportId ? reportsById.get(resolvedReportId) : undefined;
+    setMatch(candidate, resolvedReport, match);
+    if (resolvedReport) matchedOrSuggestedReportIds.add(resolvedReport.reportId);
+    if (match.noMatchConfirmed) {
+      hasConfirmedNoMatch = true;
+      const identity = candidateIdentities.get(match.candidateId);
+      if (identity) {
+        candidate.reportedUserChatHistory = collectChatHistory(uniqueMessages, startDate, endDate, identity);
+      }
+    }
+  }
+  for (const candidate of candidatesById.values()) {
+    if (candidate.linked && candidate.ticket) matchedOrSuggestedReportIds.add(candidate.ticket.reportId);
+  }
+
+  if (hasConfirmedNoMatch) {
+    for (const report of openReports) {
+      if (report.alreadyLinked || matchedOrSuggestedReportIds.has(report.reportId)) continue;
+      const history = collectChatHistory(uniqueMessages, startDate, endDate, {
+        discordId: report.reportedDiscordId,
+        username: report.reportedUsername,
+      });
+      if (!history.length) continue;
+      result.reportedUserChatHistories.push({
+        reportId: report.reportId,
+        ticketNumber: report.ticketNumber,
+        reportedDriverName: report.reportedDriverName ?? "Reported driver",
+        ...(report.reportedDriverNumber != null ? { reportedDriverNumber: report.reportedDriverNumber } : {}),
+        messages: history,
+      });
+    }
+  }
+
+  result.candidates = [...candidatesById.values()];
+  if (matches.some((match) => match.matcherUsed === "ai")) result.matcherUsed = "ai";
+  return result;
+
+  function attachExistingLink(candidate: SelfReportLinkCandidate, report: EventReport) {
+    candidate.linked = true;
+    setMatch(candidate, report, {
+      candidateId: candidate.candidateId,
+      messageId: candidate.messageId,
+      matchedReportId: report.reportId,
+      confidence: report.selfReportMatchConfidence ?? 0,
+      autoLinkEligible: false,
+      matchReason: report.selfReportMatchReason ?? "Previously linked",
+      matcherUsed: "deterministic",
+    });
+  }
+}
