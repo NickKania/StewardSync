@@ -1,3 +1,4 @@
+import { isPrivateReportHistoryField } from "./lib/selfReportEvidence";
 import { query } from "./_generated/server";
 import { v } from "convex/values";
 
@@ -16,7 +17,7 @@ export const getByEntity = query({
       .collect();
 
     const changesWithUser = await Promise.all(
-      changes.map(async (change) => {
+      changes.filter((change) => !isPrivateReportHistoryField(args.tableName, change.fieldName)).map(async (change) => {
         const user = change.changedByUserId
           ? await ctx.db.get(change.changedByUserId)
           : null;
@@ -38,6 +39,7 @@ export const getByEntityField = query({
     fieldName: v.string(),
   },
   handler: async (ctx, args) => {
+    if (isPrivateReportHistoryField(args.tableName, args.fieldName)) return [];
     const changes = await ctx.db
       .query("changeHistory")
       .withIndex("by_entity_field", (q) =>
@@ -79,7 +81,7 @@ export const getReportHistory = query({
       .collect();
 
     const changesWithUser = await Promise.all(
-      changes.map(async (change) => {
+      changes.filter((change) => !isPrivateReportHistoryField("reports", change.fieldName)).map(async (change) => {
         const user = change.changedByUserId
           ? await ctx.db.get(change.changedByUserId)
           : null;

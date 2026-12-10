@@ -292,3 +292,57 @@ describe("reports.update reportedDriverId", () => {
     expect(docs["rep1"].reportedDriverId).toBe("dOld");
   });
 });
+
+it("invalidates linked evidence and restores the prior flag when the session changes", async () => {
+  for (const prior of [false, true]) {
+    const { ctx, docs, inserts } = createCtx({
+      rOther: { _id: "rOther", eventId: "e1" },
+      rep1: {
+        ...baseDocs()["rep1"], isSelfReport: true, selfReportPriorIsSelfReport: prior,
+        selfReportMessageId: "123", selfReportMessageUrl: "https://discord.com/channels/0/0/123",
+        selfReportCandidateId: "123:fingerprint", selfReportSnippet: "private excerpt",
+      },
+    });
+
+    await handler(ctx, {
+      currentUserId: "leagueManager", reportId: "rep1", raceId: "r1", description: "edited description",
+    });
+    expect(docs["rep1"].selfReportMessageId).toBe("123");
+    expect(docs["rep1"].incidentChangedAt).toBeUndefined();
+
+    await handler(ctx, { currentUserId: "leagueManager", reportId: "rep1", raceId: "rOther" });
+    expect(docs["rep1"].isSelfReport).toBe(prior);
+    expect(docs["rep1"].selfReportMessageId).toBeUndefined();
+    expect(docs["rep1"].selfReportCandidateId).toBeUndefined();
+    expect(docs["rep1"].incidentChangedAt).toBeNumber();
+    expect(inserts.map(({ doc }) => doc.fieldName)).toEqual(prior ? ["selfReportLinked"] : ["isSelfReport", "selfReportLinked"]);
+    expect(inserts.at(-1)?.doc).toMatchObject({ fromValue: "true", toValue: "false" });
+  }
+});
+
+it.each([
+  ["reported driver", { reportedDriverId: "dNew" }],
+  ["event", { eventId: "anotherEvent", raceId: "anotherRace" }],
+] as const)("invalidates linked evidence when the %s changes", async (_field, updates) => {
+  const { ctx, docs, inserts } = createCtx({
+    anotherEvent: { _id: "anotherEvent", seriesId: "s1" },
+    anotherRace: { _id: "anotherRace", eventId: "anotherEvent" },
+    rep1: {
+      ...baseDocs()["rep1"],
+      isSelfReport: true, selfReportPriorIsSelfReport: false,
+      selfReportMessageId: "123", selfReportMessageUrl: "https://discord.com/channels/0/0/123",
+      selfReportCandidateId: "123:fingerprint", selfReportSnippet: "private excerpt",
+      selfReportParsedAt: 100, selfReportMatchReason: "private reason", selfReportMatchConfidence: 0.95,
+    },
+  });
+
+  await handler(ctx, { currentUserId: "leagueManager", reportId: "rep1", ...updates });
+
+  expect(docs["rep1"]).toMatchObject({ ...updates, isSelfReport: false, incidentChangedAt: expect.any(Number) });
+  expect(Object.entries(docs["rep1"]).filter(([key, value]) => key.startsWith("selfReport") && value !== undefined))
+    .toEqual([]);
+  expect(inserts.map(({ doc }) => doc)).toContainEqual(expect.objectContaining({
+    fieldName: "selfReportLinked", fromValue: "true", toValue: "false",
+  }));
+  expect(JSON.stringify(inserts)).not.toContain("private");
+});

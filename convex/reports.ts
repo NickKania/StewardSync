@@ -1,3 +1,4 @@
+import { clearSelfReportEvidence, hasLinkedSelfReport, publicReport, selfReportLinkChanges } from "./lib/selfReportEvidence";
 import { cacheQueryDocuments } from "./lib/queryCache";
 import { internalQuery, action, internalMutation, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -94,7 +95,7 @@ export const list = query({
         }
 
         return {
-          ...report,
+          ...publicReport(report),
           reportingDriver,
           reportingUser,
           reportedDriver,
@@ -220,7 +221,7 @@ export const getById = query({
     );
 
     return {
-      ...report,
+      ...publicReport(report),
       reportingDriver,
       reportingUser,
       finalizedByUser,
@@ -278,7 +279,7 @@ export const getPendingForReview = query({
         }
 
         return {
-          ...report,
+          ...publicReport(report),
           reportingDriver,
           reportingUser,
           reportedDriver,
@@ -359,7 +360,7 @@ export const getReadyForFinalization = query({
         const race = report.raceId ? await get(report.raceId) : null;
 
         return {
-          ...report,
+          ...publicReport(report),
           reportingDriver,
           reportingUser,
           reportedDriver,
@@ -620,10 +621,25 @@ export const update = mutation({
       }).filter(([_, v]) => v !== undefined),
     );
 
+    const now = Date.now();
+    const incidentChanged = reportedDriverChanged || eventChanged || nextRaceId !== report.raceId;
+    const invalidatedLink = incidentChanged && hasLinkedSelfReport(report)
+      ? clearSelfReportEvidence(report)
+      : undefined;
     await ctx.db.patch(reportId, {
       ...cleanUpdates,
-      updatedAt: Date.now(),
+      ...invalidatedLink,
+      ...(incidentChanged ? { incidentChangedAt: now } : {}),
+      updatedAt: now,
     });
+    if (invalidatedLink) {
+      await recordChanges(ctx, {
+        tableName: "reports",
+        documentId: reportId,
+        changes: selfReportLinkChanges(report, false, invalidatedLink.isSelfReport),
+        changedByUserId: currentUserId,
+      });
+    }
 
     if (reportedDriverChanged) {
       // Reviews written before assessed-driver tracking assessed the previous
@@ -752,6 +768,7 @@ export const markAsReviewed = mutation({
 export const finalize = mutation({
   args: {
     reportId: v.id("reports"),
+    expectedUpdatedAt: v.optional(v.number()),
     userId: v.id("users"),
     finalDecision: v.string(),
     appliedPenalty: v.string(),
@@ -771,6 +788,10 @@ export const finalize = mutation({
 
     if (report.isFinalized) {
       return failure("Report is already finalized");
+    }
+
+    if (args.expectedUpdatedAt !== undefined && args.expectedUpdatedAt !== report.updatedAt) {
+      return failure("This report changed while you were finalizing it. Review the current incident and try again.");
     }
 
     // Check if finalizing user has driver conflict
@@ -1369,7 +1390,7 @@ export const getDriverFinalizedReports = query({
         }
 
         return {
-          ...report,
+          ...publicReport(report),
           reportingDriver,
           reportedDriver,
           event,

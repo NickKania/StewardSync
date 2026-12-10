@@ -2,6 +2,7 @@ export interface EventWithRaces {
   _id: string;
   trackName: string;
   eventDate: number;
+  eventNumber?: number;
   seriesId: string;
   races: Array<{
     _id: string;
@@ -14,13 +15,14 @@ export interface RaceMatchResult {
   eventId: string;
   raceId: string | null;
   trackName: string;
-  raceNumber: number;
+  raceNumber: number | null;
+  autoLinkEligible: boolean;
   confidence: number;
   matchType: "exact" | "fuzzy" | "fallback";
 }
 
 const TRACK_ALIASES: Record<string, string[]> = {
-  nurburgring: ["nurb", "nürburgring", "nurburgring", "nordschleife", "gp"],
+  nurburgring: ["nurb", "nürburgring", "nurburgring", "nordschleife", "n ring", "nring"],
   spa: ["spa", "francorchamps", "spa-francorchamps"],
   monza: ["monza", "autodromo nazionale monza"],
   silverstone: ["silverstone", "silverstone circuit"],
@@ -31,7 +33,7 @@ const TRACK_ALIASES: Record<string, string[]> = {
   zandvoort: ["zandvoort", "circuit zandvoort"],
   suzuka: ["suzuka", "suzuka international racing course"],
   fuji: ["fuji", "fuji speedway"],
-  bathurst: ["bathurst", "mount panorama"],
+  bathurst: ["bathurst", "mount panorama", "panorama"],
   laguna_seca: ["laguna seca", "weathertech raceway laguna seca"],
   road_atlanta: ["road atlanta", "atlanta"],
   daytona: ["daytona", "daytona international speedway"],
@@ -41,9 +43,7 @@ const TRACK_ALIASES: Record<string, string[]> = {
   donington: ["donington", "donington park"],
   oulton_park: ["oulton", "oulton park"],
   snetterton: ["snetterton"],
-  oulton: ["oulton"],
   kyalami: ["kyalami", "kyalami grand prix circuit"],
-  mount_panorama: ["mount panorama", "bathurst", "panorama"],
   watkins_glen: ["watkins glen", "the glen"],
   sebring: ["sebring", "sebring international raceway"],
   las_vegas: ["vegas", "las vegas"],
@@ -56,29 +56,26 @@ const TRACK_ALIASES: Record<string, string[]> = {
   valencia: ["valencia", "circuit ricardo tormo"],
   hockenheim: ["hockenheim", "hockenheimring"],
   oschersleben: ["oschersleben"],
-  slovakiaring: ["slovakia ring", "slovakiaring"],
-  slovakia: ["slovakia", "slovakiaring"],
+  slovakiaring: ["slovakia ring", "slovakiaring", "slovakia"],
   brno: ["brno", "automotodrom brno"],
   nelson_ledesma: ["nelson ledesma", "cordoba"],
 };
 
-function normalizeTrackName(name: string): string {
-  let normalized = name.toLowerCase();
-  normalized = normalized.replace(/[_\-.]/g, " ");
-  normalized = normalized.replace(/\s+/g, " ").trim();
-  normalized = normalized.replace(/circuit|track|speedway|international|raceway|autodromo|automotodrom/gi, "");
-  normalized = normalized.replace(/\s+/g, " ").trim();
-  
-  return normalized;
+export function normalizeTrackName(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\b(?:circuit|track|speedway|international|raceway|autodromo|automotodrom|am|ams|pro|split|rookies?|r1|r2)\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-function getCanonicalName(normalizedName: string): string | null {
-  for (const [canonical, aliases] of Object.entries(TRACK_ALIASES)) {
-    if (aliases.some((alias) => normalizedName.includes(alias))) {
-      return canonical;
-    }
-  }
-  return null;
+function getCanonicalName(normalizedName: string): string | undefined {
+  return Object.entries(TRACK_ALIASES).find(([, aliases]) =>
+    aliases.some((alias) => ` ${normalizedName} `.includes(` ${normalizeTrackName(alias)} `))
+  )?.[0];
 }
 
 function levenshteinDistance(a: string, b: string): number {
@@ -116,77 +113,79 @@ function similarityScore(a: string, b: string): number {
   return 1 - distance / maxLen;
 }
 
+export interface RaceMatchOptions {
+  roundNumber?: number;
+  targetEventId?: string;
+  timestamp?: number;
+  startDate?: number;
+  endDate?: number;
+}
+
+export function matchTrack(parsedTrack: string, eventTrack: string) {
+  const track = normalizeTrackName(parsedTrack);
+  const other = normalizeTrackName(eventTrack);
+  if (!track || !other) return null;
+  if (track === other) return { confidence: 1, matchType: "exact" } as const;
+
+  const canonical = getCanonicalName(track);
+  if (canonical && canonical === getCanonicalName(other)) {
+    return { confidence: 0.95, matchType: "exact" } as const;
+  }
+  if (Math.min(track.length, other.length) > 2 &&
+      (` ${other} `.includes(` ${track} `) || ` ${track} `.includes(` ${other} `))) {
+    return { confidence: 0.85, matchType: "fuzzy" } as const;
+  }
+  const similarity = similarityScore(track, other);
+  return similarity > 0.5 ? { confidence: similarity * 0.75, matchType: "fuzzy" } as const : null;
+}
+
 export function matchRace(
   parsedTrack: string,
-  parsedRaceNumber: number,
-  events: EventWithRaces[]
+  parsedRaceNumber: number | null,
+  events: EventWithRaces[],
+  options: RaceMatchOptions = {},
 ): RaceMatchResult | null {
-  if (!events || events.length === 0) {
-    return null;
-  }
-  
-  const normalizedParsed = normalizeTrackName(parsedTrack);
-  const parsedCanonical = getCanonicalName(normalizedParsed);
-  
-  const scoredEvents: Array<{
-    event: EventWithRaces;
-    race: EventWithRaces["races"][0] | null;
-    score: number;
-    matchType: "exact" | "fuzzy" | "fallback";
-  }> = [];
-  
-  for (const event of events) {
-    const normalizedEvent = normalizeTrackName(event.trackName);
-    const eventCanonical = getCanonicalName(normalizedEvent);
-    
-    let trackScore = 0;
-    let matchType: "exact" | "fuzzy" | "fallback" = "fallback";
-    
-    if (normalizedEvent === normalizedParsed || event.trackName.toLowerCase() === parsedTrack.toLowerCase()) {
-      trackScore = 1.0;
-      matchType = "exact";
-    } else if (parsedCanonical && eventCanonical && parsedCanonical === eventCanonical) {
-      trackScore = 0.95;
-      matchType = "exact";
-    } else if (normalizedEvent.includes(normalizedParsed) || normalizedParsed.includes(normalizedEvent)) {
-      trackScore = 0.85;
-      matchType = "fuzzy";
-    } else {
-      const similarity = similarityScore(normalizedParsed, normalizedEvent);
-      if (similarity > 0.5) {
-        trackScore = similarity * 0.75;
-        matchType = "fuzzy";
-      } else {
-        trackScore = 0.1;
-        matchType = "fallback";
-      }
-    }
-    
-    const matchingRace = event.races.find((r) => r.raceNumber === parsedRaceNumber);
-    const raceBonus = matchingRace ? 0.15 : 0;
-    const totalScore = trackScore + raceBonus;
-    
-    scoredEvents.push({
+  const { roundNumber, targetEventId, timestamp, startDate, endDate } = options;
+  const withinWindow = timestamp === undefined ||
+    (timestamp >= (startDate ?? -Infinity) && timestamp < (endDate ?? Infinity));
+  const trackSpecified = !!normalizeTrackName(parsedTrack);
+  const matches = events.flatMap((event) => {
+    if (roundNumber !== undefined && event.eventNumber !== roundNumber) return [];
+    const track = matchTrack(parsedTrack, event.trackName);
+    const roundOnly = roundNumber !== undefined && !trackSpecified;
+    const inferFromWindow = !trackSpecified && event._id === targetEventId && withinWindow;
+    if (!track && !roundOnly && !inferFromWindow) return [];
+
+    return [{
       event,
-      race: matchingRace ?? null,
-      score: totalScore,
-      matchType,
-    });
-  }
-  
-  scoredEvents.sort((a, b) => b.score - a.score);
-  
-  const best = scoredEvents[0];
-  if (!best || best.score < 0.3) {
-    return null;
-  }
-  
+      distance: timestamp === undefined ? 0 : Math.abs(event.eventDate - timestamp),
+      confidence: track?.confidence ?? (roundOnly ? 0.95 : 0.75),
+      matchType: track?.matchType ?? (roundOnly ? "exact" : "fallback"),
+    } satisfies { event: EventWithRaces; distance: number; confidence: number; matchType: RaceMatchResult["matchType"] }];
+  });
+
+  // Choose the event before checking session numbers. A session that exists
+  // only at a different occurrence of the track cannot identify the event.
+  matches.sort((a, b) =>
+    Number(b.confidence >= 0.85) - Number(a.confidence >= 0.85) ||
+    a.distance - b.distance || b.confidence - a.confidence ||
+    Number(b.event._id === targetEventId) - Number(a.event._id === targetEventId));
+  const [best, alternative] = matches;
+  if (!best) return null;
+
+  const sessions = parsedRaceNumber === null ? best.event.races :
+    best.event.races.filter((race) => race.raceNumber === parsedRaceNumber);
+  const race = sessions.length === 1 ? sessions[0] : undefined;
+  const ambiguousEvent = alternative && alternative.confidence >= 0.85 &&
+    Math.abs(alternative.distance - best.distance) < 6 * 60 * 60 * 1000;
+  const compatibleEvent = (targetEventId === undefined || best.event._id === targetEventId) && withinWindow;
   return {
     eventId: best.event._id,
-    raceId: best.race?._id ?? null,
+    raceId: race?._id ?? null,
     trackName: best.event.trackName,
-    raceNumber: best.race?.raceNumber ?? parsedRaceNumber,
-    confidence: best.score,
+    raceNumber: race?.raceNumber ?? parsedRaceNumber,
+    confidence: compatibleEvent && !ambiguousEvent ? best.confidence : Math.min(best.confidence, 0.75),
     matchType: best.matchType,
+    autoLinkEligible: compatibleEvent && !ambiguousEvent && !!race && best.confidence >= 0.85,
   };
 }

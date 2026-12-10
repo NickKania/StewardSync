@@ -1,482 +1,353 @@
-import { query, mutation, action } from "./_generated/server";
 import { v } from "convex/values";
-import { Id, Doc } from "./_generated/dataModel";
-import { parseSelfReportMessage, isSelfReportFormat, ParsedSelfReport } from "./lib/selfReportParser";
-import { matchRace, EventWithRaces, RaceMatchResult } from "./lib/raceMatcher";
-import { matchSelfReportsWithAI, AISelfReportInput, AIReportInput, AIMatchResult } from "./lib/aiMatcher";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import { action, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
+import { recordChanges } from "./lib/audit";
+import { requireExactRole } from "./lib/auth";
+import { MIN_MATCH_CONFIDENCE } from "./lib/deterministicMatcher";
+import { getDiscordMessageId, isDiscordAuthorId } from "./lib/discordMessage";
+import { requireCorrectionActor } from "./lib/discordAuth";
+import { UserFacingError } from "./lib/errors";
+import { matchTrack, type EventWithRaces } from "./lib/raceMatcher";
+import { analyzeMessages, type EventMatchContext, type EventReport, type LinkingResult, type SelfReportLinkCandidate } from "./lib/selfReportAnalysis";
+import { clearSelfReportEvidence, hasLinkedSelfReport, selfReportLinkChanges } from "./lib/selfReportEvidence";
+import { assertCorrectionActorAndTarget, findTestModeOwnership } from "./lib/testMode";
+import { discordMessageValidator, type DiscordMessage } from "./selfReportDiscord";
 
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const STAFF_ROLES = ["steward", "head_steward", "event_manager", "league_manager"] as const;
+const HOUR_MS = 60 * 60 * 1000;
+const AUTO_LINK_CONFIDENCE = 0.8;
+type VerifiedActor = { currentUserId: Id<"users">; testSessionToken?: string };
 
-const GET_EVENT_DATE_RANGE_FN = "selfReportLinking:getEventDateRange" as any;
-const GET_SERIES_EVENTS_FN = "selfReportLinking:getSeriesEventsWithRaces" as any;
-const GET_DRIVER_BY_DISCORD_FN = "selfReportLinking:getDriverByDiscordId" as any;
-const GET_EVENT_REPORTS_FN = "selfReportLinking:getEventReportsWithDrivers" as any;
-const LINK_SELF_REPORT_FN = "selfReportLinking:linkSelfReportToReport" as any;
-const FETCH_MESSAGES_FN = "selfReportDiscord:fetchMessagesInDateRange" as any;
-
-export interface SelfReportLinkCandidate {
-  messageId: string;
-  messageUrl: string;
-  messageContent: string;
-  authorId: string;
-  authorUsername: string;
-  timestamp: number;
-  parsed: ParsedSelfReport;
-  raceMatch: RaceMatchResult | null;
-  reportingDriver: Doc<"drivers"> | null;
-  reportedDriver: Doc<"drivers"> | null;
-  aiMatch: {
-    matchedReportId: string | null;
-    confidence: number;
-    matchReason: string;
-  } | null;
-  warnings: string[];
+function getEventDateRange(event: Doc<"events">, events: Doc<"events">[]) {
+  const nextDate = Math.min(...events
+    .filter((other) => other.eventDate > event.eventDate)
+    .map((other) => other.eventDate));
+  return {
+    startDate: event.eventDate - 6 * HOUR_MS,
+    endDate: Number.isFinite(nextDate) ? nextDate : event.eventDate + 7 * 24 * HOUR_MS,
+  };
 }
 
-export interface LinkingResult {
-  totalMessages: number;
-  selfReportMessages: number;
-  candidates: SelfReportLinkCandidate[];
-  linked: Array<{
-    messageId: string;
-    reportId: Id<"reports">;
-  }>;
-  skipped: Array<{
-    messageId: string;
-    reason: string;
-  }>;
-}
-
-export const getEventDateRange = query({
-  args: { eventId: v.id("events") },
-  handler: async (ctx, args) => {
+export const getEventReportsWithDrivers = internalQuery({
+  args: { currentUserId: v.id("users"), testSessionToken: v.optional(v.string()), eventId: v.id("events") },
+  handler: async (ctx, args): Promise<EventMatchContext> => {
+    await requireExactRole(ctx, args.currentUserId, STAFF_ROLES);
     const event = await ctx.db.get(args.eventId);
-    if (!event) {
-      throw new Error("Event not found");
+    if (!event) throw new UserFacingError("Event not found");
+    if (args.testSessionToken && !await findTestModeOwnership(ctx, "series", event.seriesId) &&
+        !await findTestModeOwnership(ctx, "events", event._id)) {
+      throw new UserFacingError("Test mode sessions can only analyze fixture events");
     }
 
-    const seriesEvents = await ctx.db
-      .query("events")
-      .withIndex("by_series", (q) => q.eq("seriesId", event.seriesId))
-      .collect();
+    const [seriesEvents, drivers, reports] = await Promise.all([
+      ctx.db.query("events").withIndex("by_series", (q) => q.eq("seriesId", event.seriesId)).collect(),
+      ctx.db.query("drivers").withIndex("by_championship", (q) => q.eq("championshipId", event.seriesId)).collect(),
+      ctx.db.query("reports").withIndex("by_event", (q) => q.eq("eventId", event._id)).collect(),
+    ]);
+    const driverIds = new Set(drivers.map((driver) => driver._id));
+    // Older reports may refer to driver documents created before series-scoped entries.
+    const additionalDriverIds = new Set(reports.flatMap((report) =>
+      [report.reportingDriverId, report.reportedDriverId].filter((id): id is Id<"drivers"> => !!id && !driverIds.has(id))));
+    const additionalDrivers = (await Promise.all([...additionalDriverIds].map((id) => ctx.db.get(id))))
+      .filter((driver): driver is Doc<"drivers"> => driver !== null &&
+        (driver.championshipId === undefined || driver.championshipId === event.seriesId));
+    const knownDrivers = [...drivers, ...additionalDrivers];
+    const userIds = new Set<Id<"users">>();
+    for (const driver of knownDrivers) if (driver.userId) userIds.add(driver.userId);
+    for (const report of reports) if (report.reportingUserId) userIds.add(report.reportingUserId);
+    const [userDocuments, events] = await Promise.all([
+      Promise.all([...userIds].map((id) => ctx.db.get(id))),
+      Promise.all(seriesEvents.map(async (entry): Promise<EventWithRaces> => ({
+        _id: entry._id,
+        seriesId: entry.seriesId,
+        eventNumber: entry.eventNumber,
+        eventDate: entry.eventDate,
+        trackName: entry.trackName,
+        races: entry._id === event._id || (matchTrack(entry.trackName, event.trackName)?.confidence ?? 0) >= 0.85
+          ? await ctx.db.query("races").withIndex("by_event", (q) => q.eq("eventId", entry._id)).collect()
+          : [],
+      }))),
+    ]);
 
-    seriesEvents.sort((a, b) => a.eventDate - b.eventDate);
+    const users = userDocuments.filter((user): user is Doc<"users"> => user !== null);
+    const usersById = new Map(users.map((user) => [user._id, user]));
+    const driversById = new Map(knownDrivers.map((driver) => [driver._id, driver]));
+    const seriesDriversByUser = new Map<Id<"users">, Doc<"drivers"> | null>();
+    for (const driver of drivers) {
+      if (driver.userId) seriesDriversByUser.set(driver.userId, seriesDriversByUser.has(driver.userId) ? null : driver);
+    }
+    const target = events.find((entry) => entry._id === event._id);
+    if (!target) throw new UserFacingError("Event not found in its series");
+    const raceNumbers = new Map(target.races.map((race) => [race._id, race.raceNumber]));
 
-    const currentIndex = seriesEvents.findIndex((e) => e._id === args.eventId);
-    const nextEvent = currentIndex >= 0 && currentIndex < seriesEvents.length - 1
-      ? seriesEvents[currentIndex + 1]
-      : null;
+    const eventReports: EventReport[] = reports.flatMap((report) => {
+      const raceNumber = raceNumbers.get(report.raceId);
+      if (raceNumber === undefined) return [];
+      const explicitDriver = report.reportingDriverId ? driversById.get(report.reportingDriverId) : undefined;
+      const reportingDriver = (report.reportingUserId ? seriesDriversByUser.get(report.reportingUserId) : undefined) ?? explicitDriver;
+      const reportedDriver = driversById.get(report.reportedDriverId);
+      const reportingUserId = report.reportingUserId ?? reportingDriver?.userId;
+      const reportingUser = reportingUserId ? usersById.get(reportingUserId) : undefined;
+      const reportedUser = reportedDriver?.userId ? usersById.get(reportedDriver.userId) : undefined;
 
-    const startDate = event.eventDate;
-    const endDate = nextEvent ? nextEvent.eventDate : event.eventDate + SEVEN_DAYS_MS;
+      const messageId = report.selfReportMessageId ??
+        (report.selfReportMessageUrl ? getDiscordMessageId(report.selfReportMessageUrl) : undefined);
+      return [{
+        reportId: report._id,
+        ticketNumber: report.reportId ?? null,
+        isFinalized: report.isFinalized || report.status === "finalized",
+        isStewardReported: report.isStewardReported === true,
+        alreadyLinked: hasLinkedSelfReport(report),
+        ...(messageId ? { selfReportMessageId: messageId } : {}),
+        ...(report.selfReportCandidateId ? { selfReportCandidateId: report.selfReportCandidateId } : {}),
+        ...(report.selfReportMatchConfidence !== undefined ? { selfReportMatchConfidence: report.selfReportMatchConfidence } : {}),
+        ...(report.selfReportMatchReason ? { selfReportMatchReason: report.selfReportMatchReason } : {}),
+        reportingDriverId: reportingDriver?._id ?? null,
+        reportingDriverName: reportingDriver?.driverName ?? reportingUser?.officialName ?? reportingUser?.name ?? null,
+        reportingDriverNumber: reportingDriver?.driverNumber ?? null,
+        reportingDiscordId: reportingUser?.discordId ?? null,
+        reportingUsername: reportingUser?.discordUsername ?? reportingDriver?.username ?? null,
+        reportedDriverId: reportedDriver?._id ?? report.reportedDriverId,
+        reportedDriverName: reportedDriver?.driverName ?? null,
+        reportedDriverNumber: reportedDriver?.driverNumber ?? null,
+        reportedDiscordId: reportedUser?.discordId ?? null,
+        reportedUsername: reportedUser?.discordUsername ?? reportedDriver?.username ?? null,
+        expectedReportedDriverId: report.reportedDriverId,
+        expectedEventId: report.eventId,
+        expectedRaceId: report.raceId,
+        eventId: event._id,
+        raceId: report.raceId,
+        seriesId: event.seriesId,
+        trackName: event.trackName,
+        raceNumber,
+        lap: report.lap,
+        turn: report.turn,
+        description: report.description,
+        status: report.status,
+      }];
+    });
 
     return {
-      event,
-      startDate,
-      endDate,
-      nextEvent: nextEvent ?? null,
+      event: target, ...getEventDateRange(event, seriesEvents), events, drivers: knownDrivers, users,
+      reports: eventReports, allowTestMode: !!args.testSessionToken,
     };
   },
 });
 
-export const getSeriesEventsWithRaces = query({
-  args: { seriesId: v.id("series") },
-  handler: async (ctx, args) => {
-    const events = await ctx.db
-      .query("events")
-      .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
-      .collect();
+const linkArgs = {
+  reportId: v.id("reports"),
+  expectedReportedDriverId: v.id("drivers"),
+  expectedEventId: v.id("events"),
+  expectedRaceId: v.id("races"),
+  messageId: v.string(),
+  messageUrl: v.string(),
+  candidateId: v.string(),
+  confidence: v.optional(v.number()),
+  reason: v.optional(v.string()),
+  snippet: v.optional(v.string()),
+};
+const unlinkArgs = { reportId: v.id("reports") };
+const actorArgs = { currentUserId: v.id("users"), testSessionToken: v.optional(v.string()) };
+async function verifyActor(ctx: ActionCtx, accessToken: string): Promise<VerifiedActor> {
+  const { userId, testSessionToken } = await requireCorrectionActor(ctx, accessToken);
+  return { currentUserId: userId, ...(testSessionToken ? { testSessionToken } : {}) };
+}
 
-    const eventsWithRaces: EventWithRaces[] = await Promise.all(
-      events.map(async (event) => {
-        const races = await ctx.db
-          .query("races")
-          .withIndex("by_event", (q) => q.eq("eventId", event._id))
-          .collect();
-
-        return {
-          _id: event._id,
-          trackName: event.trackName,
-          eventDate: event.eventDate,
-          seriesId: event.seriesId,
-          races: races.map((r) => ({
-            _id: r._id,
-            raceNumber: r.raceNumber,
-            sessionName: r.sessionName,
-          })),
-        };
-      })
-    );
-
-    return eventsWithRaces;
-  },
-});
-
-export const getEventReportsWithDrivers = query({
-  args: { eventId: v.id("events") },
-  handler: async (ctx, args) => {
-    const reports = await ctx.db
-      .query("reports")
-      .withIndex("by_event", (q) => q.eq("eventId", args.eventId))
-      .collect();
-
-    const reportsWithDrivers = await Promise.all(
-      reports.map(async (report) => {
-        const event = await ctx.db.get(report.eventId);
-        const race = await ctx.db.get(report.raceId);
-        const reportingDriver = report.reportingDriverId
-          ? await ctx.db.get(report.reportingDriverId)
-          : null;
-        const reportedDriver = report.reportedDriverId
-          ? await ctx.db.get(report.reportedDriverId)
-          : null;
-
-        return {
-          reportId: report._id,
-          reportingDriverName: reportingDriver?.driverName ?? null,
-          reportingDriverNumber: reportingDriver?.driverNumber ?? null,
-          reportedDriverName: reportedDriver?.driverName ?? null,
-          reportedDriverNumber: reportedDriver?.driverNumber ?? null,
-          trackName: event?.trackName ?? "Unknown",
-          raceNumber: race?.raceNumber ?? 1,
-          lap: report.lap,
-          turn: report.turn,
-          description: report.description,
-          status: report.status,
-        };
-      })
-    );
-
-    return reportsWithDrivers;
-  },
-});
-
-export const getDriverByDiscordId = query({
-  args: { discordId: v.string() },
-  handler: async (ctx, args) => {
-    const user = await ctx.db
-      .query("users")
-      .withIndex("by_discord_id", (q) => q.eq("discordId", args.discordId))
-      .first();
-
-    if (!user) return null;
-
-    const driver = await ctx.db
-      .query("drivers")
-      .withIndex("by_user_id", (q) => q.eq("userId", user._id))
-      .first();
-
-    return driver ?? null;
-  },
-});
-
-export const linkSelfReportToReport = mutation({
-  args: {
-    reportId: v.id("reports"),
-    messageId: v.string(),
-    messageUrl: v.string(),
-    parsedData: v.object({
-      reportingDiscordId: v.string(),
-      reportedDiscordId: v.string(),
-      raceInfo: v.object({
-        track: v.string(),
-        raceNumber: v.number(),
-      }),
-      lap: v.string(),
-      turn: v.string(),
-      description: v.string(),
+export const getLinkedEvidenceForReport = action({
+  args: { discordAccessToken: v.string(), reportId: v.id("reports") },
+  handler: async (ctx, { discordAccessToken, reportId }): Promise<LinkedSelfReportEvidence | null> =>
+    ctx.runQuery(internal.selfReportLinking.getLinkedEvidenceVerified, {
+      ...await verifyActor(ctx, discordAccessToken), reportId,
     }),
-    currentUserId: v.optional(v.id("users")),
-  },
-  handler: async (ctx, args) => {
+});
+
+export type LinkedSelfReportEvidence = Pick<Doc<"reports">,
+  "_id" | "isFinalized" | "selfReportMessageId" | "selfReportMessageUrl" | "selfReportParsedAt" |
+  "selfReportMatchConfidence" | "selfReportMatchReason" | "selfReportSnippet">;
+
+export const getLinkedEvidenceVerified = internalQuery({
+  args: { ...actorArgs, reportId: v.id("reports") },
+  handler: async (ctx, args): Promise<LinkedSelfReportEvidence | null> => {
+    await requireExactRole(ctx, args.currentUserId, STAFF_ROLES);
     const report = await ctx.db.get(args.reportId);
-    if (!report) {
-      throw new Error("Report not found");
+    if (!report) return null;
+    await assertCorrectionActorAndTarget(ctx, args.currentUserId, args.testSessionToken, report);
+    if (!hasLinkedSelfReport(report)) return null;
+    const { _id, selfReportMessageId, selfReportMessageUrl, selfReportParsedAt,
+      selfReportMatchConfidence, selfReportMatchReason, selfReportSnippet } = report;
+    const isFinalized = report.isFinalized || report.status === "finalized";
+    return { _id, isFinalized, selfReportMessageId, selfReportMessageUrl, selfReportParsedAt,
+      selfReportMatchConfidence, selfReportMatchReason, selfReportSnippet };
+  },
+});
+
+export const linkSelfReportToReport = action({
+  args: { discordAccessToken: v.string(), ...linkArgs },
+  handler: async (ctx, { discordAccessToken, ...link }): Promise<{ reportId: Id<"reports"> }> =>
+    ctx.runMutation(internal.selfReportLinking.linkSelfReportVerified, {
+      ...await verifyActor(ctx, discordAccessToken), ...link,
+    }),
+});
+
+export const unlinkSelfReport = action({
+  args: { discordAccessToken: v.string(), ...unlinkArgs },
+  handler: async (ctx, { discordAccessToken, ...link }): Promise<{ reportId: Id<"reports"> }> =>
+    ctx.runMutation(internal.selfReportLinking.unlinkSelfReportVerified, {
+      ...await verifyActor(ctx, discordAccessToken), ...link,
+    }),
+});
+
+export const linkSelfReportVerified = internalMutation({
+  args: { ...actorArgs, ...linkArgs },
+  handler: async (ctx, args) => {
+    await requireExactRole(ctx, args.currentUserId, STAFF_ROLES);
+    const report = await ctx.db.get(args.reportId);
+    if (!report) throw new UserFacingError("Report not found");
+    await assertCorrectionActorAndTarget(ctx, args.currentUserId, args.testSessionToken, report);
+    if (report.isFinalized || report.status === "finalized" || report.status === "rejected") {
+      throw new UserFacingError("Only open reports can be linked");
+    }
+    if (report.reportedDriverId !== args.expectedReportedDriverId ||
+        report.eventId !== args.expectedEventId || report.raceId !== args.expectedRaceId) {
+      throw new UserFacingError("The ticket incident changed. Scan again before linking.");
+    }
+    if (hasLinkedSelfReport(report)) {
+      throw new UserFacingError("Report is already linked to a self-report message");
+    }
+    const messageId = args.messageId.trim();
+    const messageUrl = args.messageUrl.trim();
+    const candidateId = args.candidateId.trim();
+    if (!messageId || messageId.length > 120 || !candidateId.startsWith(`${messageId}:`) ||
+        !/^[0-9a-f]{64}$/.test(candidateId.slice(messageId.length + 1))) {
+      throw new UserFacingError("Invalid self-report message or incident ID");
+    }
+    if (messageUrl && getDiscordMessageId(messageUrl) !== messageId) {
+      throw new UserFacingError("The Discord link must point to the selected message");
+    }
+    if (args.confidence !== undefined &&
+        (!Number.isFinite(args.confidence) || args.confidence < 0 || args.confidence > 1)) {
+      throw new UserFacingError("Invalid match confidence");
+    }
+    if (await ctx.db.query("reports")
+      .withIndex("by_event_and_self_report_candidate", (q) =>
+        q.eq("eventId", report.eventId).eq("selfReportCandidateId", candidateId))
+      .first()) {
+      throw new UserFacingError("This incident and driver are already linked to a report");
     }
 
-    if (report.selfReportMessageId) {
-      throw new Error("Report is already linked to a self-report message");
-    }
-
-    await ctx.db.patch(args.reportId, {
+    const now = Date.now();
+    const updates = {
       isSelfReport: true,
-      selfReportMessageId: args.messageId,
-      selfReportMessageUrl: args.messageUrl,
-      selfReportParsedAt: Date.now(),
-      updatedAt: Date.now(),
+      selfReportMessageId: messageId,
+      selfReportPriorIsSelfReport: report.isSelfReport ?? false,
+      selfReportMessageUrl: messageUrl || undefined,
+      selfReportParsedAt: now,
+      selfReportMatchConfidence: args.confidence,
+      selfReportMatchReason: args.reason?.trim().slice(0, 500) || undefined,
+      selfReportSnippet: args.snippet?.trim().slice(0, 350) || undefined,
+      selfReportCandidateId: candidateId,
+      updatedAt: now,
+    };
+    const changes = selfReportLinkChanges(report, true, updates.isSelfReport);
+    await ctx.db.patch(report._id, updates);
+    await recordChanges(ctx, {
+      tableName: "reports", documentId: report._id, changedByUserId: args.currentUserId, changes,
     });
-
-    return { success: true, reportId: args.reportId };
+    return { reportId: report._id };
   },
 });
 
-export const unlinkSelfReport = mutation({
-  args: {
-    reportId: v.id("reports"),
-    currentUserId: v.id("users"),
-  },
+export const unlinkSelfReportVerified = internalMutation({
+  args: { ...actorArgs, ...unlinkArgs },
   handler: async (ctx, args) => {
+    await requireExactRole(ctx, args.currentUserId, STAFF_ROLES);
     const report = await ctx.db.get(args.reportId);
-    if (!report) {
-      throw new Error("Report not found");
-    }
+    if (!report) throw new UserFacingError("Report not found");
+    await assertCorrectionActorAndTarget(ctx, args.currentUserId, args.testSessionToken, report);
+    if (report.isFinalized || report.status === "finalized") throw new UserFacingError("Finalized reports cannot be unlinked");
+    if (!hasLinkedSelfReport(report)) return { reportId: report._id };
 
-    await ctx.db.patch(args.reportId, {
-      isSelfReport: false,
-      selfReportMessageId: undefined,
-      selfReportMessageUrl: undefined,
-      selfReportParsedAt: undefined,
-      updatedAt: Date.now(),
+    const updates = { ...clearSelfReportEvidence(report), updatedAt: Date.now() };
+    const changes = selfReportLinkChanges(report, false, updates.isSelfReport);
+    await ctx.db.patch(report._id, updates);
+    await recordChanges(ctx, {
+      tableName: "reports", documentId: report._id, changedByUserId: args.currentUserId, changes,
     });
-
-    return { success: true, reportId: args.reportId };
+    return { reportId: report._id };
   },
 });
+
+const analysisArgs = {
+  eventId: v.id("events"),
+  discordAccessToken: v.string(),
+  autoLink: v.optional(v.boolean()),
+  minConfidence: v.optional(v.number()),
+  debug: v.optional(v.boolean()),
+  useAI: v.optional(v.boolean()),
+};
+
+interface AnalysisArgs {
+  eventId: Id<"events">;
+  discordAccessToken: string;
+  autoLink?: boolean;
+  minConfidence?: number;
+  debug?: boolean;
+  useAI?: boolean;
+}
+
+async function processMessages(ctx: ActionCtx, args: AnalysisArgs, suppliedMessages?: DiscordMessage[]): Promise<LinkingResult> {
+  const actor = await verifyActor(ctx, args.discordAccessToken);
+  const context = await ctx.runQuery(internal.selfReportLinking.getEventReportsWithDrivers, { ...actor, eventId: args.eventId });
+  if (suppliedMessages?.some(({ authorId }) => authorId && !isDiscordAuthorId(authorId, !!actor.testSessionToken))) {
+    throw new UserFacingError("Enter a valid Discord author ID");
+  }
+  const { messages, truncated } = suppliedMessages ? { messages: suppliedMessages, truncated: false } :
+    await ctx.runAction(internal.selfReportDiscord.fetchMessagesInDateRange, {
+      startDate: context.startDate,
+      endDate: context.endDate,
+    });
+
+  const result = await analyzeMessages(messages, context, args.useAI ?? true, args.debug);
+  result.truncated = truncated;
+  if (!args.autoLink || truncated) return result;
+
+  const threshold = Math.max(MIN_MATCH_CONFIDENCE, args.minConfidence ?? AUTO_LINK_CONFIDENCE);
+  if (!Number.isFinite(threshold) || threshold > 1) throw new UserFacingError("Invalid auto-link confidence");
+  for (const candidate of result.candidates) {
+    if (candidate.linked || !candidate.ticket || !candidate.match?.autoLinkEligible || candidate.match.confidence < threshold) continue;
+    try {
+      const { reportId } = await ctx.runMutation(internal.selfReportLinking.linkSelfReportVerified, {
+        ...actor, reportId: candidate.ticket.reportId, messageId: candidate.messageId, messageUrl: candidate.messageUrl,
+        expectedReportedDriverId: candidate.ticket.expectedReportedDriverId,
+        expectedEventId: candidate.ticket.expectedEventId,
+        expectedRaceId: candidate.ticket.expectedRaceId,
+        candidateId: candidate.candidateId, confidence: candidate.match.confidence, reason: candidate.match.matchReason,
+        snippet: candidate.parsed.description,
+      });
+      candidate.linked = true;
+      result.linked.push({ messageId: candidate.messageId, reportId });
+    } catch (error) {
+      result.skipped.push({ messageId: candidate.messageId, reason: error instanceof Error ? error.message : "Link failed" });
+    }
+  }
+  return result;
+}
 
 export const processSelfReportsForEvent = action({
-  args: {
-    eventId: v.id("events"),
-    autoLink: v.optional(v.boolean()),
-    minConfidence: v.optional(v.number()),
-    debug: v.optional(v.boolean()),
-    useAI: v.optional(v.boolean()),
-  },
-  handler: async (ctx, args): Promise<LinkingResult> => {
-    const autoLink = args.autoLink ?? false;
-    const minConfidence = args.minConfidence ?? 0.7;
-    const debug = args.debug ?? false;
-    const useAI = args.useAI ?? true;
-
-    const dateRange: any = await ctx.runQuery(GET_EVENT_DATE_RANGE_FN, {
-      eventId: args.eventId,
-    });
-
-    const seriesEvents: any = await ctx.runQuery(GET_SERIES_EVENTS_FN, {
-      seriesId: dateRange.event.seriesId,
-    });
-
-    const existingReports: AIReportInput[] = await ctx.runQuery(GET_EVENT_REPORTS_FN, {
-      eventId: args.eventId,
-    });
-
-    const messages: any = await ctx.runAction(FETCH_MESSAGES_FN, {
-      startDate: dateRange.startDate,
-      endDate: dateRange.endDate,
-    });
-
-    if (debug) {
-      console.log(`\nSelf-Report Linking: ${dateRange.event.trackName} (${new Date(dateRange.event.eventDate).toISOString().split('T')[0]})`);
-      console.log(`${messages.length} messages → ${existingReports.length} reports`);
-    }
-
-    const candidates: SelfReportLinkCandidate[] = [];
-    const aiMatchInputs: AISelfReportInput[] = [];
-    const linked: LinkingResult["linked"] = [];
-    const skipped: LinkingResult["skipped"] = [];
-
-    const parseErrors: Array<{ messageId: string; author: string; error: string }> = [];
-    
-    for (const message of messages) {
-      const isSelfReport = isSelfReportFormat(message.content);
-      
-      if (!isSelfReport) {
-        continue;
-      }
-
-      const parseResult = parseSelfReportMessage(message.content);
-      if (!parseResult.success || !parseResult.data) {
-        parseErrors.push({
-          messageId: message.id,
-          author: message.authorUsername,
-          error: parseResult.error ?? 'Unknown parse error',
-        });
-        skipped.push({
-          messageId: message.id,
-          reason: `Parse error: ${parseResult.error}`,
-        });
-        continue;
-      }
-
-      const parsed = parseResult.data;
-      const warnings: string[] = [];
-
-      const raceMatch = matchRace(
-        parsed.raceInfo.track,
-        parsed.raceInfo.raceNumber,
-        seriesEvents
-      );
-
-      if (!raceMatch) {
-        warnings.push(`Could not match race: "${parsed.raceInfo.track} race ${parsed.raceInfo.raceNumber}"`);
-      }
-
-      const reportingDriver: any = await ctx.runQuery(GET_DRIVER_BY_DISCORD_FN, {
-        discordId: parsed.reportingDiscordId,
-      });
-
-      if (!reportingDriver) {
-        warnings.push(`Reporting driver not found for Discord ID: ${parsed.reportingDiscordId}`);
-      }
-
-      const reportedDriver: any = await ctx.runQuery(GET_DRIVER_BY_DISCORD_FN, {
-        discordId: parsed.reportedDiscordId,
-      });
-
-      if (!reportedDriver) {
-        warnings.push(`Reported driver not found for Discord ID: ${parsed.reportedDiscordId}`);
-      }
-
-      const candidate: SelfReportLinkCandidate = {
-        messageId: message.id,
-        messageUrl: message.url,
-        messageContent: message.content,
-        authorId: message.authorId,
-        authorUsername: message.authorUsername,
-        timestamp: message.timestamp,
-        parsed,
-        raceMatch,
-        reportingDriver: reportingDriver ?? null,
-        reportedDriver: reportedDriver ?? null,
-        aiMatch: null,
-        warnings,
-      };
-
-      candidates.push(candidate);
-
-      if (useAI) {
-        aiMatchInputs.push({
-          messageId: message.id,
-          messageUrl: message.url,
-          reportingDriverName: reportingDriver?.driverName ?? parsed.reportingDriverName ?? null,
-          reportingDriverNumber: reportingDriver?.driverNumber ?? null,
-          reportedDriverName: reportedDriver?.driverName ?? parsed.reportedDriverName ?? null,
-          reportedDriverNumber: reportedDriver?.driverNumber ?? null,
-          trackName: parsed.raceInfo.track,
-          raceNumber: parsed.raceInfo.raceNumber,
-          lap: parsed.lap,
-          turn: parsed.turn,
-          description: parsed.description,
-        });
-      }
-    }
-
-    let aiMatches: AIMatchResult[] = [];
-    if (useAI && aiMatchInputs.length > 0 && existingReports.length > 0) {
-    if (debug) {
-      console.log(`\nMatching ${aiMatchInputs.length} candidates...`);
-    }
-      
-      aiMatches = await matchSelfReportsWithAI(aiMatchInputs, existingReports, false);
-
-      for (let i = 0; i < candidates.length; i++) {
-        const candidate = candidates[i];
-        const aiMatch = aiMatches.find((m) => m.messageId === candidate.messageId);
-        
-        if (aiMatch) {
-          candidate.aiMatch = {
-            matchedReportId: aiMatch.matchedReportId,
-            confidence: aiMatch.confidence,
-            matchReason: aiMatch.matchReason,
-          };
-        }
-      }
-    }
-
-    const autoLinkErrors: Array<{ messageId: string; error: string }> = [];
-    
-    if (autoLink) {
-      for (const candidate of candidates) {
-        if (candidate.aiMatch?.matchedReportId && candidate.aiMatch.confidence >= minConfidence) {
-          try {
-            await ctx.runMutation(LINK_SELF_REPORT_FN, {
-              reportId: candidate.aiMatch.matchedReportId as Id<"reports">,
-              messageId: candidate.messageId,
-              messageUrl: candidate.messageUrl,
-              parsedData: {
-                reportingDiscordId: candidate.parsed.reportingDiscordId,
-                reportedDiscordId: candidate.parsed.reportedDiscordId,
-                raceInfo: candidate.parsed.raceInfo,
-                lap: candidate.parsed.lap,
-                turn: candidate.parsed.turn,
-                description: candidate.parsed.description,
-              },
-            });
-            linked.push({
-              messageId: candidate.messageId,
-              reportId: candidate.aiMatch.matchedReportId as Id<"reports">,
-            });
-          } catch (error) {
-            autoLinkErrors.push({
-              messageId: candidate.messageId,
-              error: error instanceof Error ? error.message : "Unknown error",
-            });
-            skipped.push({
-              messageId: candidate.messageId,
-              reason: `Failed to link: ${error instanceof Error ? error.message : "Unknown error"}`,
-            });
-          }
-        }
-      }
-    }
-
-    if (debug) {
-      console.log(`\nFound ${candidates.length} self-reports`);
-      
-      const matched = candidates.filter((c) => c.aiMatch?.matchedReportId);
-      if (matched.length > 0) {
-        console.log(`\nMatched (${matched.length}):`);
-        for (const c of matched) {
-          const conf = c.aiMatch ? Math.round(c.aiMatch.confidence * 100) : 0;
-          const name = c.reportingDriver?.driverName ?? c.parsed.reportingDriverName ?? "Unknown";
-          console.log(`  ${name} → Report #${c.aiMatch?.matchedReportId?.slice(-6)} (${conf}%)`);
-        }
-      }
-      
-      if (linked.length > 0) {
-        console.log(`\nLinked: ${linked.length}`);
-      }
-      
-      const noMatch = candidates.filter((c) => !c.aiMatch?.matchedReportId);
-      if (noMatch.length > 0) {
-        console.log(`\nNo match (${noMatch.length}):`);
-        for (const c of noMatch) {
-          const name = c.reportingDriver?.driverName ?? c.parsed.reportingDriverName ?? "Unknown";
-          console.log(`  ${name}: ${c.aiMatch?.matchReason ?? "unknown"}`);
-        }
-      }
-      
-      if (parseErrors.length > 0) {
-        console.log(`\nParse errors (${parseErrors.length}):`);
-        for (const e of parseErrors) {
-          console.log(`  ${e.author}: ${e.error}`);
-        }
-      }
-    }
-
-    return {
-      totalMessages: messages.length,
-      selfReportMessages: candidates.length,
-      candidates,
-      linked,
-      skipped,
-    };
-  },
+  args: analysisArgs,
+  handler: async (ctx, args): Promise<LinkingResult> => processMessages(ctx, args),
 });
 
-export const getLinkableCandidatesForEvent = action({
-  args: {
-    eventId: v.id("events"),
-    debug: v.optional(v.boolean()),
-    useAI: v.optional(v.boolean()),
-  },
-  handler: async (ctx, args): Promise<SelfReportLinkCandidate[]> => {
-    const result: any = await ctx.runAction("selfReportLinking:processSelfReportsForEvent" as any, {
-      eventId: args.eventId,
-      autoLink: false,
-      debug: args.debug,
-      useAI: args.useAI,
-    });
+export const analyzeSelfReportMessages = action({
+  args: { ...analysisArgs, messages: v.array(discordMessageValidator) },
+  handler: async (ctx, { messages, ...args }): Promise<LinkingResult> => processMessages(ctx, args, messages),
+});
 
-    return result.candidates;
-  },
+export const analyzeManualSelfReports = analyzeSelfReportMessages;
+
+export const getLinkableCandidatesForEvent = action({
+  args: analysisArgs,
+  handler: async (ctx, args): Promise<SelfReportLinkCandidate[]> =>
+    (await processMessages(ctx, { ...args, autoLink: false })).candidates,
 });

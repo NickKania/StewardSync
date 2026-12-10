@@ -30,12 +30,17 @@ import { ToggleComponent } from "@shared/components/toggle/toggle.component";
 import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
 import { Penalty } from "@core/models/series.model";
 import { User } from "@app/core/models";
+import { currentSelfReportDecision } from "@core/utils/self-report-decision";
+import type { Id } from "@convex/_generated/dataModel";
+
+import { LinkedSelfReportBannerComponent } from "../../reports/linked-self-report-banner/linked-self-report-banner.component";
 
 @Component({
   selector: "app-finalize-form",
   standalone: true,
   imports: [
     CommonModule,
+    LinkedSelfReportBannerComponent,
     RouterLink,
     ReactiveFormsModule,
     FormsModule,
@@ -160,6 +165,10 @@ import { User } from "@app/core/models";
                       formControlName="isSelfReport"
                       label="Self Report"
                       hint="Mark if this is a self-reported incident"
+                    />
+                    <app-linked-self-report-banner
+                      [report]="report()"
+                      [inline]="true"
                     />
                   </div>
 
@@ -571,6 +580,8 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
 
   private unsubscribes: (() => void)[] = [];
   private penaltiesUnsubscribe: (() => void) | null = null;
+  private driversUnsubscribe?: () => void;
+  private driverSeriesId?: Id<"series">;
   private lastReportedDriverId: string | null = null;
   private suppressAtFaultEnforcement = false;
 
@@ -684,23 +695,23 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
     this.loadReport();
   }
 
-  private loadDrivers(): void {
-    const report = this.report();
-    if (!report?.event?.seriesId) {
-      return;
+  private loadDrivers(seriesId?: Id<"series">): void {
+    if (this.driverSeriesId === seriesId) return;
+    this.driversUnsubscribe?.();
+    this.driversUnsubscribe = undefined;
+    this.driverSeriesId = seriesId;
+    this.drivers.set([]);
+    if (seriesId) {
+      this.driversUnsubscribe = this.convex.createReactiveQuery(
+        this.convex.api.drivers.getByChampionship,
+        { championshipId: seriesId },
+        (data) => this.drivers.set(data),
+      ).unsubscribe;
     }
-
-    const driversQuery = this.convex.createReactiveQuery(
-      this.convex.api.drivers.getByChampionship,
-      { championshipId: report.event.seriesId as any },
-      (data) => {
-        this.drivers.set(data);
-      }
-    );
-    this.unsubscribes.push(driversQuery.unsubscribe);
   }
 
   ngOnDestroy(): void {
+    this.driversUnsubscribe?.();
     this.unsubscribes.forEach((unsub) => unsub());
     if (this.penaltiesUnsubscribe) {
       this.penaltiesUnsubscribe();
@@ -717,7 +728,11 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
       this.convex.api.reports.getById,
       { reportId: this.reportId as any },
       (data) => {
+        const previousReport = this.report();
+        const incidentChanged = previousReport && data &&
+          previousReport.incidentChangedAt !== data.incidentChangedAt;
         this.report.set(data);
+        this.loadDrivers(data?.event?.seriesId);
         this.loading.set(false);
 
         // If the reported driver changed while this form is open, drop
@@ -737,7 +752,6 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
           this.lastReportedDriverId = targetId;
         }
 
-        this.loadDrivers();
 
         // Auto-fill from the latest review of the current reported driver;
         // reviews of a previous reported driver are stale after an edit.
@@ -745,10 +759,17 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
           data?.reviews,
           data?.reportedDriverId,
         );
-        if (latestReview) {
+        const selfReportControl = this.form.get("isSelfReport");
+        const selfReportDefault = data
+          ? currentSelfReportDecision(latestReview, data) ?? (data.isSelfReport === true)
+          : false;
+        if (incidentChanged) selfReportControl?.markAsPristine();
+        if (selfReportControl?.pristine && selfReportControl.value !== selfReportDefault) {
+          selfReportControl.setValue(selfReportDefault);
+        }
 
+        if (latestReview) {
           const incidentControl = this.form.get("incidentDescription");
-          const selfReportControl = this.form.get("isSelfReport");
           const standardizationControl = this.form.get(
             "candidateForStandardization",
           );
@@ -762,15 +783,6 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
 
             if (incidentControl.pristine && currentValue !== newValue) {
               incidentControl.setValue(newValue);
-            }
-          }
-
-          if (latestReview?.isSelfReport !== undefined && selfReportControl) {
-            const currentValue = selfReportControl.value;
-            const newValue = latestReview.isSelfReport;
-
-            if (selfReportControl.pristine && currentValue !== newValue) {
-              selfReportControl.setValue(newValue);
             }
           }
 
@@ -848,7 +860,6 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
 
         if (data?.event?.seriesId) {
           this.loadPenalties(data.event.seriesId);
-          this.loadDrivers();
         }
       }
     );
@@ -1052,6 +1063,7 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
         this.convex.api.reports.finalize,
         {
           reportId: this.reportId as any,
+          expectedUpdatedAt: reportData.updatedAt,
           userId,
           finalDecision: formValue.incidentDescription,
           appliedPenalty: formValue.appliedPenalty,
