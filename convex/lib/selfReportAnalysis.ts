@@ -325,10 +325,11 @@ export async function analyzeMessages(
     }
   }
 
-  const openReports = reports.filter((report) => !report.isFinalized && report.status !== "rejected");
+  const matchableReports = reports.filter((report) => report.status !== "rejected");
+  const openReports = matchableReports.filter((report) => !report.isFinalized);
   const matches = await matchSelfReportsWithAI(
     inputs.filter((input) => !candidatesById.get(input.candidateId!)?.linked && !messagesToReconcile.has(input.messageId)),
-    openReports,
+    matchableReports,
     debug,
     useAI,
   );
@@ -339,9 +340,10 @@ export async function analyzeMessages(
     if (!candidate) continue;
     const resolvedReportId = match.matchedReportId ?? match.suggestedReportId ?? "";
     const resolvedReport = resolvedReportId ? reportsById.get(resolvedReportId) : undefined;
-    setMatch(candidate, resolvedReport, match);
+    const finalMatch = resolvedReport?.isFinalized ? { ...match, autoLinkEligible: false } : match;
+    setMatch(candidate, resolvedReport, finalMatch);
     if (resolvedReport) matchedOrSuggestedReportIds.add(resolvedReport.reportId);
-    if (match.noMatchConfirmed) {
+    if (finalMatch.noMatchConfirmed) {
       hasConfirmedNoMatch = true;
       const identity = candidateIdentities.get(match.candidateId);
       if (identity) {

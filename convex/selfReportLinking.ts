@@ -319,7 +319,7 @@ async function processMessages(
   const threshold = Math.max(MIN_MATCH_CONFIDENCE, args.minConfidence ?? AUTO_LINK_CONFIDENCE);
   if (!Number.isFinite(threshold) || threshold > 1) throw new UserFacingError("Invalid auto-link confidence");
   for (const candidate of result.candidates) {
-    if (candidate.linked || !candidate.ticket || !candidate.match?.autoLinkEligible || candidate.match.confidence < threshold) continue;
+    if (candidate.linked || !candidate.ticket || candidate.ticket.isFinalized || !candidate.match?.autoLinkEligible || candidate.match.confidence < threshold) continue;
     try {
       const { reportId } = await ctx.runMutation(internal.selfReportLinking.linkSelfReportVerified, {
         ...actor, reportId: candidate.ticket.reportId, messageId: candidate.messageId, messageUrl: candidate.messageUrl,

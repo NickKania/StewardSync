@@ -58,7 +58,7 @@ export class SelfReportAutoDetectPanelComponent {
   readonly autoLinkCandidates = computed(() => {
     const result = this.result();
     return result && !result.truncated ? result.candidates.filter((candidate) =>
-      !candidate.linked && candidate.ticket && candidate.match?.autoLinkEligible &&
+      !candidate.linked && candidate.ticket && !candidate.ticket.isFinalized && candidate.match?.autoLinkEligible &&
       candidate.match.confidence >= AUTO_LINK_CONFIDENCE,
     ) : [];
   });
@@ -116,7 +116,7 @@ export class SelfReportAutoDetectPanelComponent {
     try {
       const discordAccessToken = this.auth.requireDiscordAccessToken();
       for (const candidate of candidates) {
-        if (!candidate.ticket || !candidate.match || candidate.linked) continue;
+        if (!candidate.ticket || candidate.ticket.isFinalized || !candidate.match || candidate.linked) continue;
         try {
           await this.convex.action(this.convex.api.selfReportLinking.linkSelfReportToReport, {
             discordAccessToken,

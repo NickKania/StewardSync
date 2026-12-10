@@ -372,3 +372,77 @@ it("excludes self-reports for other events or other active series from the event
   expect(analysis.selfReportMessages).toBe(1);
   expect(analysis.candidates.map((candidate) => candidate.messageId)).toEqual(["matching-event"]);
 });
+
+it("matches finalized staff-filed tickets as read-only without marking them auto-linkable", async () => {
+  const imola = {
+    _id: "imola-event",
+    seriesId: "series",
+    eventNumber: 2,
+    eventDate: eventTime,
+    trackName: "Imola",
+    races: [{ _id: "imola-r1", raceNumber: 1 }],
+  };
+  const finalizedReport: EventReport = {
+    reportId: "finalized-ticket" as Id<"reports">,
+    ticketNumber: 42,
+    isFinalized: true,
+    isStewardReported: true,
+    alreadyLinked: false,
+    reportingDriverId: null,
+    reportingDriverName: "Nick Kania",
+    reportingDriverNumber: null,
+    reportedDriverId: "zamora" as Id<"drivers">,
+    reportedDriverName: "G. Zamora",
+    reportedDriverNumber: 66,
+    expectedReportedDriverId: "zamora" as Id<"drivers">,
+    expectedEventId: "imola-event" as Id<"events">,
+    expectedRaceId: "imola-r1" as Id<"races">,
+    eventId: "imola-event",
+    raceId: "imola-r1",
+    seriesId: "series",
+    trackName: "Imola",
+    raceNumber: 1,
+    lap: "1",
+    turn: "1",
+    description: "Car 66 drives car 4 off the track through turn 1 causing a loss of 2 positions.",
+    status: "finalized",
+  };
+  const context: EventMatchContext = {
+    event: imola,
+    events: [imola],
+    startDate: eventTime - 3600000,
+    endDate: eventTime + 86400000,
+    drivers: [
+      { _id: "zamora", driverNumber: 66, driverName: "Gaston Zamora" },
+      { _id: "tapia", driverNumber: 4, driverName: "Carlos Tapia" },
+    ] as Doc<"drivers">[],
+    users: [],
+    reports: [finalizedReport],
+  };
+  const analysis = await analyzeMessages([{
+    id: "imola-msg",
+    authorId: "",
+    authorUsername: "",
+    timestamp: eventTime,
+    url: "",
+    content: [
+      "Your Name & Car Number: Gaston Zamora #66",
+      "Name & Car Number of Other Driver: Carlos Tapia #4",
+      "Track & Race Number: Imola Race 1",
+      "Lap Number & Location: Lap 1 Turn 1",
+      "Description: I tried to slot in behind the BMW and clipped your front bumper.",
+    ].join("\n"),
+  }], context, false);
+
+  expect(analysis.candidates).toHaveLength(1);
+  expect(analysis.candidates[0]).toMatchObject({
+    linked: false,
+    ticket: { reportId: "finalized-ticket", ticketNumber: 42, isFinalized: true },
+    match: {
+      matchedReportId: "finalized-ticket",
+      confidence: 1,
+      autoLinkEligible: false,
+    },
+  });
+  expect(analysis.candidates[0].match?.matchReason).toContain("involved party in description (car #4)");
+});

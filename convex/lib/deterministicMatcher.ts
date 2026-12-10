@@ -130,6 +130,34 @@ function hasDescriptionOverlap(a: string, b: string): boolean {
   return overlap >= 2 && overlap / Math.min(left.size, right.size) >= 0.4;
 }
 
+function affectedMentionedInDescription(
+  affected: DriverIdentity,
+  description: string,
+  atFaultCarNumber?: number | null,
+): { matched: boolean; reason: string } {
+  if (!description.trim()) return { matched: false, reason: "" };
+  if (affected.carNumber != null && affected.carNumber !== atFaultCarNumber) {
+    const num = String(affected.carNumber);
+    const carPattern = new RegExp(`(?:^|[^a-z0-9])(?:(?:car|no\\.?|number)\\s*#?\\s*|#)${num}(?!\\d)`, "i");
+    if (carPattern.test(description)) {
+      return { matched: true, reason: `car #${num}` };
+    }
+  }
+  const normalizedDescription = ` ${normalizeDriverName(description)} `;
+  const normalizedName = normalizeDriverName(affected.name);
+  if (normalizedName) {
+    if (normalizedName.length >= 4 && normalizedDescription.includes(` ${normalizedName} `)) {
+      return { matched: true, reason: "name" };
+    }
+    const parts = normalizedName.split(" ");
+    const lastName = parts.length > 1 ? parts[parts.length - 1] : "";
+    if (lastName.length >= 4 && normalizedDescription.includes(` ${lastName} `)) {
+      return { matched: true, reason: "name" };
+    }
+  }
+  return { matched: false, reason: "" };
+}
+
 export function scoreSelfReportPair(selfReport: AISelfReportInput, report: AIReportInput): ScoredPair | null {
   if (report.alreadyLinked ||
       (selfReport.raceNumber !== null && selfReport.raceNumber !== report.raceNumber) ||
@@ -140,10 +168,15 @@ export function scoreSelfReportPair(selfReport: AISelfReportInput, report: AIRep
   if ((!selfReport.eventId || !report.eventId) && selfReport.trackName && report.trackName &&
       !matchTrack(selfReport.trackName, report.trackName)) return null;
 
-  const atFault = identityMatch(primary(selfReport), other(report));
-  const affected = report.isStewardReported ? null : identityMatch(other(selfReport), primary(report));
+  const atFaultIdentity = primary(selfReport);
+  const affectedIdentity = other(selfReport);
+  const atFault = identityMatch(atFaultIdentity, other(report));
+  const affected = report.isStewardReported ? null : identityMatch(affectedIdentity, primary(report));
   if (atFault.strength < 0 || (affected && affected.strength < 0)) return null;
 
+  const staffDescriptionAffected = report.isStewardReported
+    ? affectedMentionedInDescription(affectedIdentity, report.description, atFaultIdentity.carNumber)
+    : { matched: false, reason: "" };
   const lap = locationMatch(selfReport.lap, report.lap, true);
   const turn = locationMatch(selfReport.turn, report.turn, false);
   const descriptionMatches = hasDescriptionOverlap(selfReport.description, report.description);
@@ -151,18 +184,22 @@ export function scoreSelfReportPair(selfReport: AISelfReportInput, report: AIRep
   const identityConfirmed = !!selfReport.reportingDriverId && selfReport.reportingDriverId === report.reportedDriverId;
   const sessionConfirmed = !!selfReport.eventId && selfReport.eventId === report.eventId &&
     selfReport.raceNumber !== null && selfReport.raceMatchEligible !== false;
-  const corroborated = lap > 0 || turn > 0 || descriptionMatches;
+  const corroborated = lap > 0 || turn > 0 || descriptionMatches || staffDescriptionAffected.matched;
   const reasons = [selfReport.raceNumber === null ? "session requires confirmation" : `Race ${selfReport.raceNumber}`];
   if (atFault.strength > 0) reasons.unshift(`at-fault driver (${atFault.reason})`);
   if (affected?.strength) reasons.push(`affected driver (${affected.reason})`);
   if (report.isStewardReported) reasons.push("staff-filed ticket");
+  if (staffDescriptionAffected.matched) reasons.push(`involved party in description (${staffDescriptionAffected.reason})`);
   if (lap) reasons.push(lap < 0 ? "conflicting laps" : lap === 1 ? "same lap" : "lap differs by one");
   if (turn) reasons.push(turn < 0 ? "conflicting turns" : turn === 1 ? "same turn" : "adjacent turn");
   if (descriptionMatches) reasons.push("matching description details");
   if (!identityConfirmed) reasons.push("at-fault identity requires confirmation");
   if (!corroborated) reasons.push("incident details require confirmation");
 
-  const score = 0.45 * atFault.strength + (report.isStewardReported ? 0.15 : 0.25 * (affected?.strength ?? 0))
+  const affectedScore = report.isStewardReported
+    ? (staffDescriptionAffected.matched ? 0.25 : 0.15)
+    : 0.25 * (affected?.strength ?? 0);
+  const score = 0.45 * atFault.strength + affectedScore
     + (selfReport.raceNumber === null ? 0 : 0.1) + 0.1 * lap + 0.1 * turn + (descriptionMatches ? 0.1 : 0);
   return {
     selfReport,

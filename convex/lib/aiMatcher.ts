@@ -97,7 +97,7 @@ const NO_MATCH_OPTION = "no_match";
 const JEV_INSTRUCTIONS =
   "Select which StewardSync incident ticket corresponds to this Discord self-report, or choose no_match if uncertain. " +
   "In a Discord self-report, the person filing it is admitting fault and corresponds to the ticket's reported (accused) driver. " +
-  "The other affected driver in Discord usually corresponds to the ticket's reporter, unless the ticket is staff-filed. " +
+  "The other affected driver in Discord usually corresponds to the ticket's reporter, unless the ticket is staff-filed (in which case the affected driver's car number or name may appear in the ticket description). " +
   "Prioritize exact driver/Discord IDs and car numbers over names, then race session, lap, turn, and matching incident descriptions.";
 
 function formatDriver(parts: {
