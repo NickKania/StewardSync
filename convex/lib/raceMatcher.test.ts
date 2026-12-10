@@ -99,4 +99,27 @@ describe("race matching", () => {
       eventId: REPEAT._id, raceId: "round-4-race-1", raceNumber: 1, autoLinkEligible: true,
     });
   });
+
+  it("rejects messages naming a different active series and strips the matching series prefix", () => {
+    const daytona: EventWithRaces = {
+      _id: "daytona-1", seriesId: "git-gud", eventNumber: 1, eventDate: EVENT_TIME, trackName: "Daytona",
+      races: [{ _id: "daytona-r1", raceNumber: 1 }],
+    };
+    const suzuka: EventWithRaces = {
+      _id: "suzuka-1", seriesId: "gt3-sprint", eventNumber: 1, eventDate: EVENT_TIME, trackName: "Suzuka",
+      races: [{ _id: "suzuka-r1", raceNumber: 1 }],
+    };
+    expect(matchRace("Git Gud Daytoner", null, [suzuka], {
+      targetEventId: suzuka._id, seriesName: "GT3 Sprint", otherSeriesNames: ["Git Gud"], timestamp: EVENT_TIME,
+    })).toBeNull();
+    expect(matchRace("Git Gud Daytona", 1, [daytona], {
+      targetEventId: daytona._id, seriesName: "GT3 Sprint", otherSeriesNames: ["Git Gud"], timestamp: EVENT_TIME,
+    })).toBeNull();
+    expect(matchRace("Git Gud Daytona", 1, [daytona], {
+      targetEventId: daytona._id, seriesName: "GT3 Sprint Season 4", otherSeriesNames: ["Git Gud Season 4"], timestamp: EVENT_TIME,
+    })).toBeNull();
+    expect(matchRace("Git Gud Daytoner", 1, [daytona], {
+      targetEventId: daytona._id, seriesName: "Git Gud Season 4", otherSeriesNames: ["GT3 Sprint Season 4"], timestamp: EVENT_TIME,
+    })).toMatchObject({ eventId: daytona._id, raceId: "daytona-r1", matchType: "fuzzy" });
+  });
 });
