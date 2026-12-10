@@ -11,11 +11,18 @@
           <option value="paste">Paste / Test Messages</option>
         </select>
       </label>
-      <app-button size="sm" [loading]="busy() === 'scan'"
-                  [disabled]="!!busy() || (mode() === 'paste' && !pastedText().trim())"
-                  (onClick)="scan()">
-        {{ mode() === 'discord' ? 'Scan Discord' : 'Analyze Messages' }}
-      </app-button>
+      <div class="flex flex-wrap items-center gap-2">
+        @if (mode() === 'discord' && (result() || cachedDiscordFetchedAt() !== null)) {
+          <app-button size="sm" variant="secondary" [disabled]="!!busy()" (onClick)="refreshFromDiscord()">
+            Refresh from Discord
+          </app-button>
+        }
+        <app-button size="sm" [loading]="busy() === 'scan'"
+                    [disabled]="!!busy() || (mode() === 'paste' && !pastedText().trim())"
+                    (onClick)="scan()">
+          {{ mode() === 'discord' ? 'Scan Discord' : 'Analyze Messages' }}
+        </app-button>
+      </div>
     </div>
 
     @if (mode() === 'paste') {
@@ -44,6 +51,11 @@
     }
 
     @if (result(); as summary) {
+      @if (cachedDiscordFetchedAt() !== null) {
+        <p class="text-xs text-gray-500 dark:text-gray-400">
+          Using cached Discord messages from {{ cachedDiscordFetchedAt() | date: 'short' }}
+        </p>
+      }
       @if (summary.truncated) {
         <p role="alert" class="rounded-lg bg-warning-bg p-3 text-sm text-warning-text">
           The scan reached the 500-message limit. Older messages in the event window were skipped.
@@ -81,16 +93,20 @@
         @for (candidate of summary.candidates; track candidate.candidateId) {
           <li class="grid gap-3 py-4 first:pt-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_auto]">
             <div class="min-w-0 space-y-2">
-              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                <span class="break-words font-semibold text-gray-900 dark:text-gray-100">
-                  {{ candidate.reportingDriver.name }}
-                  @if (candidate.reportingDriver.carNumber !== undefined) { #{{ candidate.reportingDriver.carNumber }} }
-                  <span class="font-normal text-gray-500 dark:text-gray-400"> · at fault</span>
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                <span class="break-words text-gray-900 dark:text-gray-100">
+                  <span class="font-normal text-gray-500 dark:text-gray-400">Reporting Driver: </span>
+                  <span class="font-semibold">
+                    {{ candidate.reportingDriver.name }}
+                    @if (candidate.reportingDriver.carNumber !== undefined) { #{{ candidate.reportingDriver.carNumber }} }
+                  </span>
                 </span>
                 <span class="break-words text-gray-700 dark:text-gray-300">
-                  {{ candidate.reportedDriver.name }}
-                  @if (candidate.reportedDriver.carNumber !== undefined) { #{{ candidate.reportedDriver.carNumber }} }
-                  <span class="text-gray-500 dark:text-gray-400"> · other driver</span>
+                  <span class="text-gray-500 dark:text-gray-400">Involved Parties: </span>
+                  <span class="font-medium">
+                    {{ candidate.reportedDriver.name }}
+                    @if (candidate.reportedDriver.carNumber !== undefined) { #{{ candidate.reportedDriver.carNumber }} }
+                  </span>
                 </span>
               </div>
               <p class="text-sm text-gray-600 dark:text-gray-300">

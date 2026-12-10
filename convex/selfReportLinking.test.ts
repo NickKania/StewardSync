@@ -3,10 +3,10 @@ import { getFunctionName, type FunctionReference } from "convex/server";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { getByEntity, getByEntityField, getReportHistory } from "./changeHistory";
-import { analyzeMessages } from "./lib/selfReportAnalysis";
+import { analyzeMessages, type EventMatchContext } from "./lib/selfReportAnalysis";
 import { getById, getPendingForReview, list } from "./reports";
 import { create as createReview, getByUser, update as updateReview, updateWithSecondSteward } from "./reviews";
-import { fetchMessagesInDateRange } from "./selfReportDiscord";
+import { fetchMessagesInDateRange, type DiscordMessage } from "./selfReportDiscord";
 import {
   analyzeSelfReportMessages, getEventReportsWithDrivers, getLinkedEvidenceForReport, getLinkedEvidenceVerified,
   linkSelfReportToReport, linkSelfReportVerified, processSelfReportsForEvent, unlinkSelfReport, unlinkSelfReportVerified,
@@ -129,6 +129,46 @@ it("rejects driver scans, linking and unlinking through the public actions befor
     expect(history).toEqual([]);
   } finally {
     discord.mockRestore();
+  }
+});
+
+it("returns the fetched batch on request and preserves truncation when re-analyzing it", async () => {
+  const eventId = "event" as Id<"events">;
+  const startDate = Date.UTC(2026, 4, 9);
+  const endDate = startDate + 86_400_000;
+  const event = {
+    _id: eventId, seriesId: "series", eventNumber: 1, eventDate: startDate, trackName: "Spa", races: [],
+  };
+  const context: EventMatchContext = { event, startDate, endDate, events: [event], drivers: [], users: [], reports: [] };
+  const messages: DiscordMessage[] = [{
+    id: "123", content: "Channel chat", timestamp: startDate, url: "https://discord.com/channels/1/2/123",
+    authorId: "100001", authorUsername: "racer", mentions: [{ id: "100002", username: "other-racer" }],
+  }];
+  const runAction = mock(async () => ({ messages, truncated: true }));
+  const runMutation = mock();
+  const actionCtx = {
+    runQuery: async (_reference: unknown, args: { discordId?: string }) => args.discordId ? { _id: "staff" } : context,
+    runAction, runMutation,
+  } as unknown as ActionCtx;
+  const fetchProfile = spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "100001" }));
+  const args = { eventId, discordAccessToken: "staff-token", useAI: false };
+  try {
+    const withMessages = await processSelfReportsForEvent._handler(actionCtx, { ...args, includeMessages: true });
+    expect(withMessages.fetchedChannelBatch).toEqual({ messages, truncated: true, startDate, endDate });
+    expect(withMessages.truncated).toBe(true);
+    const withoutMessages = await processSelfReportsForEvent._handler(actionCtx, args);
+    expect(withoutMessages.fetchedChannelBatch).toBeUndefined();
+
+    const reanalyzed = await analyzeSelfReportMessages._handler(actionCtx, {
+      ...args, messages, truncated: true, autoLink: true, minConfidence: 2,
+    });
+    expect(reanalyzed).toMatchObject({ totalMessages: 1, truncated: true, linked: [] });
+    expect(runAction).toHaveBeenCalledTimes(2);
+    expect(runMutation).not.toHaveBeenCalled();
+    const pasted = await analyzeSelfReportMessages._handler(actionCtx, { ...args, messages });
+    expect(pasted.truncated).toBe(false);
+  } finally {
+    fetchProfile.mockRestore();
   }
 });
 

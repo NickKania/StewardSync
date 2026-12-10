@@ -5,6 +5,7 @@ import { normalizeDriverName, normalizeUsername, type DriverIdentity } from "./d
 import { getDiscordMessageId } from "./discordMessage";
 import { matchRace, normalizeTrackName, type EventWithRaces, type RaceMatchResult } from "./raceMatcher";
 import { parseSelfReportMessages, testPatterns, type ParsedDriver, type ParsedSelfReport } from "./selfReportParser";
+import type { SelfReportDateRange } from "./selfReportWindow";
 
 interface CandidateDriver {
   driverId?: Id<"drivers">;
@@ -63,6 +64,12 @@ export interface LinkingResult {
   linked: Array<{ messageId: string; reportId: Id<"reports"> }>;
   skipped: Array<{ messageId: string; reason: string }>;
   matcherUsed: "deterministic" | "ai";
+  fetchedChannelBatch?: FetchedChannelBatch;
+}
+
+export interface FetchedChannelBatch extends SelfReportDateRange {
+  messages: DiscordMessage[];
+  truncated: boolean;
 }
 
 export interface EventReport extends AIReportInput, CandidateTicket {
@@ -73,11 +80,9 @@ export interface EventReport extends AIReportInput, CandidateTicket {
   selfReportMatchReason?: string;
 }
 
-export interface EventMatchContext {
+export interface EventMatchContext extends SelfReportDateRange {
   event: EventWithRaces;
   allowTestMode?: boolean;
-  startDate: number;
-  endDate: number;
   events: EventWithRaces[];
   drivers: Doc<"drivers">[];
   users: Doc<"users">[];
@@ -251,8 +256,8 @@ export async function analyzeMessages(
         const candidateId = await candidateKey(message.id, atFault, driverKey(affected), parsed);
         if (candidatesById.has(candidateId)) continue;
         const warnings: string[] = [];
-        if (!atFault.driverId) warnings.push("At-fault driver was not found in this series");
-        if (!affected.driverId) warnings.push("Other driver was not found in this series");
+        if (!atFault.driverId) warnings.push("Reporting driver was not found in this series");
+        if (!affected.driverId) warnings.push("Involved party was not found in this series");
         if (!parsed.lap || !parsed.turn) warnings.push("Lap or turn is missing");
         if (raceMatch && raceMatch.eventId !== event._id) warnings.push("Message points to a different event");
         else if (!raceMatch?.raceId) warnings.push("Confirm the race session before linking");
