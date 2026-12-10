@@ -266,6 +266,7 @@ it("reads races only for the target event and plausible competing tracks", async
   ];
   const raceQueries: string[] = [];
   const query = (table: string) => ({
+    collect: async () => (table === "series" ? [{ _id: "series", name: "GT3 Sprint", isActive: true }] : []),
     withIndex: (_index: string, filter: (predicate: { eq: (_field: string, id: string) => string }) => string) => ({
       collect: async () => {
         if (table === "events") return events;
@@ -292,6 +293,11 @@ it("resolves Discord identities and fallbacks against drivers in the event's ser
     "out-of-series-driver": { _id: "out-of-series-driver", championshipId: "other-series", userId: "exact-user", driverNumber: 34 },
   });
   const rows: Record<string, Record<string, unknown>[]> = {
+    series: [
+      { _id: "series", name: "GT3 Sprint", isActive: true },
+      { _id: "other-series", name: "Git Gud", isActive: true },
+      { _id: "archived-series", name: "Old Series", isActive: false },
+    ],
     events: [target],
     drivers: [
       docs["out-of-series-driver"],
@@ -305,6 +311,7 @@ it("resolves Discord identities and fallbacks against drivers in the event's ser
     races: [{ _id: "race", eventId: "event", raceNumber: 2 }],
   };
   const query = (table: string) => ({
+    collect: async () => rows[table] ?? [],
     withIndex: (_index: string, predicate: (q: { eq: (field: string, id: string) => void }) => void) => {
       let matching = rows[table];
       predicate({ eq: (field, id) => { matching = matching.filter((row) => row[field] === id); } });
@@ -314,6 +321,8 @@ it("resolves Discord identities and fallbacks against drivers in the event's ser
   const context = await getEventReportsWithDrivers._handler({ db: { ...ctx.db, query } } as unknown as QueryCtx, {
     currentUserId: "staff" as Id<"users">, eventId: "event" as Id<"events">,
   });
+  expect(context.seriesName).toBe("GT3 Sprint");
+  expect(context.otherSeriesNames).toEqual(["Git Gud"]);
   expect(context.drivers.map(({ _id }) => _id)).not.toContain("out-of-series-driver");
 
   const result = await analyzeMessages([{

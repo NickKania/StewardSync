@@ -325,3 +325,50 @@ it("clears the suggestion and returns the reported user's in-window chat history
     else process.env["STEWARDSYNC_TEST_MODE"] = previousMode;
   }
 });
+
+it("excludes self-reports for other events or other active series from the event candidate list", async () => {
+  const context: EventMatchContext = {
+    event,
+    seriesName: "GT3 Sprint",
+    otherSeriesNames: ["Git Gud"],
+    events: [
+      event,
+      { ...event, _id: "other-round", eventNumber: 3, trackName: "Suzuka", eventDate: eventTime + 7 * 86400000 },
+    ],
+    startDate: eventTime - 3600000,
+    endDate: eventTime + 86400000,
+    drivers: [
+      { _id: "at-fault", driverNumber: 34, driverName: "Alex" },
+      { _id: "affected", driverName: "Bob", driverNumber: 12 },
+    ] as Doc<"drivers">[],
+    users: [],
+    reports: [],
+  };
+  const makeMsg = (id: string, trackLine: string, reporter = "Casey Swanseger #84", other = "Dark Xperia #777") => ({
+    id,
+    authorId: "",
+    authorUsername: "",
+    timestamp: eventTime,
+    url: "",
+    content: [
+      `Your Name & Car Number: ${reporter}`,
+      `Name & Car Number of Other Driver: ${other}`,
+      `Track & Race Number: ${trackLine}`,
+      "Lap Number & Location: Lap 2 Turn 2",
+      "Description: Contact into turn 2.",
+    ].join("\n"),
+  });
+
+  const analysis = await analyzeMessages([
+    makeMsg("other-track", "Git Gud Daytoner"),
+    makeMsg("other-series-same-track", "Git Gud Spa R2"),
+    makeMsg("other-round", "Suzuka R2"),
+    makeMsg("unmatched-fallback-strangers", "Race 2"),
+    makeMsg("round-only-strangers", "Round 3 Race 2"),
+    makeMsg("matching-event", "Spa R2", "Alex #34", "Bob #12"),
+  ], context, false);
+
+  expect(analysis.totalMessages).toBe(6);
+  expect(analysis.selfReportMessages).toBe(1);
+  expect(analysis.candidates.map((candidate) => candidate.messageId)).toEqual(["matching-event"]);
+});

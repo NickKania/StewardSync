@@ -82,6 +82,8 @@ export interface EventReport extends AIReportInput, CandidateTicket {
 
 export interface EventMatchContext extends SelfReportDateRange {
   event: EventWithRaces;
+  seriesName?: string;
+  otherSeriesNames?: string[];
   allowTestMode?: boolean;
   events: EventWithRaces[];
   drivers: Doc<"drivers">[];
@@ -225,6 +227,7 @@ export async function analyzeMessages(
   const candidatesById = new Map<string, SelfReportLinkCandidate>();
   const candidateIdentities = new Map<string, { discordId?: string; username?: string }>();
   const reportsById = new Map<string, EventReport>(reports.map((report) => [report.reportId, report]));
+  const linkedMessageIds = new Set(reports.flatMap((report) => (report.selfReportMessageId ? [report.selfReportMessageId] : [])));
 
   const uniqueMessages: DiscordMessage[] = [];
   const seenMessageIds = new Set<string>();
@@ -237,10 +240,11 @@ export async function analyzeMessages(
     for (const reason of parsedMessage.errors) result.skipped.push({ messageId: message.id, reason });
 
     for (const parsed of parsedMessage.data) {
-      result.selfReportMessages++;
       const raceMatch = matchRace(parsed.raceInfo.track, parsed.raceInfo.raceNumber, events, {
         roundNumber: parsed.raceInfo.roundNumber,
         targetEventId: event._id,
+        seriesName: context.seriesName,
+        otherSeriesNames: context.otherSeriesNames,
         timestamp: message.timestamp,
         startDate,
         endDate,
@@ -252,6 +256,15 @@ export async function analyzeMessages(
         carNumber: parsed.reportingCarNumber,
       }, message);
       const otherDrivers = (parsed.otherDrivers.length ? parsed.otherDrivers : [{}]).map((driver) => resolve(driver, message));
+      const isAlreadyLinked = linkedMessageIds.has(message.id);
+      const hasSeriesDriver = !!atFault.driverId || otherDrivers.some((driver) => !!driver.driverId);
+      const trackSpecified = !!normalizeTrackName(parsed.raceInfo.track);
+      const belongsToEvent =
+        raceMatch?.eventId === event._id &&
+        ((raceMatch.matchType !== "fallback" && trackSpecified) || hasSeriesDriver);
+      if (!isAlreadyLinked && !belongsToEvent) continue;
+
+      result.selfReportMessages++;
       for (const affected of otherDrivers) {
         const candidateId = await candidateKey(message.id, atFault, driverKey(affected), parsed);
         if (candidatesById.has(candidateId)) continue;

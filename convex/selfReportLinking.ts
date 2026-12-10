@@ -30,11 +30,16 @@ export const getEventReportsWithDrivers = internalQuery({
       throw new UserFacingError("Test mode sessions can only analyze fixture events");
     }
 
-    const [seriesEvents, drivers, reports] = await Promise.all([
+    const [seriesEvents, drivers, reports, allSeries] = await Promise.all([
       ctx.db.query("events").withIndex("by_series", (q) => q.eq("seriesId", event.seriesId)).collect(),
       ctx.db.query("drivers").withIndex("by_championship", (q) => q.eq("championshipId", event.seriesId)).collect(),
       ctx.db.query("reports").withIndex("by_event", (q) => q.eq("eventId", event._id)).collect(),
+      ctx.db.query("series").collect(),
     ]);
+    const currentSeries = allSeries.find((entry) => entry._id === event.seriesId);
+    const otherSeriesNames = allSeries
+      .filter((entry) => entry._id !== event.seriesId && entry.isActive !== false && entry.name !== currentSeries?.name)
+      .map((entry) => entry.name);
     const driverIds = new Set(drivers.map((driver) => driver._id));
     // Older reports may refer to driver documents created before series-scoped entries.
     const additionalDriverIds = new Set(reports.flatMap((report) =>
@@ -119,7 +124,10 @@ export const getEventReportsWithDrivers = internalQuery({
     });
 
     return {
-      event: target, ...getSelfReportDateRange(event.eventDate, seriesEvents), events, drivers: knownDrivers, users,
+      event: target,
+      ...(currentSeries?.name ? { seriesName: currentSeries.name } : {}),
+      otherSeriesNames,
+      ...getSelfReportDateRange(event.eventDate, seriesEvents), events, drivers: knownDrivers, users,
       reports: eventReports, allowTestMode: !!args.testSessionToken,
     };
   },

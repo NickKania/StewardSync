@@ -116,9 +116,69 @@ function similarityScore(a: string, b: string): number {
 export interface RaceMatchOptions {
   roundNumber?: number;
   targetEventId?: string;
+  seriesName?: string;
+  otherSeriesNames?: readonly string[];
   timestamp?: number;
   startDate?: number;
   endDate?: number;
+}
+
+function normalizeLabel(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function containsWholeLabel(haystack: string, needle: string): boolean {
+  return needle.length >= 3 && ` ${haystack} `.includes(` ${needle} `);
+}
+
+function stripSeriesSuffix(normalizedSeries: string): string {
+  return normalizedSeries
+    .replace(/\b(?:season\s*\d+|s\d+|series|championship|cup|league|racing)\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function getSeriesLabels(seriesName?: string): string[] {
+  if (!seriesName) return [];
+  const full = normalizeLabel(seriesName);
+  if (!full) return [];
+  const base = stripSeriesSuffix(full);
+  return base.length >= 4 && base !== full ? [full, base] : [full];
+}
+
+function stripSeriesPrefix(parsedTrack: string, seriesName?: string): string {
+  const normalizedInput = normalizeLabel(parsedTrack);
+  for (const label of getSeriesLabels(seriesName)) {
+    if (containsWholeLabel(normalizedInput, label)) {
+      return ` ${normalizedInput} `.replace(` ${label} `, " ").replace(/\s+/g, " ").trim();
+    }
+  }
+  return parsedTrack;
+}
+
+function mentionsOtherSeries(
+  parsedTrack: string,
+  seriesName?: string,
+  otherSeriesNames?: readonly string[],
+): boolean {
+  if (!otherSeriesNames?.length) return false;
+  const normalizedInput = normalizeLabel(parsedTrack);
+  if (!normalizedInput) return false;
+  const currentLabels = getSeriesLabels(seriesName);
+  if (currentLabels.some((label) => containsWholeLabel(normalizedInput, label))) return false;
+  return otherSeriesNames.some((other) =>
+    getSeriesLabels(other).some((label) =>
+      !currentLabels.includes(label) &&
+      !currentLabels.some((current) => containsWholeLabel(current, label)) &&
+      containsWholeLabel(normalizedInput, label),
+    ),
+  );
 }
 
 export function matchTrack(parsedTrack: string, eventTrack: string) {
@@ -145,13 +205,17 @@ export function matchRace(
   events: EventWithRaces[],
   options: RaceMatchOptions = {},
 ): RaceMatchResult | null {
-  const { roundNumber, targetEventId, timestamp, startDate, endDate } = options;
+  const { roundNumber, targetEventId, seriesName, otherSeriesNames, timestamp, startDate, endDate } = options;
+  if (mentionsOtherSeries(parsedTrack, seriesName, otherSeriesNames)) {
+    return null;
+  }
+  const effectiveTrack = stripSeriesPrefix(parsedTrack, seriesName);
   const withinWindow = timestamp === undefined ||
     (timestamp >= (startDate ?? -Infinity) && timestamp < (endDate ?? Infinity));
-  const trackSpecified = !!normalizeTrackName(parsedTrack);
+  const trackSpecified = !!normalizeTrackName(effectiveTrack);
   const matches = events.flatMap((event) => {
     if (roundNumber !== undefined && event.eventNumber !== roundNumber) return [];
-    const track = matchTrack(parsedTrack, event.trackName);
+    const track = matchTrack(effectiveTrack, event.trackName);
     const roundOnly = roundNumber !== undefined && !trackSpecified;
     const inferFromWindow = !trackSpecified && event._id === targetEventId && withinWindow;
     if (!track && !roundOnly && !inferFromWindow) return [];
