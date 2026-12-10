@@ -176,12 +176,12 @@
                 <a class="rounded-md text-sm font-medium underline underline-offset-2"
                    [routerLink]="['/reports', ticket.reportId]">
                   <app-badge [variant]="candidate.linked ? 'success' : 'default'">
-                    {{ candidate.linked ? 'Linked · ' : '' }}{{ ticket.ticketNumber === null ? 'Ticket' : 'Ticket #' + ticket.ticketNumber }}
+                    {{ candidate.linked ? 'Linked · ' : ticket.isFinalized ? 'Finalized · ' : '' }}{{ ticket.ticketNumber === null ? 'Ticket' : 'Ticket #' + ticket.ticketNumber }}
                   </app-badge>
                 </a>
                 @if (candidate.linked && !ticket.isFinalized) {
                   <app-button size="sm" variant="secondary" [disabled]="!!busy()" (onClick)="unlink(candidate)">Unlink</app-button>
-                } @else if (!candidate.linked) {
+                } @else if (!candidate.linked && !ticket.isFinalized) {
                   @if (!candidate.raceMatch?.raceId) {
                     <app-button size="sm" [disabled]="!!busy()" (onClick)="link([candidate])">
                       Confirm Race {{ ticket.raceNumber }} and link

@@ -202,6 +202,7 @@ describe("SelfReportAutoDetectPanelComponent", () => {
       candidate,
       { ...candidate, candidateId: "manual", match: { ...candidate.match!, autoLinkEligible: false } },
       { ...candidate, candidateId: "low-confidence", match: { ...candidate.match!, confidence: 0.79 } },
+      { ...candidate, candidateId: "finalized", ticket: { ...candidate.ticket!, isFinalized: true } },
     ];
     component.result.set({ ...MATCH, truncated: true, candidates });
     expect(component.matchedCount()).toBe(1);
@@ -211,12 +212,13 @@ describe("SelfReportAutoDetectPanelComponent", () => {
     expect(component.hasSafeDiscordUrl("https://discord.com/channels/1/2/3")).toBe(true);
     expect(component.hasSafeDiscordUrl("javascript:alert(1)")).toBe(false);
 
-    await component.link(component.autoLinkCandidates());
+    await component.link([candidates[0], candidates[3]]);
+    expect(action).toHaveBeenCalledTimes(1);
     expect(action).toHaveBeenCalledWith("link", expect.objectContaining({
       reportId: "report", expectedReportedDriverId: "driver", expectedEventId: "event", expectedRaceId: "race",
       candidateId: "candidate", snippet: "I locked the brakes.",
     }));
-    expect(component.result()?.candidates.map(({ linked }) => linked)).toEqual([true, false, false]);
+    expect(component.result()?.candidates.map(({ linked }) => linked)).toEqual([true, false, false, false]);
     expect(component.linkedCount()).toBe(1);
     expect(component.autoLinkCandidates()).toEqual([]);
     expect(success).toHaveBeenCalledWith("Linked 1 self-report");

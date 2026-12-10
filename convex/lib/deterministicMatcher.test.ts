@@ -68,6 +68,51 @@ describe("deterministic self-report matching", () => {
     });
   });
 
+  it("matches involved-party car numbers and names mentioned in staff-filed ticket descriptions", () => {
+    const selfReport: AISelfReportInput = {
+      ...SELF_REPORT,
+      raceNumber: 1,
+      lap: "1",
+      turn: "1",
+      reportingDriverNumber: 66,
+      reportingDriverName: "Gaston Zamora",
+      reportedDriverNumber: 4,
+      reportedDriverName: "Carlos Tapia",
+      description: "Tried to slot in behind the BMW and hit your front bumper.",
+    };
+    const matchingStaffTicket: AIReportInput = {
+      ...TICKET,
+      reportId: "ticket-car-4",
+      raceNumber: 1,
+      lap: "1",
+      turn: "1",
+      isStewardReported: true,
+      reportingDriverId: null,
+      reportedDriverNumber: 66,
+      reportedDriverName: "G. Zamora",
+      description: "Car 66 drives car 4 off the track through turn 1 causing a loss of 2 positions.",
+    };
+    const otherStaffTicket: AIReportInput = {
+      ...matchingStaffTicket,
+      reportId: "ticket-car-40",
+      description: "Car 66 squeezes car 40 wide through turn 1.",
+    };
+
+    const withMention = scoreSelfReportPair(selfReport, matchingStaffTicket)!;
+    const withoutMention = scoreSelfReportPair(selfReport, otherStaffTicket)!;
+    expect(withMention.score).toBe(1);
+    expect(withMention.reason).toContain("involved party in description (car #4)");
+    expect(withoutMention.score).toBe(0.9);
+    expect(withoutMention.reason).not.toContain("car #4");
+
+    const [assigned] = matchSelfReportsDeterministic([selfReport], [otherStaffTicket, matchingStaffTicket]);
+    expect(assigned).toMatchObject({
+      matchedReportId: "ticket-car-4",
+      confidence: 1,
+      autoLinkEligible: true,
+    });
+  });
+
   it("assigns separate tickets for the affected drivers named in one self-report", () => {
     const second = { ...TICKET, reportId: "ticket-2", reportingDriverId: "second-affected" };
     const matches = matchSelfReportsDeterministic([{
