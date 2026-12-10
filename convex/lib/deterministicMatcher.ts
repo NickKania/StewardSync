@@ -31,6 +31,20 @@ export function normalizeDriverName(value: string | null | undefined): string {
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim() ?? "";
 }
 
+export function isInitialLastNameMatch(a: string, b: string): boolean {
+  if (!a || !b || a === b) return false;
+  const aParts = a.split(" ");
+  const bParts = b.split(" ");
+  if (aParts.length < 2 || bParts.length < 2) return false;
+  const aFirst = aParts[0];
+  const bFirst = bParts[0];
+  const aLast = aParts[aParts.length - 1];
+  const bLast = bParts[bParts.length - 1];
+  return aLast.length >= 3 && aLast === bLast &&
+    aFirst[0] === bFirst[0] &&
+    (aFirst.length === 1 || bFirst.length === 1);
+}
+
 function identityMatch(a: DriverIdentity, b: DriverIdentity): { strength: number; reason: string } {
   if ((a.driverId && b.driverId && a.driverId !== b.driverId) ||
       (a.discordId && b.discordId && a.discordId !== b.discordId)) {
@@ -45,6 +59,7 @@ function identityMatch(a: DriverIdentity, b: DriverIdentity): { strength: number
   const name = normalizeDriverName(a.name);
   const otherName = normalizeDriverName(b.name);
   if (name && name === otherName) return { strength: 1, reason: "name" };
+  if (isInitialLastNameMatch(name, otherName)) return { strength: 0.9, reason: "name" };
   if (name.length >= 5 && otherName.length >= 5 &&
       (oneEditApart(name, otherName) || name.replace(/ /g, "") === otherName.replace(/ /g, ""))) {
     return { strength: 0.85, reason: "similar name" };

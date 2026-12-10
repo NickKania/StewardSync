@@ -90,6 +90,21 @@ export class SelfReportAutoDetectPanelComponent {
     this.clearScanResult();
   }
 
+  updatePastedText(value: string): void {
+    this.pastedText.set(value);
+    if (this.mode() === "paste") this.clearScanResult();
+  }
+
+  updateAuthorId(value: string): void {
+    this.authorId.set(value);
+    if (this.mode() === "paste") this.clearScanResult();
+  }
+
+  updateMessageUrl(value: string): void {
+    this.messageUrl.set(value);
+    if (this.mode() === "paste") this.clearScanResult();
+  }
+
   hasSafeDiscordUrl(url: string | undefined): boolean {
     return !!url && !!getDiscordMessageId(url);
   }
@@ -129,7 +144,7 @@ export class SelfReportAutoDetectPanelComponent {
             candidateId: candidate.candidateId,
             confidence: candidate.match.confidence,
             reason: candidate.match.matchReason,
-            snippet: candidate.parsed.description,
+            snippet: candidate.displayDescription ?? candidate.parsed.description,
           });
           this.updateLinked(candidate.candidateId, true);
           linked++;

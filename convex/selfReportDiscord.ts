@@ -117,7 +117,18 @@ export const fetchMessagesInDateRange = internalAction({
           timestamp: Date.parse(message.timestamp),
           url: `https://discord.com/channels/${guildId ?? "@me"}/${channelId}/${message.id}`,
         };
-        if (!isSelfReportFormat(message.content)) return base;
+        if (!isSelfReportFormat(message.content)) {
+          return {
+            ...base,
+            ...(message.mentions.length ? {
+              mentions: message.mentions.map((user) => ({
+                id: user.id,
+                username: user.username,
+                ...(user.global_name ? { globalName: user.global_name } : {}),
+              })),
+            } : {}),
+          };
+        }
         return {
           ...base,
           authorDisplayName: await getDisplayName(message.author, message.member),

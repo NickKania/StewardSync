@@ -30,18 +30,18 @@
         <label class="sm:col-span-2">
           <span class="label">Discord self-report text</span>
           <textarea class="input min-h-32 font-mono text-sm" rows="6" [disabled]="!!busy()"
-                    [ngModel]="pastedText()" (ngModelChange)="pastedText.set($event)"
+                    [ngModel]="pastedText()" (ngModelChange)="updatePastedText($event)"
                     placeholder="Your Name &amp; Car Number: …"></textarea>
         </label>
         <label>
           <span class="label">Discord author ID (optional)</span>
           <input class="input" [attr.inputmode]="localTestMode() ? null : 'numeric'" [disabled]="!!busy()"
-                 [ngModel]="authorId()" (ngModelChange)="authorId.set($event)" />
+                 [ngModel]="authorId()" (ngModelChange)="updateAuthorId($event)" />
         </label>
         <label>
           <span class="label">Discord message link (optional)</span>
           <input class="input" type="url" [disabled]="!!busy()"
-                 [ngModel]="messageUrl()" (ngModelChange)="messageUrl.set($event)" />
+                 [ngModel]="messageUrl()" (ngModelChange)="updateMessageUrl($event)" />
         </label>
       </div>
     }
@@ -159,10 +159,10 @@
                   }
                 </div>
               }
-              @if (candidate.parsed.description) {
+              @if (candidate.displayDescription || candidate.parsed.description) {
                 <details class="text-sm text-gray-600 dark:text-gray-400">
                   <summary class="cursor-pointer">Incident description</summary>
-                  <p class="mt-1 whitespace-pre-wrap break-words">{{ candidate.parsed.description }}</p>
+                  <p class="mt-1 whitespace-pre-wrap break-words">{{ candidate.displayDescription || candidate.parsed.description }}</p>
                 </details>
               }
               @if (candidate.warnings.length) {

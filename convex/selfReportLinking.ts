@@ -9,6 +9,7 @@ import { getDiscordMessageId, isDiscordAuthorId } from "./lib/discordMessage";
 import { requireCorrectionActor } from "./lib/discordAuth";
 import { UserFacingError } from "./lib/errors";
 import { matchTrack, type EventWithRaces } from "./lib/raceMatcher";
+import { checkUserDriverConflict } from "./lib/reports";
 import { analyzeMessages, type EventMatchContext, type EventReport, type FetchedChannelBatch, type LinkingResult, type SelfReportLinkCandidate } from "./lib/selfReportAnalysis";
 import { clearSelfReportEvidence, hasLinkedSelfReport, selfReportLinkChanges } from "./lib/selfReportEvidence";
 import { getSelfReportDateRange } from "./lib/selfReportWindow";
@@ -206,6 +207,10 @@ export const linkSelfReportVerified = internalMutation({
     if (report.isFinalized || report.status === "finalized" || report.status === "rejected") {
       throw new UserFacingError("Only open reports can be linked");
     }
+    const conflict = await checkUserDriverConflict(ctx, args.currentUserId, report);
+    if (conflict.hasConflict && !(report.isStewardReported && conflict.conflictType === "reporting_user")) {
+      throw new UserFacingError("You cannot link a self-report to a ticket you are involved in");
+    }
     if (report.reportedDriverId !== args.expectedReportedDriverId ||
         report.eventId !== args.expectedEventId || report.raceId !== args.expectedRaceId) {
       throw new UserFacingError("The ticket incident changed. Scan again before linking.");
@@ -264,6 +269,10 @@ export const unlinkSelfReportVerified = internalMutation({
     if (!report) throw new UserFacingError("Report not found");
     await assertCorrectionActorAndTarget(ctx, args.currentUserId, args.testSessionToken, report);
     if (report.isFinalized || report.status === "finalized") throw new UserFacingError("Finalized reports cannot be unlinked");
+    const conflict = await checkUserDriverConflict(ctx, args.currentUserId, report);
+    if (conflict.hasConflict && !(report.isStewardReported && conflict.conflictType === "reporting_user")) {
+      throw new UserFacingError("You cannot unlink a self-report from a ticket you are involved in");
+    }
     if (!hasLinkedSelfReport(report)) return { reportId: report._id };
 
     const updates = { ...clearSelfReportEvidence(report), updatedAt: Date.now() };
@@ -327,7 +336,7 @@ async function processMessages(
         expectedEventId: candidate.ticket.expectedEventId,
         expectedRaceId: candidate.ticket.expectedRaceId,
         candidateId: candidate.candidateId, confidence: candidate.match.confidence, reason: candidate.match.matchReason,
-        snippet: candidate.parsed.description,
+        snippet: candidate.displayDescription ?? candidate.parsed.description,
       });
       candidate.linked = true;
       result.linked.push({ messageId: candidate.messageId, reportId });

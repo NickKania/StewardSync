@@ -152,4 +152,20 @@ describe("Discord self-report parsing", () => {
       }],
     });
   });
+
+  it("extracts car numbers prefixed with Car / No. without leaving the keyword in the driver name", () => {
+    const result = parseSelfReportMessage(incident({
+      author: "Devin Anthony Car 664",
+      other: "Gaston Zamora No. 66, Carlos Tapia Car #4",
+    }));
+    expect(result.data).toMatchObject({
+      reportingDriverName: "Devin Anthony",
+      reportingCarNumber: 664,
+      otherDrivers: [
+        { name: "Gaston Zamora", carNumber: 66 },
+        { name: "Carlos Tapia", carNumber: 4 },
+      ],
+      reportedCarNumbers: [66, 4],
+    });
+  });
 });

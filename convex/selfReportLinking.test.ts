@@ -212,6 +212,37 @@ it.each([
   expect(history).toEqual([]);
 });
 
+it("rejects linking and unlinking when the acting steward is involved in the ticket, unless merely filing a staff ticket", async () => {
+  const { ctx, docs } = fixture();
+  const db = ctx as unknown as MutationCtx;
+  docs["report"].reportingUserId = "staff";
+  await expect(linkSelfReportVerified._handler(db, linkArgs)).rejects.toThrow("involved in");
+
+  docs["report"].isStewardReported = true;
+  await linkSelfReportVerified._handler(db, linkArgs);
+  expect(docs["report"].selfReportMessageId).toBe(linkArgs.messageId);
+  await unlinkSelfReportVerified._handler(db, staffArgs);
+  expect(docs["report"].selfReportMessageId).toBeUndefined();
+
+  docs["report"].reportingUserId = "other-user";
+  docs["report"].isStewardReported = false;
+  const conflictCtx = {
+    db: {
+      ...ctx.db,
+      query: (table: string) => ({
+        withIndex: () => ({
+          collect: async () => (table === "drivers" ? [{ _id: "driver", userId: "staff", driverName: "Staff Driver" }] : []),
+          first: async () => null,
+          unique: async () => null,
+        }),
+      }),
+    },
+  } as unknown as MutationCtx;
+  await expect(linkSelfReportVerified._handler(conflictCtx, linkArgs)).rejects.toThrow("involved in");
+  docs["report"].selfReportMessageId = "existing";
+  await expect(unlinkSelfReportVerified._handler(conflictCtx, staffArgs)).rejects.toThrow("involved in");
+});
+
 it("anchors historical Discord pagination and reports the presence of a skipped message", async () => {
   const keys = ["DISCORD_SELF_REPORT_CHANNEL_ID", "DISCORD_BOT_TOKEN", "STEWARDSYNC_TEST_MODE"];
   const previous = keys.map((key) => process.env[key]);
