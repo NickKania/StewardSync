@@ -8,6 +8,7 @@ import {
 } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
+import { RouterLink } from "@angular/router";
 import { ConvexService } from "@core/services/convex.service";
 import { AuthService } from "@core/services/auth.service";
 import { CardComponent } from "@shared/components/card/card.component";
@@ -17,6 +18,7 @@ import { LoadingComponent } from "@shared/components/loading/loading.component";
 import type { MultiSelectOption } from "@shared/components/multi-select/multi-select.component";
 import {
   Series,
+  SeriesManagementRow,
   Penalty,
   SeriesPenalty,
   SeriesPenaltyThreshold,
@@ -34,6 +36,16 @@ import { CopySeriesModalComponent } from "./copy-series-modal.component";
 import { ScheduledImportSectionComponent } from "./scheduled-import-section.component";
 import type { PenaltyForm, PenaltyThresholdForm, SeriesForm, SeriesPenaltyForm } from "./series-management.models";
 import { DAYS_OF_WEEK, formatDaysOfWeek, formatSeriesDateRange } from "./scheduled-import.utils";
+import {
+  formatEventShortDate,
+  formatSeriesDateSpan,
+  formatDriverCountLabel,
+  formatEventCountLabel,
+  getSeriesPenaltiesRoute,
+  getSeriesStatisticsLink,
+  getSeriesDriversLink,
+  getSeriesEventsLink,
+} from "./series-management.utils";
 
 @Component({
   selector: "app-series-management",
@@ -41,6 +53,7 @@ import { DAYS_OF_WEEK, formatDaysOfWeek, formatSeriesDateRange } from "./schedul
   imports: [
     CommonModule,
     FormsModule,
+    RouterLink,
     CardComponent,
     ButtonComponent,
     BadgeComponent,
@@ -57,7 +70,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   private convex = inject(ConvexService);
   private authService = inject(AuthService);
 
-  series = signal<Series[]>([]);
+  series = signal<SeriesManagementRow[]>([]);
   penalties = signal<Penalty[]>([]);
   seriesPenalties = signal<SeriesPenalty[]>([]);
   availableDriverClasses = signal<DriverClass[]>([]);
@@ -123,7 +136,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
 
   // Driver classes by series for main page display
   driverClassesBySeries = signal<Map<Id<"series">, any[]>>(new Map());
-  private driverClassesSubscriptions: Map<Id<"series">, () => void> = new Map();
+  private readonly seriesSubscriptions = new Map<Id<"series">, () => void>();
 
   thresholds: PenaltyThresholdForm[] = [];
 
@@ -136,7 +149,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   );
 
   copySourceSeriesOptions = computed(() =>
-    this.series().filter((series) => series._id !== this.copyTargetSeries?._id),
+    this.series().filter((series) => series._id !== this.copyTargetSeries()?._id),
   );
 
   timezoneDisplay = computed(() => {
@@ -154,7 +167,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   copyLoading = signal(false);
   copyPreview = signal<SeriesCopyPreview | null>(null);
   copyResult = signal<SeriesCopyResult | null>(null);
-  copyTargetSeries: Series | null = null;
+  readonly copyTargetSeries = signal<Series | null>(null);
   copySourceSeriesId: Id<"series"> | "" = "";
 
   scheduledImportStatuses = signal<Map<Id<"series">, ScheduledImportStatus>>(new Map());
@@ -168,6 +181,15 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
 
   readonly DAYS_OF_WEEK = DAYS_OF_WEEK;
 
+  readonly formatEventShortDate = formatEventShortDate;
+  readonly formatSeriesDateSpan = formatSeriesDateSpan;
+  readonly formatDriverCountLabel = formatDriverCountLabel;
+  readonly formatEventCountLabel = formatEventCountLabel;
+  readonly getSeriesPenaltiesRoute = getSeriesPenaltiesRoute;
+  readonly getSeriesStatisticsLink = getSeriesStatisticsLink;
+  readonly getSeriesDriversLink = getSeriesDriversLink;
+  readonly getSeriesEventsLink = getSeriesEventsLink;
+
   ngOnInit(): void {
     this.loadSeries();
     this.loadPenalties();
@@ -176,38 +198,64 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.unsubscribes.forEach((unsub) => unsub());
+    this.seriesSubscriptions.forEach((unsubscribe) => unsubscribe());
+    this.seriesSubscriptions.clear();
   }
 
   private loadSeries(): void {
     const seriesQuery = this.convex.createReactiveQuery(
-      this.convex.api.series.list,
+      this.convex.api.series.listForManagement,
       {},
       (data) => {
         this.series.set(data);
         this.loading.set(false);
 
-        data.forEach((s: Series) => {
-          this.subscribeToDriverClassesForSeries(s._id);
-          this.subscribeToScheduledImportStatus(s._id);
-        });
+        const currentIds = new Set(data.map((series) => series._id));
+        for (const [id, unsubscribe] of this.seriesSubscriptions) {
+          if (!currentIds.has(id)) {
+            unsubscribe();
+            this.seriesSubscriptions.delete(id);
+            this.driverClassesBySeries.update((classes) => {
+              const next = new Map(classes);
+              next.delete(id);
+              return next;
+            });
+            this.scheduledImportStatuses.update((statuses) => {
+              const next = new Map(statuses);
+              next.delete(id);
+              return next;
+            });
+            if (this.isSeriesExpanded(id)) this.toggleSeriesExpanded(id);
+          }
+        }
+        for (const id of currentIds) {
+          if (this.seriesSubscriptions.has(id)) continue;
+          const stopClasses = this.subscribeToDriverClassesForSeries(id);
+          const stopSchedule = this.subscribeToScheduledImportStatus(id);
+          this.seriesSubscriptions.set(id, () => {
+            stopClasses();
+            stopSchedule();
+          });
+        }
       }
     );
     this.unsubscribes.push(seriesQuery.unsubscribe);
   }
 
-  private subscribeToScheduledImportStatus(seriesId: Id<"series">): void {
+  private subscribeToScheduledImportStatus(seriesId: Id<"series">): () => void {
     const query = this.convex.createReactiveQuery(
-      (this.convex.api as any).scheduledImports.getScheduleStatus,
+      this.convex.api.scheduledImports.getScheduleStatus,
       { seriesId },
       (data) => {
         this.scheduledImportStatuses.update((map) => {
           const newMap = new Map(map);
-          newMap.set(seriesId, data);
+          if (data) newMap.set(seriesId, data);
+          else newMap.delete(seriesId);
           return newMap;
         });
       }
     );
-    this.unsubscribes.push(query.unsubscribe);
+    return query.unsubscribe;
   }
 
   private loadPenalties(): void {
@@ -665,7 +713,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   }
 
   openCopySeriesModal(targetSeries: Series): void {
-    this.copyTargetSeries = targetSeries;
+    this.copyTargetSeries.set(targetSeries);
     this.copySourceSeriesId = "";
     this.copyPreview.set(null);
     this.copyResult.set(null);
@@ -674,7 +722,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
 
   closeCopySeriesModal(): void {
     this.showCopySeriesModal = false;
-    this.copyTargetSeries = null;
+    this.copyTargetSeries.set(null);
     this.copySourceSeriesId = "";
     this.copyPreview.set(null);
     this.copyResult.set(null);
@@ -682,7 +730,8 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   }
 
   async previewCopySeries(): Promise<void> {
-    if (!this.copyTargetSeries || !this.copySourceSeriesId) return;
+    const target = this.copyTargetSeries();
+    if (!target || !this.copySourceSeriesId) return;
 
     this.copyLoading.set(true);
     this.copyResult.set(null);
@@ -693,7 +742,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
         {
           currentUserId: this.authService.requireUserId(),
           sourceSeriesId: this.copySourceSeriesId,
-          targetSeriesId: this.copyTargetSeries._id,
+          targetSeriesId: target._id,
         },
       );
       this.copyPreview.set(preview);
@@ -705,7 +754,8 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   }
 
   async executeCopySeries(): Promise<void> {
-    if (!this.copyTargetSeries || !this.copySourceSeriesId || !this.copyPreview()) {
+    const target = this.copyTargetSeries();
+    if (!target || !this.copySourceSeriesId || !this.copyPreview()) {
       return;
     }
 
@@ -717,7 +767,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
         {
           currentUserId: this.authService.requireUserId(),
           sourceSeriesId: this.copySourceSeriesId,
-          targetSeriesId: this.copyTargetSeries._id,
+          targetSeriesId: target._id,
         },
       );
       this.copyResult.set(result);
@@ -924,15 +974,10 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   }
 
   getDriverClassesBySeries(seriesId: Id<"series">): any[] {
-    // Return cached driver classes for display in series card
     return this.driverClassesBySeries().get(seriesId) || [];
   }
 
-  private subscribeToDriverClassesForSeries(seriesId: Id<"series">): void {
-    if (this.driverClassesSubscriptions.has(seriesId)) {
-      return;
-    }
-
+  private subscribeToDriverClassesForSeries(seriesId: Id<"series">): () => void {
     const query = this.convex.createReactiveQuery(
       this.convex.api.driverClasses.getDriverClassesWithUsage,
       { seriesId },
@@ -945,12 +990,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       }
     );
 
-    this.driverClassesSubscriptions.set(seriesId, () => {
-      query.unsubscribe();
-    });
-    this.unsubscribes.push(() => {
-      query.unsubscribe();
-    });
+    return query.unsubscribe;
   }
 
   editDriverClass(driverClass: any): void {

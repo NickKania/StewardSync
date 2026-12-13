@@ -351,6 +351,13 @@ export const routes: Routes = [
           ),
       },
       {
+        path: "series/:seriesId/penalties",
+        loadComponent: () =>
+          import("@features/admin/series-penalties/series-penalties-page.component").then(
+            (m) => m.SeriesPenaltiesPageComponent,
+          ),
+      },
+      {
         path: "series",
         loadComponent: () =>
           import("@features/admin/series-management/series-management.component").then(
