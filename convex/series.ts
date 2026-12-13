@@ -2,10 +2,35 @@ import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
 import { UserFacingError } from "./lib/errors";
 import { getCurrentUserRole, hasMinimumRole, requireRole } from "./lib/auth";
+import { buildSeriesManagementRow } from "./lib/seriesManagement";
 
 export const list = query({
   handler: async (ctx) => {
     return await ctx.db.query("series").order("desc").collect();
+  },
+});
+
+export const listForManagement = query({
+  args: {},
+  handler: async (ctx) => {
+    const series = await ctx.db.query("series").order("desc").collect();
+    const now = Date.now();
+
+    return Promise.all(
+      series.map(async (s) => {
+        const [events, drivers] = await Promise.all([
+          ctx.db
+            .query("events")
+            .withIndex("by_series", (q) => q.eq("seriesId", s._id))
+            .collect(),
+          ctx.db
+            .query("drivers")
+            .withIndex("by_championship", (q) => q.eq("championshipId", s._id))
+            .collect(),
+        ]);
+        return buildSeriesManagementRow(s, events, drivers, now);
+      }),
+    );
   },
 });
 

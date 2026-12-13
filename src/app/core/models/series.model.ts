@@ -19,6 +19,22 @@ export interface Series {
   createdAt: number;
 }
 
+export interface SeriesManagementNextEvent {
+  _id: Id<'events'>;
+  eventNumber: number;
+  trackName: string;
+  eventDate: number;
+}
+
+export interface SeriesManagementRow extends Series {
+  startDate: number | null;
+  endDate: number | null;
+  eventCount: number;
+  nextEvent: SeriesManagementNextEvent | null;
+  signedUpDriverCount: number;
+  totalDriverCount: number;
+}
+
 export interface ScheduledImportStatus {
   isScheduledImportActive: boolean;
   scheduledImportTime?: string;

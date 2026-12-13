@@ -733,7 +733,7 @@ export const getDashboardPenaltyGroups = query({
           getSeriesPenalty(dsp.seriesPenaltyId),
           getThreshold(dsp.seriesPenaltyThresholdId),
         ]);
-        if (series?.isActive === false) {
+        if (!args.seriesId && series?.isActive === false) {
           return null;
         }
 
