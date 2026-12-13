@@ -25,6 +25,7 @@ import type * as lib_audit from "../lib/audit.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_deterministicMatcher from "../lib/deterministicMatcher.js";
 import type * as lib_discordAuth from "../lib/discordAuth.js";
+import type * as lib_userSessions from "../lib/userSessions.js";
 import type * as lib_discordMessage from "../lib/discordMessage.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_formatting from "../lib/formatting.js";
@@ -89,6 +90,7 @@ declare const fullApi: ApiFromModules<{
   "lib/auth": typeof lib_auth;
   "lib/deterministicMatcher": typeof lib_deterministicMatcher;
   "lib/discordAuth": typeof lib_discordAuth;
+  "lib/userSessions": typeof lib_userSessions;
   "lib/discordMessage": typeof lib_discordMessage;
   "lib/errors": typeof lib_errors;
   "lib/formatting": typeof lib_formatting;

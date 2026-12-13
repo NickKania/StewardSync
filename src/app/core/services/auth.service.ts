@@ -11,6 +11,8 @@ import {
   normalizeDeploymentScope,
   readDiscordAccessToken,
   storeDiscordSession,
+  readUserSession,
+  storeUserSession,
 } from '@core/utils/discord-session';
 
 const STORAGE_KEY = "steward_sync_user";
@@ -40,13 +42,6 @@ interface DiscordTokenResponse {
   expires_in: number;
   token_type?: string;
   scope?: string;
-}
-
-interface DiscordProfile {
-  id: string;
-  username: string;
-  global_name?: string | null;
-  avatar?: string | null;
 }
 
 @Injectable({
@@ -127,47 +122,83 @@ export class AuthService {
   private async restoreSession(): Promise<void> {
     const scopedKey = this.userStorageKey();
     const sessionKey = this.discordSessionKey();
-    const selectedUserId = () => localStorage.getItem(scopedKey) ?? (
+    const testId = sessionStorage.getItem(scopedKey);
+    const selectedUserId = () => sessionStorage.getItem(scopedKey) ?? localStorage.getItem(scopedKey) ?? (
       scopedKey !== STORAGE_KEY && !localStorage.getItem(`${scopedKey}:signed-out`)
         ? localStorage.getItem(STORAGE_KEY)
         : null
     );
     const epoch = this._authEpoch;
     const storedUserId = selectedUserId();
-    const fromLegacyKey = storedUserId !== null && !localStorage.getItem(scopedKey);
-    if (!storedUserId) sessionStorage.removeItem(sessionKey);
+    if (!storedUserId) {
+      sessionStorage.removeItem(sessionKey);
+      localStorage.removeItem(sessionKey);
+      return;
+    }
 
-    if (storedUserId) {
-      try {
-        const user = await this.convex.query(
-          this.convex.api.auth.getCurrentUser,
-          { userId: storedUserId as Id<"users"> },
-        );
+    const raw = testId ? null : localStorage.getItem(sessionKey);
+    const sameIdentity = () => epoch === this._authEpoch && selectedUserId() === storedUserId;
+    const credentialChanged = () => !testId && localStorage.getItem(sessionKey) !== raw;
+    const sessionToken = readUserSession(raw, storedUserId);
+    const user = raw === null
+      ? await this.convex.query(this.convex.api.auth.getCurrentUser, { userId: storedUserId as Id<"users"> })
+      : sessionToken && await this.convex.query(this.convex.api.auth.getSessionUser, { sessionToken });
+    if (!sameIdentity()) return;
+    // Another tab may have completed migration while this lookup was in flight.
+    if (credentialChanged()) return this.restoreSession();
+    if (!user || user._id !== storedUserId) {
+      sessionStorage.removeItem(sessionKey);
+      if (testId) sessionStorage.removeItem(scopedKey);
+      else if (localStorage.getItem(scopedKey) || raw !== null) {
+        localStorage.removeItem(sessionKey);
+        localStorage.removeItem(scopedKey);
+        localStorage.setItem(`${scopedKey}:signed-out`, "true");
+      }
+      return;
+    }
 
-        if (epoch !== this._authEpoch || selectedUserId() !== storedUserId) return;
-
-        if (user) {
-          this._authEpoch += 1;
-          this._user.set(user as User);
-          this._userId.set(storedUserId as Id<"users">);
-          if (fromLegacyKey) {
-            localStorage.setItem(scopedKey, storedUserId);
-            if (localStorage.getItem(STORAGE_KEY) === storedUserId) localStorage.removeItem(STORAGE_KEY);
+    if (!testId) {
+      if (!localStorage.getItem(scopedKey)) {
+        localStorage.setItem(scopedKey, storedUserId);
+        if (localStorage.getItem(STORAGE_KEY) === storedUserId) localStorage.removeItem(STORAGE_KEY);
+      }
+      migrateLegacyDiscordSession(sessionStorage, storedUserId, sessionKey);
+      const legacy = readDiscordAccessToken(sessionStorage, storedUserId, Date.now(), sessionKey);
+      if (legacy?.startsWith("test-mode-session:") && !sessionToken) {
+        // Older test-mode clients stored the fixture ID in shared storage.
+        sessionStorage.setItem(scopedKey, storedUserId);
+        localStorage.removeItem(scopedKey);
+      } else {
+        sessionStorage.removeItem(sessionKey);
+        if (legacy && !sessionToken) {
+          // Never copy an OAuth bearer into shared storage, even during migration.
+          const session = await this.createSession(legacy).catch(() => null);
+          if (session && (!sameIdentity() || credentialChanged() || session.userId !== storedUserId)) {
+            this.revoke(session.sessionToken);
           }
-          // A different tab may have migrated the shared user ID before this tab restores its credential.
-          migrateLegacyDiscordSession(sessionStorage, storedUserId, sessionKey);
-        } else {
-          this._authEpoch += 1;
-          sessionStorage.removeItem(sessionKey);
-          if (!fromLegacyKey) {
-            localStorage.removeItem(scopedKey);
-          }
+          if (!sameIdentity()) return;
+          if (credentialChanged()) return this.restoreSession();
+          if (session?.userId === storedUserId) storeUserSession(localStorage, sessionKey, session);
         }
-      } catch (error) {
-        console.error("Failed to restore session:", error);
-        throw error;
       }
     }
+    this._authEpoch += 1;
+    this._user.set(user as User);
+    this._userId.set(user._id);
+  }
+
+  private async createSession(discordAccessToken: string) {
+    return this.withTimeout(
+      this.convex.action(this.convex.api.auth.createDiscordSession, { discordAccessToken }),
+      15000,
+      "Timed out verifying Discord sign-in. Please try again.",
+    );
+  }
+
+  private revoke(sessionToken: string): void {
+    void this.convex.mutation(this.convex.api.auth.revokeSession, { sessionToken }).catch(() => {
+      console.warn("Could not revoke StewardSync session");
+    });
   }
 
   async loginWithDiscord(): Promise<void> {
@@ -357,55 +388,23 @@ export class AuthService {
       scope: tokenData?.scope,
     });
 
-    const profile = await this.fetchDiscordProfile(tokenData.access_token);
-    this.logAuth("profile:fetch:success", {
-      discordId: profile?.id,
-      username: profile?.username,
-    });
-    const name = profile.global_name || profile.username;
-    const avatarUrl = profile.avatar
-      ? `https://cdn.discordapp.com/avatars/${profile.id}/${profile.avatar}.png`
-      : undefined;
-
-    this.logAuth("convex:getOrCreateUser:start");
-    const userId = await this.withTimeout(
-      this.convex.mutation(this.convex.api.auth.getOrCreateUser, {
-        name,
-        avatarUrl,
-        discordId: profile.id,
-        discordUsername: profile.username,
-      }),
-      15000,
-      "Timed out waiting for Convex mutation. Check Convex backend connection.",
-    );
-    this.logAuth("convex:getOrCreateUser:success", { userId });
-
-    const user = await this.convex.query(this.convex.api.auth.getCurrentUser, {
-      userId,
-    });
-
-    if (user) {
-      this._authEpoch += 1;
-      this._externalAuthEpoch += 1;
-      storeDiscordSession(
-        sessionStorage,
-        userId,
-        tokenData.access_token,
-        tokenData.expires_in,
-        Date.now(),
-        this.discordSessionKey(),
-      );
-      this._user.set(user as User);
-      this._userId.set(userId);
-      localStorage.setItem(this.userStorageKey(), userId);
-      this.bumpSessionVersion();
-      this.router.navigate(["/"]);
-      this.logAuth("loginWithDiscord:complete", { userId });
-    }
+    const session = await this.createSession(tokenData.access_token);
+    const { userId, sessionToken } = session;
+    const user = await this.convex.query(this.convex.api.auth.getSessionUser, { sessionToken });
+    if (!user || user._id !== userId) throw new Error("Unable to restore Discord sign-in");
+    this.clearPriorLogin();
+    this._authEpoch += 1;
+    this._externalAuthEpoch += 1;
+    storeUserSession(localStorage, this.discordSessionKey(), session);
+    this._user.set(user as User);
+    this._userId.set(userId);
+    localStorage.setItem(this.userStorageKey(), userId);
+    this.bumpSessionVersion();
+    this.router.navigate(["/"]);
+    this.logAuth("loginWithDiscord:complete", { userId });
   }
 
   async mockLogin(): Promise<void> {
-    sessionStorage.removeItem(this.discordSessionKey());
     // Create a demo user for development
     const userId = await this.convex.mutation(
       this.convex.api.auth.getOrCreateUser,
@@ -428,6 +427,7 @@ export class AuthService {
       throw new Error("Failed to get user after creation");
     }
 
+    this.clearPriorLogin();
     this._authEpoch += 1;
     this._externalAuthEpoch += 1;
     this._user.set(user as User);
@@ -438,7 +438,6 @@ export class AuthService {
   }
 
   async loginWithDiscordId(discordId: string): Promise<void> {
-    sessionStorage.removeItem(this.discordSessionKey());
     // Get user by Discord ID
     const user = await this.convex.query(
       this.convex.api.auth.getUserByDiscordId,
@@ -449,6 +448,7 @@ export class AuthService {
       throw new Error("User not found. Please run seedDemoUsers first.");
     }
 
+    this.clearPriorLogin();
     this._authEpoch += 1;
     this._externalAuthEpoch += 1;
     this._user.set(user as User);
@@ -478,7 +478,7 @@ export class AuthService {
       userId: this._userId(),
       userStorageKey,
       discordSessionKey,
-      storedUserId: localStorage.getItem(userStorageKey),
+      storedUserId: sessionStorage.getItem(userStorageKey),
       discordSession: sessionStorage.getItem(discordSessionKey),
     };
   }
@@ -486,9 +486,9 @@ export class AuthService {
   restoreSessionSnapshot(snapshot: SessionSnapshot): void {
     this._authEpoch += 1;
     if (snapshot.storedUserId === null) {
-      localStorage.removeItem(snapshot.userStorageKey);
+      sessionStorage.removeItem(snapshot.userStorageKey);
     } else {
-      localStorage.setItem(snapshot.userStorageKey, snapshot.storedUserId);
+      sessionStorage.setItem(snapshot.userStorageKey, snapshot.storedUserId);
     }
     if (snapshot.discordSession === null) {
       sessionStorage.removeItem(snapshot.discordSessionKey);
@@ -514,7 +514,7 @@ export class AuthService {
       Date.now(),
       this.discordSessionKey(),
     );
-    localStorage.setItem(this.userStorageKey(), user._id);
+    sessionStorage.setItem(this.userStorageKey(), user._id);
     this._user.set(user);
     this._userId.set(user._id);
     if (options?.bumpVersion !== false) this.bumpSessionVersion();
@@ -524,8 +524,18 @@ export class AuthService {
     this._sessionVersion.update((version) => version + 1);
   }
 
+  private clearPriorLogin(): void {
+    sessionStorage.removeItem(this.userStorageKey());
+    this.clearDiscordSession();
+  }
+
   clearDiscordSession(): void {
-    sessionStorage.removeItem(this.discordSessionKey());
+    const key = this.discordSessionKey();
+    sessionStorage.removeItem(key);
+    if (sessionStorage.getItem(this.userStorageKey())) return;
+    const token = readUserSession(localStorage.getItem(key), localStorage.getItem(this.userStorageKey()));
+    localStorage.removeItem(key);
+    if (token) this.revoke(token);
   }
 
   clearSession(options?: { navigateToLogin?: boolean }): void {
@@ -534,21 +544,24 @@ export class AuthService {
     this.clearDiscordSession();
     this._user.set(null);
     this._userId.set(null);
-    // A legacy identity may belong to another deployment sharing this origin.
-    localStorage.setItem(`${this.userStorageKey()}:signed-out`, "true");
-    localStorage.removeItem(this.userStorageKey());
+    const key = this.userStorageKey();
+    if (sessionStorage.getItem(key)) {
+      sessionStorage.removeItem(key);
+    } else {
+      localStorage.setItem(`${key}:signed-out`, "true");
+      localStorage.removeItem(key);
+    }
     this.bumpSessionVersion();
     if (options?.navigateToLogin !== false) void this.router.navigate(["/login"]);
   }
 
   requireDiscordAccessToken(): string {
-    const accessToken = readDiscordAccessToken(
-      sessionStorage,
-      this.getUserId(),
-      Date.now(),
-      this.discordSessionKey(),
-    );
-    if (!accessToken) throw new Error("Sign in with Discord again to make corrections");
+    const key = this.discordSessionKey();
+    const userId = this.getUserId();
+    const accessToken = sessionStorage.getItem(this.userStorageKey())
+      ? readDiscordAccessToken(sessionStorage, userId, Date.now(), key)
+      : readUserSession(localStorage.getItem(key), userId);
+    if (!accessToken) throw new Error("Your verified Discord session expired. Please sign in with Discord again.");
     return accessToken;
   }
 
@@ -645,26 +658,6 @@ export class AuthService {
       throw new Error(
         `Failed to exchange code for token (status ${response.status})`,
       );
-    }
-
-    return response.json();
-  }
-
-  private async fetchDiscordProfile(accessToken: string): Promise<DiscordProfile> {
-    this.logAuth("profile:fetch:start");
-    const response = await fetch("https://discord.com/api/users/@me", {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    });
-
-    if (!response.ok) {
-      const errorBody = await response.text();
-      this.logAuth("profile:fetch:error", {
-        status: response.status,
-        body: errorBody.slice(0, 300),
-      });
-      throw new Error(`Failed to fetch Discord profile (status ${response.status})`);
     }
 
     return response.json();
