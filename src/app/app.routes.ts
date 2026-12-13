@@ -1,4 +1,4 @@
-import { DRIVER_DIRECTORY_ROLES, FINALIZATION_ROLES, REVIEW_ROLES } from "@core/models/route-roles";
+import { AGENT_CONNECTION_ROLES, DRIVER_DIRECTORY_ROLES, FINALIZATION_ROLES, REVIEW_ROLES } from "@core/models/route-roles";
 import { Routes } from "@angular/router";
 import { authGuard } from "@core/guards/auth.guard";
 import { roleGuard } from "@core/guards/role.guard";
@@ -326,6 +326,15 @@ export const routes: Routes = [
         data: { tabId: "time_penalty_summary" },
       },
     ],
+  },
+  {
+    path: "agent-connections",
+    canActivate: [authGuard, roleGuard],
+    data: { roles: AGENT_CONNECTION_ROLES },
+    loadComponent: () =>
+      import("@features/agent-connections/agent-connections.component").then(
+        (m) => m.AgentConnectionsComponent,
+      ),
   },
   {
     path: "admin",
