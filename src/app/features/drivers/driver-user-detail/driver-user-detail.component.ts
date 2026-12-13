@@ -1093,12 +1093,15 @@ export class DriverUserDetailComponent implements OnInit {
   });
 
   aggregatedStats = computed(() => {
-    const profiles = this.profile()?.profiles || [];
+    const profile = this.profile();
+    if (!profile) return null;
+    if (profile.stats) {
+      return profile.stats;
+    }
+
+    const profiles = profile.profiles || [];
     return {
-      reportsFiledCount: profiles.reduce(
-        (sum: number, p: any) => sum + (p.reportsFiledCount || 0),
-        0,
-      ),
+      reportsFiledCount: 0,
       reportsAgainstCount: profiles.reduce(
         (sum: number, p: any) => sum + (p.reportsAgainstCount || 0),
         0,

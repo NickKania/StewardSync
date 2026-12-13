@@ -51,6 +51,12 @@ const linkDriverToMatchedUser = async (
   }
 };
 
+const summarizeReportsAgainst = (reports: Doc<"reports">[]) => ({
+  reportsAgainstCount: reports.length,
+  pendingReports: reports.filter((r) => r.status === "pending").length,
+  finalizedReports: reports.filter((r) => r.status === "finalized").length,
+});
+
 const getReportsAgainstDriver = async (ctx: any, driverId: any) => {
   const reportsByAtFaultDriver = await ctx.db
     .query("reports")
@@ -392,13 +398,22 @@ export const getUserProfile = query({
     }
 
     const seriesRecency = new Map<string, number>();
+    const [drivers, reportsFiled] = await Promise.all([
+      ctx.db
+        .query("drivers")
+        .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
+        .collect(),
+      ctx.db
+        .query("reports")
+        .withIndex("by_reporting_user", (q) =>
+          q.eq("reportingUserId", args.userId),
+        )
+        .collect(),
+    ]);
+
+    const reportsAgainstById = new Map<string, Doc<"reports">>();
     const profiles = await Promise.all(
-      (
-        await ctx.db
-          .query("drivers")
-          .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
-          .collect()
-      ).map(async (driver) => {
+      drivers.map(async (driver) => {
         const [series, driverClass, reportsAgainst] = await Promise.all([
           driver.championshipId
             ? ctx.db.get(driver.championshipId)
@@ -408,6 +423,10 @@ export const getUserProfile = query({
             : Promise.resolve(null),
           getReportsAgainstDriver(ctx, driver._id),
         ]);
+
+        for (const report of reportsAgainst) {
+          reportsAgainstById.set(report._id.toString(), report);
+        }
 
         const seriesId = driver.championshipId;
         if (seriesId) {
@@ -500,11 +519,17 @@ export const getUserProfile = query({
           driverClassId: driver.driverClassId ?? null,
           driverClassName: driverClass?.displayName ?? null,
           accumulatedLicensePoints: calculatedLicensePoints,
+          ...summarizeReportsAgainst(reportsAgainst),
           note: canViewNotes ? driver.note : undefined,
           penalties: penaltyHistory,
         };
       }),
     );
+
+    const stats = {
+      reportsFiledCount: reportsFiled.length,
+      ...summarizeReportsAgainst(Array.from(reportsAgainstById.values())),
+    };
 
     return {
       user: {
@@ -514,6 +539,7 @@ export const getUserProfile = query({
         discordUsername: user.discordUsername,
         note: canViewNotes ? user.note : undefined,
       },
+      stats,
       profiles: profiles.sort((a, b) => {
         if (a.seriesLastEventDate !== b.seriesLastEventDate) {
           return b.seriesLastEventDate - a.seriesLastEventDate;
@@ -673,12 +699,7 @@ export const getDriverStats = query({
 
     return {
       reportsFiledCount: reportsFiled.length,
-      reportsAgainstCount: reportsFiledAgainst.length,
-      pendingReports: reportsFiledAgainst.filter((r) => r.status === "pending")
-        .length,
-      finalizedReports: reportsFiledAgainst.filter(
-        (r) => r.status === "finalized",
-      ).length,
+      ...summarizeReportsAgainst(reportsFiledAgainst),
       // Live calculation: stored field is initialized to 0 and can be stale.
       accumulatedLicensePoints: await calculateDriverLicensePoints(
         ctx,
