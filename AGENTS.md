@@ -5,7 +5,12 @@
 - **Use bun instead of npm for all commands**
 - **Use node 20 through node version manager by running `nvm use 20`**
 - **Do not run build commands** - I will tell you if there are build issues
-- **Do not commit screenshots or proof images** - Screenshots taken as verification evidence are for review only, never for source control. Keep them in the gitignored `screenshots/` directory (or in the thread/PR description) and never stage or commit image files from it.
+- **Do not commit screenshots or proof images** - Screenshots and videos taken as verification evidence are for review only, never for source control. Keep them in the gitignored `screenshots/` directory (or in the thread/PR description) and never stage or commit media files from it.
+- **Attaching screenshots and videos to PR descriptions via secret GitHub Gist** - When asked to add verification screenshots or smoke-test videos to a PR (without committing them to the repo):
+  1. Keep local files in the gitignored `screenshots/` directory.
+  2. For MP4 videos, generate a compact animated GIF preview (< 5 MB so GitHub renders it inline via Camo), e.g. with `ffmpeg -y -i input.mp4 -vf "fps=6,scale=960:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer" -loop 0 preview.gif`.
+  3. Create a **secret** GitHub Gist (`gh gist create <placeholder.md> -d "..."` without `--public`), clone it into a temporary directory outside this repo (`gh gist clone <gist-id> /tmp/...`), copy the PNGs, GIF preview, and MP4 into the gist clone, commit, push, and clean up the temp directory.
+  4. Embed the commit-pinned raw URLs (`https://gist.githubusercontent.com/<owner>/<gist-id>/raw/<commit-sha>/<filename>`) in the PR description (`gh pr edit <number> --body-file ...`): inline `![...](...)` for PNG screenshots and the GIF preview, plus a markdown download link to the full MP4.
 
 ---
 
