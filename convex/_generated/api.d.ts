@@ -9,6 +9,7 @@
  */
 
 import type * as actions from "../actions.js";
+import type * as agentTokens from "../agentTokens.js";
 import type * as auth from "../auth.js";
 import type * as changeHistory from "../changeHistory.js";
 import type * as cleanup from "../cleanup.js";
@@ -20,17 +21,20 @@ import type * as driverMeetingThreads from "../driverMeetingThreads.js";
 import type * as driverSeriesPenalties from "../driverSeriesPenalties.js";
 import type * as drivers from "../drivers.js";
 import type * as events from "../events.js";
+import type * as http from "../http.js";
+import type * as lib_agentTokens from "../lib/agentTokens.js";
 import type * as lib_aiMatcher from "../lib/aiMatcher.js";
 import type * as lib_audit from "../lib/audit.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_deterministicMatcher from "../lib/deterministicMatcher.js";
 import type * as lib_discordAuth from "../lib/discordAuth.js";
-import type * as lib_userSessions from "../lib/userSessions.js";
 import type * as lib_discordMessage from "../lib/discordMessage.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_formatting from "../lib/formatting.js";
 import type * as lib_licensePoints from "../lib/licensePoints.js";
 import type * as lib_maximumWeightMatching from "../lib/maximumWeightMatching.js";
+import type * as lib_mcpProtocol from "../lib/mcpProtocol.js";
+import type * as lib_mcpTools from "../lib/mcpTools.js";
 import type * as lib_penalties from "../lib/penalties.js";
 import type * as lib_queryCache from "../lib/queryCache.js";
 import type * as lib_raceMatcher from "../lib/raceMatcher.js";
@@ -41,9 +45,12 @@ import type * as lib_result from "../lib/result.js";
 import type * as lib_selfReportAnalysis from "../lib/selfReportAnalysis.js";
 import type * as lib_selfReportEvidence from "../lib/selfReportEvidence.js";
 import type * as lib_selfReportParser from "../lib/selfReportParser.js";
+import type * as lib_selfReportWindow from "../lib/selfReportWindow.js";
 import type * as lib_simgridCsv from "../lib/simgridCsv.js";
 import type * as lib_simgridRaces from "../lib/simgridRaces.js";
 import type * as lib_testMode from "../lib/testMode.js";
+import type * as lib_userSessions from "../lib/userSessions.js";
+import type * as mcpRead from "../mcpRead.js";
 import type * as migrations from "../migrations.js";
 import type * as migrations_backfillReportIds from "../migrations/backfillReportIds.js";
 import type * as penalties from "../penalties.js";
@@ -74,6 +81,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   actions: typeof actions;
+  agentTokens: typeof agentTokens;
   auth: typeof auth;
   changeHistory: typeof changeHistory;
   cleanup: typeof cleanup;
@@ -85,17 +93,20 @@ declare const fullApi: ApiFromModules<{
   driverSeriesPenalties: typeof driverSeriesPenalties;
   drivers: typeof drivers;
   events: typeof events;
+  http: typeof http;
+  "lib/agentTokens": typeof lib_agentTokens;
   "lib/aiMatcher": typeof lib_aiMatcher;
   "lib/audit": typeof lib_audit;
   "lib/auth": typeof lib_auth;
   "lib/deterministicMatcher": typeof lib_deterministicMatcher;
   "lib/discordAuth": typeof lib_discordAuth;
-  "lib/userSessions": typeof lib_userSessions;
   "lib/discordMessage": typeof lib_discordMessage;
   "lib/errors": typeof lib_errors;
   "lib/formatting": typeof lib_formatting;
   "lib/licensePoints": typeof lib_licensePoints;
   "lib/maximumWeightMatching": typeof lib_maximumWeightMatching;
+  "lib/mcpProtocol": typeof lib_mcpProtocol;
+  "lib/mcpTools": typeof lib_mcpTools;
   "lib/penalties": typeof lib_penalties;
   "lib/queryCache": typeof lib_queryCache;
   "lib/raceMatcher": typeof lib_raceMatcher;
@@ -106,9 +117,12 @@ declare const fullApi: ApiFromModules<{
   "lib/selfReportAnalysis": typeof lib_selfReportAnalysis;
   "lib/selfReportEvidence": typeof lib_selfReportEvidence;
   "lib/selfReportParser": typeof lib_selfReportParser;
+  "lib/selfReportWindow": typeof lib_selfReportWindow;
   "lib/simgridCsv": typeof lib_simgridCsv;
   "lib/simgridRaces": typeof lib_simgridRaces;
   "lib/testMode": typeof lib_testMode;
+  "lib/userSessions": typeof lib_userSessions;
+  mcpRead: typeof mcpRead;
   migrations: typeof migrations;
   "migrations/backfillReportIds": typeof migrations_backfillReportIds;
   penalties: typeof penalties;

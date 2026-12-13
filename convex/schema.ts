@@ -30,6 +30,29 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_expires_at", ["expiresAt"]),
 
+  agentTokens: defineTable({
+    name: v.string(),
+    tokenHash: v.string(),
+    tokenPrefix: v.string(),
+    createdByUserId: v.id("users"),
+    mode: v.literal("read_only"),
+    roleScope: v.union(
+      v.literal("driver"),
+      v.literal("steward"),
+      v.literal("head_steward"),
+      v.literal("event_manager"),
+      v.literal("league_manager"),
+    ),
+    scopes: v.array(v.string()),
+    expiresAt: v.optional(v.number()),
+    lastUsedAt: v.optional(v.number()),
+    revokedAt: v.optional(v.number()),
+    revokedByUserId: v.optional(v.id("users")),
+    createdAt: v.number(),
+  })
+    .index("by_token_hash", ["tokenHash"])
+    .index("by_created_by", ["createdByUserId"]),
+
   testModeSessions: defineTable({
     token: v.string(),
     userId: v.id("users"),
