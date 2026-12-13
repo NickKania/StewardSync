@@ -60,8 +60,19 @@ Use real IDs from the fixture manifests, ticket and linked rows. Reconcile this 
 | Reports | Visit `/reports`, `/reports/my`, `/reports/finalized`, `/reports/all` (manager), `/reports/new`, `/reports/:id` and `/reports/:id/edit` (league manager). Open the finalized ticket. Check the edit form indicates locked fields and leave without saving. |
 | Reviews | Visit `/reviews`, `/reviews/queue`, `/reviews/my-reviews`, `/reviews/:reportId`, `/reviews/steward-incident`, `/reviews/search`, `/reviews/finalization`, `/finalize` and `/finalize/:reportId`. Use steward identities for their own reviews and Head steward for search/finalization. Wait for search results to settle. |
 | Directory and events | As League manager, visit `/drivers`, `/drivers/:id` and `/drivers/user/:userId`. Compare the grouped counts and history with the linked series profiles. Open `/events` and `/events/:id` and confirm series, track and sessions. |
-| Statistics and admin | Follow `/statistics` to `/statistics/event-rundown`. Exercise filters there and on `/statistics/time-penalty-summary` and `/statistics/series-overview`. Visit `/admin/series` and `/admin/users` as League manager and verify the seeded series and fixture roles. |
+| Statistics and admin | Follow `/statistics` to `/statistics/event-rundown`. Exercise filters there and on `/statistics/time-penalty-summary` and `/statistics/series-overview`. Visit `/admin/series`, `/admin/series/:seriesId/penalties`, and `/admin/users` as League manager and verify the seeded series table, series penalties page, and fixture roles. |
 | Race reviews | Use Second driver's dashboard request link for `/race-reviews/request/:driverSeriesPenaltyId` and verify the driver and availability fields. Use Head steward or League manager for `/race-reviews/:id` and check the existing request, threshold and scheduling state. |
+
+## Series Management Table & Series Penalties Page
+
+Stage `race_ban_review` and a custom scenario with at least one upcoming future event (for example Round 1 in the past and Round 2 in the future) plus signed-up drivers.
+
+1. Sign in as League manager (or Event manager) and open `/admin/series`. Confirm the page renders a table (`[data-testid="series-management-table"]`) with columns **Series**, **Start / End Dates**, **Next Event**, **Signed Up Drivers**, **Links**, and **Actions**.
+2. Verify **Start / End Dates** displays each series's first-to-last event date range and event count, **Next Event** links directly to `/events/:id` for a series with an upcoming round (and shows **No upcoming events** with **View schedule** for a series whose events are in the past), and **Signed Up Drivers** displays the active driver count linking to `/drivers?series=:seriesId`.
+3. Click the **Signed Up Drivers** link and confirm `/drivers` opens filtered to that series. Return to `/admin/series`, click the **Next Event** link on the series with an upcoming round, and confirm `/events/:id` opens for that round.
+4. Return to `/admin/series` and expand a series row via its chevron toggle. Confirm the inline configuration panel opens with Penalties, Series Penalties, and Driver Classes, then collapse it.
+5. Click **Series Penalties** on the `race_ban_review` series row and confirm `/admin/series/:seriesId/penalties` opens showing Active Driver Series Penalties, Series Penalty Rules & Thresholds, and Incident Penalties, with working links back to `/admin/series`, `/statistics/series-overview?series=:seriesId`, and `/drivers?series=:seriesId`.
+6. Return to `/admin/series`, click **Statistics** on a series row, and confirm `/statistics/series-overview?series=:seriesId` opens with that series pre-selected and its license points/penalties loaded. Verify Driver cannot access `/admin/series` or `/admin/series/:seriesId/penalties`.
 
 ## Record and clean up
 

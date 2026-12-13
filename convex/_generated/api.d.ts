@@ -46,6 +46,7 @@ import type * as lib_selfReportAnalysis from "../lib/selfReportAnalysis.js";
 import type * as lib_selfReportEvidence from "../lib/selfReportEvidence.js";
 import type * as lib_selfReportParser from "../lib/selfReportParser.js";
 import type * as lib_selfReportWindow from "../lib/selfReportWindow.js";
+import type * as lib_seriesManagement from "../lib/seriesManagement.js";
 import type * as lib_simgridCsv from "../lib/simgridCsv.js";
 import type * as lib_simgridRaces from "../lib/simgridRaces.js";
 import type * as lib_testMode from "../lib/testMode.js";
@@ -118,6 +119,7 @@ declare const fullApi: ApiFromModules<{
   "lib/selfReportEvidence": typeof lib_selfReportEvidence;
   "lib/selfReportParser": typeof lib_selfReportParser;
   "lib/selfReportWindow": typeof lib_selfReportWindow;
+  "lib/seriesManagement": typeof lib_seriesManagement;
   "lib/simgridCsv": typeof lib_simgridCsv;
   "lib/simgridRaces": typeof lib_simgridRaces;
   "lib/testMode": typeof lib_testMode;
