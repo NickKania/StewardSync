@@ -15,7 +15,7 @@ import { appRuntimeConfig } from "@core/config/runtime-config";
 import type { RoleName } from "@core/models";
 import { AuthService, getUserStorageKey } from "@core/services/auth.service";
 import { ConvexService } from "@core/services/convex.service";
-import { DISCORD_SESSION_KEY, getDiscordSessionKey, storeDiscordSession } from "@core/utils/discord-session";
+import { DISCORD_SESSION_KEY, getDiscordSessionKey, storeDiscordSession, storeUserSession } from "@core/utils/discord-session";
 import { routes } from "../../app.routes";
 import { resolveAuthorizedDestination } from "./route-access";
 import { provideLocalTestMode } from "./test-mode.entry.local";
@@ -117,7 +117,11 @@ async function setup(options?: {
   beforeUserLookup?: () => Promise<void>;
 }) {
   const events: Lifecycle[] = [];
+  const action = mock(async () => ({
+    sessionToken: "ss_sess_verified", userId: manager._id, expiresAt: Date.now() + 900_000,
+  }));
   const query = mock(async (ref: FunctionReference<"query">, args: { userId?: string }) => {
+    if (getFunctionName(ref) === "auth:getSessionUser") return manager;
     if (getFunctionName(ref) === "auth:getCurrentUser") {
       if (options?.beforeUserLookup) await options.beforeUserLookup();
       return users.find(({ _id }) => _id === args.userId) ?? null;
@@ -149,7 +153,7 @@ async function setup(options?: {
       ...provideLocationMocks(),
       provideRouter(probeRoutes(routes, options?.canLeaveAdmin)),
       { provide: RendererFactory2, useValue: { createRenderer: () => renderer } },
-      { provide: ConvexService, useValue: { api, query, mutation } },
+      { provide: ConvexService, useValue: { api, query, mutation, action } },
       { provide: LIFECYCLE, useValue: events },
       ...(options?.bootstrapBridge ? provideLocalTestMode() : [TestModeService]),
     ],
@@ -172,14 +176,14 @@ async function setup(options?: {
     app.tick();
   }
 
-  return { app, auth, router, service, events, query, mutation, startAs,
+  return { app, auth, router, service, events, query, mutation, action, startAs,
     setResetResult: (result: Partial<TestModeResetResult>) => { resetResult = { ...resetResult, ...result }; },
   };
 }
 
 function expectIdentity(auth: AuthService, identity: TestModeLoginResult["user"]): void {
   expect(auth.user()).toEqual(identity);
-  expect(localStorage.getItem(userStorageKey())).toBe(identity._id);
+  expect(sessionStorage.getItem(userStorageKey())).toBe(identity._id);
   expect(auth.requireDiscordAccessToken()).toBe(`token-${identity.name}`);
 }
 
@@ -264,6 +268,56 @@ describe("local test mode backend access", () => {
   });
 });
 
+describe("verified StewardSync sessions", () => {
+  const sessionToken = "ss_sess_verified";
+  function persist(expiresAt = Date.now() + 900_000) {
+    localStorage.setItem(userStorageKey(), manager._id);
+    storeUserSession(localStorage, discordSessionKey(), { userId: manager._id, sessionToken, expiresAt });
+  }
+
+  test("validates shared storage without a tab credential and revokes on logout", async () => {
+    persist();
+    const first = await setup();
+    await first.auth.whenInitialized();
+    const second = await setup();
+    await second.auth.whenInitialized();
+    expect(second.query).toHaveBeenCalledWith(api.auth.getSessionUser, { sessionToken });
+    expect(second.auth.requireDiscordAccessToken()).toBe(sessionToken);
+    second.auth.logout();
+    expect(second.mutation).toHaveBeenCalledWith(api.auth.revokeSession, { sessionToken });
+    expect(localStorage.getItem(discordSessionKey())).toBeNull();
+    expect(() => first.auth.requireDiscordAccessToken()).toThrow("verified Discord session expired");
+  });
+
+  test.each(["expired", "revoked", "mismatched"])("rejects a %s session without ID fallback", async state => {
+    persist(state === "expired" ? Date.now() - 1 : undefined);
+    const { auth, query } = await setup();
+    query.mockResolvedValueOnce(state === "mismatched" ? driver : null);
+    await auth.whenInitialized();
+    expect(auth.user()).toBeNull();
+    expect(localStorage.getItem(userStorageKey())).toBeNull();
+    expect(localStorage.getItem(discordSessionKey())).toBeNull();
+  });
+
+  test("test login, rollback and logout leave the real deployment session intact", async () => {
+    persist();
+    const { auth, mutation } = await setup();
+    await auth.whenInitialized();
+    const snapshot = auth.captureSessionSnapshot();
+    auth.setTestSession(driver, "token-driver", 900);
+    expectIdentity(auth, driver);
+    expect(localStorage.getItem(userStorageKey())).toBe(manager._id);
+    auth.restoreSessionSnapshot(snapshot);
+    expect(auth.requireDiscordAccessToken()).toBe(sessionToken);
+    auth.setTestSession(driver, "token-driver", 900);
+    auth.logout();
+    expect(mutation).not.toHaveBeenCalled();
+    const reload = await setup();
+    await reload.auth.whenInitialized();
+    expect(reload.auth.requireDiscordAccessToken()).toBe(sessionToken);
+  });
+});
+
 describe("local test mode session lifecycle", () => {
   test("waits for persisted auth initialization before authenticating", async () => {
     const { service, query, mutation, auth } = await setup();
@@ -296,7 +350,7 @@ describe("local test mode session lifecycle", () => {
     sessionStorage.setItem(discordSessionKey(), expiredCredential);
     expect(() => reload.auth.requireDiscordAccessToken()).toThrow();
     expect(reload.auth.user()).toEqual(driver);
-    expect(localStorage.getItem(userStorageKey())).toBe(driver._id);
+    expect(sessionStorage.getItem(userStorageKey())).toBe(driver._id);
   });
 
   test("namespaces stored sessions by deployment so switching between ordinary and test-mode apps preserves both identities", async () => {
@@ -328,7 +382,7 @@ describe("local test mode session lifecycle", () => {
     await testApp.service.loginAs("driver");
     expectIdentity(testApp.auth, driver);
     expect(localStorage.getItem(getUserStorageKey(ordinaryUrl))).toBe(manager._id);
-    expect(localStorage.getItem(getUserStorageKey(testModeUrl))).toBe(driver._id);
+    expect(sessionStorage.getItem(getUserStorageKey(testModeUrl))).toBe(driver._id);
     applications.pop()?.destroy();
 
     // 3. Return to the ordinary app on deployment A — its saved identity is preserved intact
@@ -353,7 +407,9 @@ describe("local test mode session lifecycle", () => {
     await auth.whenInitialized();
 
     expect(auth.user()).toEqual(manager);
-    expect(auth.requireDiscordAccessToken()).toBe("legacy-discord-token");
+    expect(auth.requireDiscordAccessToken()).toBe("ss_sess_verified");
+    expect(localStorage.getItem(discordSessionKey())).not.toContain("legacy-discord-token");
+    expect(sessionStorage.getItem(discordSessionKey())).toBeNull();
     expect(localStorage.getItem(userStorageKey())).toBe(manager._id);
     expect(localStorage.getItem("steward_sync_user")).toBeNull();
     expect(sessionStorage.getItem(DISCORD_SESSION_KEY)).toBeNull();
@@ -412,10 +468,11 @@ describe("local test mode session lifecycle", () => {
     storeDiscordSession(sessionStorage, manager._id, "legacy-discord-token", 900);
     storeDiscordSession(sessionStorage, manager._id, "scoped-discord-token", 900, Date.now(), discordSessionKey());
 
-    const { auth } = await setup();
+    const { auth, action } = await setup();
     await auth.whenInitialized();
 
-    expect(auth.requireDiscordAccessToken()).toBe("scoped-discord-token");
+    expect(action).toHaveBeenCalledWith(api.auth.createDiscordSession, { discordAccessToken: "scoped-discord-token" });
+    expect(auth.requireDiscordAccessToken()).toBe("ss_sess_verified");
     expect(sessionStorage.getItem(DISCORD_SESSION_KEY)).toBeNull();
   });
 
@@ -427,7 +484,7 @@ describe("local test mode session lifecycle", () => {
 
     expect(sessionStorage.getItem(discordSessionKey())).toBeNull();
     expect(auth.getUserId()).toBe(state === "deleted" ? null : driver._id);
-    expect(localStorage.getItem(userStorageKey())).toBe(state === "deleted" ? null : driver._id);
+    expect(sessionStorage.getItem(userStorageKey())).toBe(state === "deleted" ? null : driver._id);
     expect(router.url).toBe(state === "deleted" ? "/login" : "/driver-dashboard");
   });
 });
@@ -555,7 +612,7 @@ describe("identity switches using the Angular router", () => {
     await resetting;
     expect(router.url).toBe("/driver-dashboard");
     expect(auth.user()).toEqual(driver);
-    expect(localStorage.getItem(userStorageKey())).toBe(driver._id);
+    expect(sessionStorage.getItem(userStorageKey())).toBe(driver._id);
     expect(sessionStorage.getItem(discordSessionKey())).toBeNull();
   });
 

@@ -1,4 +1,3 @@
-/** Keep the short-lived OAuth credential in this tab; never treat a stored user ID as proof of identity. */
 export const DISCORD_SESSION_KEY = "steward_sync_discord_session";
 
 type SessionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -77,6 +76,34 @@ function parseAccessToken(raw: string | null, userId: string | null, now: number
     }
   } catch {
     // A malformed credential is treated as expired.
+  }
+  return null;
+}
+
+export interface UserSession {
+  userId: string;
+  sessionToken: string;
+  expiresAt: number;
+}
+
+export function storeUserSession(storage: SessionStorage, key: string, session: UserSession): void {
+  if (!session.sessionToken.startsWith("ss_sess_") || !Number.isFinite(session.expiresAt)) {
+    throw new Error("Invalid StewardSync session");
+  }
+  const { userId, sessionToken, expiresAt } = session;
+  storage.setItem(key, JSON.stringify({ userId, sessionToken, expiresAt }));
+}
+
+// A stale tab must never erase another tab's newer credential on a read.
+export function readUserSession(raw: string | null, userId: string | null): string | null {
+  if (!raw || !userId) return null;
+  try {
+    const session: Partial<UserSession> | null = JSON.parse(raw);
+    if (session?.userId === userId && typeof session.sessionToken === "string" &&
+        session.sessionToken.startsWith("ss_sess_") && typeof session.expiresAt === "number" &&
+        session.expiresAt > Date.now()) return session.sessionToken;
+  } catch {
+    // Invalid storage is handled like an expired session.
   }
   return null;
 }

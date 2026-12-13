@@ -19,6 +19,17 @@ export default defineSchema({
   })
     .index("by_discord_id", ["discordId"]),
 
+  userSessions: defineTable({
+    lastUsedAt: v.number(),
+    token: v.string(),
+    userId: v.id("users"),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_token", ["token"])
+    .index("by_user", ["userId"])
+    .index("by_expires_at", ["expiresAt"]),
+
   testModeSessions: defineTable({
     token: v.string(),
     userId: v.id("users"),
