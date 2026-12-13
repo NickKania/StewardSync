@@ -7,12 +7,13 @@ import {
   AGENT_TOKEN_MODE, generateAgentToken, getAgentTokenPrefix, getAgentTokenStatus, getEffectiveRole,
   hashAgentToken, isAgentRole, isRoleAtLeast, validateRequestedScopes, type AgentReadScope,
 } from "./lib/agentTokens";
-import { getCurrentUserRole, requireRole } from "./lib/auth";
+import { getCurrentUserRole, requireExactRole, requireRole } from "./lib/auth";
 import { requireCorrectionActor } from "./lib/discordAuth";
 import { UserFacingError } from "./lib/errors";
 import { getValidTestSessionUser } from "./lib/testMode";
 import { findSession } from "./lib/userSessions";
 
+const AGENT_TOKEN_MANAGEMENT_ROLES = ["head_steward", "event_manager", "league_manager"] as const;
 const roleValidator = v.union(...AGENT_ROLES.map(role => v.literal(role)));
 const sessionToken = v.string();
 const tokenId = v.id("agentTokens");
@@ -54,7 +55,7 @@ export const insertToken = internalMutation({
     tokenHash: v.string(), tokenPrefix: v.string(),
   },
   handler: async (ctx, args) => {
-    await requireRole(ctx, args.currentUserId, ["driver"]);
+    await requireExactRole(ctx, args.currentUserId, AGENT_TOKEN_MANAGEMENT_ROLES);
     const role = await getCurrentUserRole(ctx, args.currentUserId);
     if (!isAgentRole(role)) throw new UserFacingError("Invalid account role.");
     const roleScope = args.requestedRoleScope ?? role;
@@ -85,6 +86,7 @@ export const list = query({
       ? session.userId : await getValidTestSessionUser(ctx, args.sessionToken);
     const user = userId && await ctx.db.get(userId);
     if (!user) throw new UserFacingError("Your session has expired. Sign in with Discord again to continue.");
+    await requireExactRole(ctx, user._id, AGENT_TOKEN_MANAGEMENT_ROLES);
     const role = await ctx.db.get(user.roleId);
     const query = ctx.db.query("agentTokens");
     const tokens = args.includeAllForAdmin && role?.name === "league_manager"
@@ -118,7 +120,11 @@ export const markRevoked = internalMutation({
   handler: async (ctx, { currentUserId, tokenId }) => {
     const token = await ctx.db.get(tokenId);
     if (!token) throw new UserFacingError("Agent token not found.");
-    await requireRole(ctx, currentUserId, [token.createdByUserId === currentUserId ? "driver" : "league_manager"]);
+    if (token.createdByUserId === currentUserId) {
+      await requireExactRole(ctx, currentUserId, AGENT_TOKEN_MANAGEMENT_ROLES);
+    } else {
+      await requireRole(ctx, currentUserId, ["league_manager"]);
+    }
     if (token.revokedAt !== undefined) return token.revokedAt;
     const revokedAt = Date.now();
     await ctx.db.patch(tokenId, { revokedAt, revokedByUserId: currentUserId });

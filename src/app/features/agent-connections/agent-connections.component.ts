@@ -108,7 +108,7 @@ type AgentToken = FunctionReturnType<typeof api.agentTokens.list>[number];
                     @for (item of query.data(); track item._id) {
                       <tr class="grid grid-cols-2 items-center gap-4 p-5 lg:table-row lg:[&>td]:p-4">
                         <td class="col-span-2">
-                          <div class="break-all font-semibold">{{ item.name }}</div>
+                          <div class="break-words font-semibold">{{ item.name }}</div>
                           <code class="text-xs text-gray-600 dark:text-gray-400">{{ item.tokenPrefix }}…</code>
                         </td>
                         <td><span class="block lg:hidden">Role Ceiling</span>
@@ -180,9 +180,12 @@ type AgentToken = FunctionReturnType<typeof api.agentTokens.list>[number];
             <label class="flex items-start gap-3 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
               <input type="checkbox" class="mt-1" [disabled]="!allowed().includes(def.scope)"
                 [checked]="scopes().includes(def.scope)" (change)="toggleScope(def.scope)" />
-              <span>
-                <strong>{{ def.label }}</strong> <code class="text-xs">{{ def.scope }}</code>
-                <span class="block text-gray-600 dark:text-gray-400">{{ def.description }}</span>
+              <span class="min-w-0 flex-1">
+                <span class="flex flex-wrap items-center gap-2">
+                  <strong>{{ def.label }}</strong>
+                  <code class="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-300">{{ def.scope }}</code>
+                </span>
+                <span class="mt-0.5 block text-gray-600 dark:text-gray-400">{{ def.description }}</span>
                 @if (!allowed().includes(def.scope)) {
                   <span class="text-amber-800 dark:text-amber-300">Requires {{ roleLabel(def.minRole) }} or higher</span>
                 }

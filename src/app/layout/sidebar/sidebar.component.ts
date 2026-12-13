@@ -16,7 +16,7 @@ import {
 } from "@angular/router";
 import { AuthService } from "@core/services/auth.service";
 import { RoleName } from "@core/models";
-import { DRIVER_DIRECTORY_ROLES, FINALIZATION_ROLES, REVIEW_ROLES } from "@core/models/route-roles";
+import { AGENT_CONNECTION_ROLES, DRIVER_DIRECTORY_ROLES, FINALIZATION_ROLES, REVIEW_ROLES } from "@core/models/route-roles";
 import { IconComponent, IconName } from "@shared/components/icon/icon.component";
 import { SidebarStateService } from "@core/services/sidebar-state.service";
 import { ConvexService } from "@core/services/convex.service";
@@ -245,7 +245,7 @@ export class SidebarComponent implements OnDestroy, OnInit {
       label: "Agent Connections",
       path: "/agent-connections",
       icon: "agent",
-      roles: ["steward", "head_steward", "event_manager", "league_manager"],
+      roles: AGENT_CONNECTION_ROLES,
     },
     {
       label: "Series Management",

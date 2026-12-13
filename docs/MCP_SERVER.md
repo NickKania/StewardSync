@@ -15,7 +15,7 @@ Convex handles MCP JSON-RPC messages at `POST /mcp`. The separate `GET /mcp/heal
 
 ## Create and manage an agent connection
 
-1. Sign in to the matching StewardSync deployment and open **Agent Connections** at `/agent-connections`.
+1. Sign in as a **Head Steward**, **Event Manager**, or **League Manager** on the matching StewardSync deployment and open **Agent Connections** at `/agent-connections`.
 2. Create a token with a recognizable name for each client. Choose the lowest role ceiling and smallest set of read scopes needed. Set an expiration when appropriate.
 3. Copy the `ss_mcp_` token during the one-time reveal. Save it in a secret manager. If you lose it, create a replacement and revoke the old token.
 4. Connect the client and inspect `get_connection_info` and `tools/list` to verify access. Return to Agent Connections to check usage, expiration and revocation status or to revoke a token.

@@ -66,8 +66,8 @@ function fixture() {
 
 it("returns a one-time secret and persists only its SHA-256 hash and display prefix", async () => {
   const { rows, login } = fixture();
-  const owner = await login("steward");
-  const result = await owner.mint({ scopes: [" read:reports ", "read:reports"], expiresInDays: 1 });
+  const owner = await login("head_steward");
+  const result = await owner.mint({ roleScope: "steward", scopes: [" read:reports ", "read:reports"], expiresInDays: 1 });
   expect(result.token).toMatch(/^ss_mcp_[0-9a-f]{64}$/);
   expect(isValidAgentTokenFormat(result.token)).toBeTrue();
   expect(isValidAgentTokenFormat(result.token + " ")).toBeFalse();
@@ -81,9 +81,29 @@ it("returns a one-time secret and persists only its SHA-256 hash and display pre
   expect(JSON.stringify(await owner.list())).not.toContain(result.token);
 });
 
+it("restricts token management to head stewards, event managers, and league managers", async () => {
+  const { login } = fixture();
+  const driver = await login("driver");
+  const steward = await login("steward");
+  const headSteward = await login("head_steward");
+  const eventManager = await login("event_manager");
+  const leagueManager = await login("league_manager");
+
+  const created = await headSteward.mint({ roleScope: "driver" });
+  expect(created.roleScope).toBe("driver");
+  expect((await eventManager.mint({ roleScope: "steward" })).roleScope).toBe("steward");
+  expect((await leagueManager.mint()).roleScope).toBe("league_manager");
+
+  for (const denied of [driver, steward]) {
+    await expect(denied.mint()).rejects.toThrow("Unauthorized");
+    await expect(denied.list()).rejects.toThrow("Unauthorized");
+    await expect(denied.revoke(created.tokenId)).rejects.toThrow("Unauthorized");
+  }
+});
+
 it("rejects unsafe or invalid requests before storing a token", async () => {
   const { login } = fixture();
-  const owner = await login("steward");
+  const owner = await login("head_steward");
   for (const scopes of [[], [" "], ["write:reports"], ["read:series", "read:unknown"]]) {
     await expect(owner.mint({ scopes })).rejects.toThrow("scope");
   }
@@ -124,8 +144,8 @@ it("caps access at the token role and immediately applies demotions and scope mi
 
 it("rejects unknown hashes, expired tokens and deleted owners", async () => {
   const { ctx, rows, login } = fixture();
-  const owner = await login("driver");
-  const { token, expiresAt } = await owner.mint({ expiresInDays: 1 });
+  const owner = await login("head_steward");
+  const { token, expiresAt } = await owner.mint({ roleScope: "driver", expiresInDays: 1 });
   const tokenHash = await hashAgentToken(token);
   expect(await authenticateToken._handler(ctx, { tokenHash: "unknown" })).toBeNull();
   expect(await authenticateToken._handler(ctx, { tokenHash, now: expiresAt })).toBeNull();
@@ -135,7 +155,7 @@ it("rejects unknown hashes, expired tokens and deleted owners", async () => {
 
 it("lists newest first without hashes and limits global access to opted-in league managers", async () => {
   const { rows, ctx, login } = fixture();
-  const owner = await login("driver");
+  const owner = await login("event_manager");
   const admin = await login("league_manager");
   const first = await owner.mint();
   rows.get(first.tokenId)!.createdAt = 1;
@@ -144,7 +164,7 @@ it("lists newest first without hashes and limits global access to opted-in leagu
   expect(await admin.list()).toHaveLength(1);
   const all = await admin.list(true);
   expect(all.map(item => item._id)).toEqual([second.tokenId, first.tokenId]);
-  expect(all[1]).toMatchObject({ createdByName: "driver", status: "active" });
+  expect(all[1]).toMatchObject({ createdByName: "event_manager", status: "active" });
   for (const item of all) expect(item).not.toHaveProperty("tokenHash");
   rows.get(owner.sessionId)!.expiresAt = Date.now();
   await expect(owner.list()).rejects.toThrow("Your session has expired");
@@ -153,7 +173,7 @@ it("lists newest first without hashes and limits global access to opted-in leagu
 
 it("allows owner and league manager revocation and preserves the original actor and time", async () => {
   const { rows, ctx, login } = fixture();
-  const owner = await login("driver");
+  const owner = await login("head_steward");
   const other = await login("event_manager");
   const admin = await login("league_manager");
   const { tokenId, token } = await owner.mint();
@@ -170,7 +190,7 @@ it("allows owner and league manager revocation and preserves the original actor 
 
 it("updates usage on first use and at the 60-second boundary", async () => {
   const { ctx, rows, login } = fixture();
-  const { tokenId } = await (await login("driver")).mint();
+  const { tokenId } = await (await login("head_steward")).mint();
   const touch = (usedAt: number) => touchLastUsed._handler(ctx, { tokenId, usedAt });
   await touch(1000);
   expect(rows.get(tokenId)?.lastUsedAt).toBe(1000);
