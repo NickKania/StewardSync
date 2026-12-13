@@ -53,6 +53,22 @@ export default defineSchema({
     .index("by_token_hash", ["tokenHash"])
     .index("by_created_by", ["createdByUserId"]),
 
+  agentAccessSettings: defineTable({
+    key: v.literal("default"),
+    allowedRoles: v.array(
+      v.union(
+        v.literal("driver"),
+        v.literal("steward"),
+        v.literal("head_steward"),
+        v.literal("event_manager"),
+        v.literal("league_manager"),
+      ),
+    ),
+    allowedUserIds: v.array(v.id("users")),
+    updatedAt: v.number(),
+    updatedByUserId: v.id("users"),
+  }).index("by_key", ["key"]),
+
   testModeSessions: defineTable({
     token: v.string(),
     userId: v.id("users"),

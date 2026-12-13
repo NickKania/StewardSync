@@ -14,9 +14,10 @@ import {
   RouterLinkActive,
   NavigationStart,
 } from "@angular/router";
+import { AgentAccessService } from "@core/services/agent-access.service";
 import { AuthService } from "@core/services/auth.service";
 import { RoleName } from "@core/models";
-import { AGENT_CONNECTION_ROLES, DRIVER_DIRECTORY_ROLES, FINALIZATION_ROLES, REVIEW_ROLES } from "@core/models/route-roles";
+import { DRIVER_DIRECTORY_ROLES, FINALIZATION_ROLES, REVIEW_ROLES } from "@core/models/route-roles";
 import { IconComponent, IconName } from "@shared/components/icon/icon.component";
 import { SidebarStateService } from "@core/services/sidebar-state.service";
 import { ConvexService } from "@core/services/convex.service";
@@ -29,6 +30,7 @@ interface NavItem {
   path: string;
   icon: IconName;
   roles?: readonly RoleName[];
+  requiresAgentAccess?: boolean;
   exact?: boolean;
 }
 
@@ -64,7 +66,7 @@ interface ChangelogRelease {
     >
       <nav class="p-4 space-y-1">
         @for (item of navItems; track item.path) {
-          @if (!item.roles || hasAnyRole(item.roles)) {
+          @if (canShowNavItem(item)) {
             <a
               [routerLink]="item.path"
               routerLinkActive="bg-primary-50 text-primary-700 border-primary-500 dark:bg-primary-900/30 dark:text-primary-200 dark:border-primary-400"
@@ -125,6 +127,7 @@ interface ChangelogRelease {
   `,
 })
 export class SidebarComponent implements OnDestroy, OnInit {
+  private agentAccessService = inject(AgentAccessService);
   private authService = inject(AuthService);
   private convex = inject(ConvexService);
   private router = inject(Router);
@@ -245,7 +248,7 @@ export class SidebarComponent implements OnDestroy, OnInit {
       label: "Agent Connections",
       path: "/agent-connections",
       icon: "agent",
-      roles: AGENT_CONNECTION_ROLES,
+      requiresAgentAccess: true,
     },
     {
       label: "Series Management",
@@ -267,6 +270,13 @@ export class SidebarComponent implements OnDestroy, OnInit {
 
   ngOnInit(): void {
     void this.loadLatestVersion();
+  }
+
+  canShowNavItem(item: NavItem): boolean {
+    if (item.requiresAgentAccess) {
+      return this.agentAccessService.canAccess();
+    }
+    return !item.roles || this.hasAnyRole(item.roles);
   }
 
   hasAnyRole(roles: readonly RoleName[]): boolean {

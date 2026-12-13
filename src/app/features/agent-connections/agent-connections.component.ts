@@ -20,6 +20,7 @@ import { CardComponent } from "@shared/components/card/card.component";
 import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { ModalComponent } from "@shared/components/modal/modal.component";
 import { DateFormatPipe } from "@shared/pipes/date-format.pipe";
+import { AgentAccessControlsComponent } from "./agent-access-controls.component";
 
 type AgentToken = FunctionReturnType<typeof api.agentTokens.list>[number];
 
@@ -27,7 +28,7 @@ type AgentToken = FunctionReturnType<typeof api.agentTokens.list>[number];
   selector: "app-agent-connections",
   standalone: true,
   imports: [CommonModule, FormsModule, BadgeComponent, ButtonComponent, CardComponent,
-    LoadingComponent, ModalComponent, DateFormatPipe],
+    LoadingComponent, ModalComponent, DateFormatPipe, AgentAccessControlsComponent],
   template: `
     <div class="space-y-6 text-sm text-gray-900 dark:text-gray-100">
       <header class="flex flex-wrap items-center justify-between gap-4">
@@ -53,18 +54,20 @@ type AgentToken = FunctionReturnType<typeof api.agentTokens.list>[number];
       }
 
       <app-card title="Endpoint & Quick Connect">
-        <p class="font-medium">Streamable HTTP endpoint</p>
-        <div class="mt-2 mb-5 flex items-center gap-3 rounded-lg bg-gray-100 p-3 dark:bg-gray-800">
-          <code class="flex-1 break-all">{{ endpoint }}</code>
-          <app-button size="sm" variant="secondary" (onClick)="copy(endpoint)">Copy</app-button>
+        <div class="py-1">
+          <p class="font-medium">Streamable HTTP endpoint</p>
+          <div class="mt-2 mb-5 flex items-center gap-3 rounded-lg bg-gray-100 px-4 py-3 dark:bg-gray-800">
+            <code class="flex-1 break-all">{{ endpoint }}</code>
+            <app-button size="sm" variant="secondary" (onClick)="copy(endpoint)">Copy</app-button>
+          </div>
+          <ng-container *ngTemplateOutlet="config" />
         </div>
-        <ng-container *ngTemplateOutlet="config" />
       </app-card>
 
       <ng-template #config let-token>
         <div class="flex flex-wrap items-center gap-2">
           @for (client of clients; track client.label) {
-            <button type="button" class="rounded-lg px-3 py-2 font-medium hover:underline aria-pressed:bg-primary-600 aria-pressed:text-white"
+            <button type="button" class="rounded-lg px-3 py-2 font-medium transition-colors hover:bg-gray-100 aria-pressed:bg-primary-600 aria-pressed:text-white aria-pressed:hover:bg-primary-700 dark:hover:bg-gray-800"
               [attr.aria-pressed]="client === selected()" (click)="selected.set(client)">{{ client.label }}</button>
           }
           <app-button class="ml-auto" size="sm" variant="secondary"
@@ -79,10 +82,10 @@ type AgentToken = FunctionReturnType<typeof api.agentTokens.list>[number];
       </ng-template>
 
       <app-card [noPadding]="true">
-        <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-6 py-4 dark:border-gray-700">
           <h2 class="text-lg font-semibold">Agent Tokens</h2>
           @if (auth.userRole() === "league_manager" && verified()) {
-            <label class="flex items-center gap-2">
+            <label class="flex cursor-pointer items-center gap-2">
               <input type="checkbox" [ngModel]="includeAllForAdmin()" (ngModelChange)="includeAllForAdmin.set($event)" />
               Show all league tokens
             </label>
@@ -90,23 +93,25 @@ type AgentToken = FunctionReturnType<typeof api.agentTokens.list>[number];
         </div>
         @if (list(); as query) {
           @if (query.loading()) {
-            <app-loading text="Loading agent tokens..." />
+            <div class="py-10">
+              <app-loading text="Loading agent tokens..." />
+            </div>
           } @else if (!query.error()) {
             @if (query.data()?.length) {
               <div class="overflow-x-auto">
                 <table class="block w-full text-left lg:table">
                   <thead class="hidden bg-gray-50 text-gray-600 dark:bg-gray-800 dark:text-gray-300 lg:table-header-group">
                     <tr>
-                      <th class="p-4">Name / Token Prefix</th><th class="p-4">Role Ceiling</th>
-                      <th class="p-4">Read Scopes</th>
-                      @if (showOwner()) { <th class="p-4">Owner</th> }
-                      <th class="p-4">Last Used</th><th class="p-4">Expires</th><th class="p-4">Status</th>
-                      <th class="p-4"><span class="sr-only">Actions</span></th>
+                      <th class="px-4 py-3 first:pl-6">Name / Token Prefix</th><th class="px-4 py-3">Role Ceiling</th>
+                      <th class="px-4 py-3">Read Scopes</th>
+                      @if (showOwner()) { <th class="px-4 py-3">Owner</th> }
+                      <th class="px-4 py-3">Last Used</th><th class="px-4 py-3">Expires</th><th class="px-4 py-3">Status</th>
+                      <th class="px-4 py-3 last:pr-6"><span class="sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody class="block divide-y divide-gray-200 dark:divide-gray-700 lg:table-row-group">
                     @for (item of query.data(); track item._id) {
-                      <tr class="grid grid-cols-2 items-center gap-4 p-5 lg:table-row lg:[&>td]:p-4">
+                      <tr class="grid grid-cols-2 items-center gap-4 px-6 py-5 lg:table-row lg:[&>td]:px-4 lg:[&>td]:py-4 lg:[&>td:first-child]:pl-6 lg:[&>td:last-child]:pr-6">
                         <td class="col-span-2">
                           <div class="break-words font-semibold">{{ item.name }}</div>
                           <code class="text-xs text-gray-600 dark:text-gray-400">{{ item.tokenPrefix }}…</code>
@@ -116,7 +121,7 @@ type AgentToken = FunctionReturnType<typeof api.agentTokens.list>[number];
                         </td>
                         <td class="col-span-2">
                           <span class="block lg:hidden">Read Scopes</span>
-                          <div class="flex flex-wrap gap-1 lg:min-w-48">
+                          <div class="flex flex-wrap gap-1.5 lg:min-w-48">
                             @for (scope of item.scopes; track scope) { <app-badge size="sm">{{ scope }}</app-badge> }
                           </div>
                         </td>
@@ -137,18 +142,22 @@ type AgentToken = FunctionReturnType<typeof api.agentTokens.list>[number];
                 </table>
               </div>
             } @else {
-              <p class="px-6 pb-6 text-gray-600 dark:text-gray-400">No tokens yet. Create a separate token for each agent.</p>
+              <p class="px-6 py-8 text-gray-600 dark:text-gray-400">No tokens yet. Create a separate token for each agent.</p>
             }
           }
         }
       </app-card>
 
+      @if (auth.userRole() === "league_manager" && activeSession(); as sessionToken) {
+        <app-agent-access-controls [sessionToken]="sessionToken" />
+      }
+
       <app-card title="Phase 1 Read-Only Capabilities" subtitle="The token’s role ceiling and read scopes limit which tools it can use.">
-        <dl class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+        <dl class="grid gap-4 py-1 sm:grid-cols-2 xl:grid-cols-4">
           @for (entry of capabilities; track entry[0]) {
-            <div>
-              <dt class="font-semibold">{{ entry[0] }}</dt>
-              <dd class="mt-1 text-gray-600 dark:text-gray-400">{{ entry[1] }}</dd>
+            <div class="rounded-lg border border-gray-200 bg-gray-50/70 p-4 dark:border-gray-700 dark:bg-gray-800/50">
+              <dt class="font-semibold text-gray-900 dark:text-gray-100">{{ entry[0] }}</dt>
+              <dd class="mt-1.5 text-gray-600 dark:text-gray-400">{{ entry[1] }}</dd>
             </div>
           }
         </dl>
@@ -248,6 +257,7 @@ export class AgentConnectionsComponent {
   ];
   readonly statusColors = { active: "success", expired: "warning", revoked: "danger" } as const;
   readonly verified = signal(false);
+  readonly activeSession = signal<string | null>(null);
   readonly includeAllForAdmin = signal(false);
   readonly showOwner = computed(() => this.auth.userRole() === "league_manager" && this.includeAllForAdmin());
   readonly list = signal<ReturnType<AgentConnectionsComponent["subscribe"]> | null>(null);
@@ -275,6 +285,7 @@ export class AgentConnectionsComponent {
     effect(onCleanup => {
       this.auth.sessionVersion();
       const sessionToken = this.session();
+      this.activeSession.set(sessionToken);
       const query = sessionToken ? this.subscribe(sessionToken, this.showOwner()) : null;
       this.list.set(query);
       onCleanup(() => query?.unsubscribe());
