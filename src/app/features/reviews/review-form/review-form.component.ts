@@ -31,13 +31,18 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
 import { Penalty } from "@core/models/series.model";
 import { SelectOption } from "@shared/components/select/select.component";
 import { User } from "@app/core/models";
+import { currentSelfReportDecision } from "@core/utils/self-report-decision";
+import type { Id } from "@convex/_generated/dataModel";
 import { FINALIZATION_ROLES } from "@core/models/route-roles";
+
+import { LinkedSelfReportBannerComponent } from "../../reports/linked-self-report-banner/linked-self-report-banner.component";
 
 @Component({
   selector: "app-review-form",
   standalone: true,
   imports: [
     CommonModule,
+    LinkedSelfReportBannerComponent,
     RouterLink,
     ReactiveFormsModule,
     FormsModule,
@@ -185,6 +190,10 @@ import { FINALIZATION_ROLES } from "@core/models/route-roles";
                       formControlName="isSelfReport"
                       label="Self Report"
                       hint="Driver self reported?"
+                    />
+                    <app-linked-self-report-banner
+                      [report]="report()"
+                      [inline]="true"
                     />
                   </div>
 
@@ -621,6 +630,8 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
 
   private unsubscribes: (() => void)[] = [];
   private penaltiesUnsubscribe: (() => void) | null = null;
+  private driversUnsubscribe?: () => void;
+  private driverSeriesId?: Id<"series">;
 
   constructor() {
     this.form = this.fb.group({
@@ -681,20 +692,19 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
     adjustedReasonControl.updateValueAndValidity();
   }
 
-  private loadDrivers(): void {
-    const report = this.report();
-    if (!report?.event?.seriesId) {
-      return;
+  private loadDrivers(seriesId?: Id<"series">): void {
+    if (this.driverSeriesId === seriesId) return;
+    this.driversUnsubscribe?.();
+    this.driversUnsubscribe = undefined;
+    this.driverSeriesId = seriesId;
+    this.drivers.set([]);
+    if (seriesId) {
+      this.driversUnsubscribe = this.convex.createReactiveQuery(
+        this.convex.api.drivers.getByChampionship,
+        { championshipId: seriesId },
+        (data) => this.drivers.set(data),
+      ).unsubscribe;
     }
-
-    const driversQuery = this.convex.createReactiveQuery(
-      this.convex.api.drivers.getByChampionship,
-      { championshipId: report.event.seriesId as any },
-      (data) => {
-        this.drivers.set(data);
-      }
-    );
-    this.unsubscribes.push(driversQuery.unsubscribe);
   }
 
   readonly seriesDrivers = computed(() => {
@@ -724,6 +734,7 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
   });
 
   ngOnDestroy(): void {
+    this.driversUnsubscribe?.();
     this.unsubscribes.forEach((unsub) => unsub());
     if (this.penaltiesUnsubscribe) {
       this.penaltiesUnsubscribe();
@@ -740,7 +751,11 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
       this.convex.api.reports.getById,
       { reportId: this.reportId as any },
       (data) => {
+        const previousReport = this.report();
+        const incidentChanged = previousReport && data &&
+          previousReport.incidentChangedAt !== data.incidentChangedAt;
         this.report.set(data);
+        this.loadDrivers(data?.event?.seriesId);
 
         // Pre-fill incident description (only if control is pristine and value has changed)
         if (data) {
@@ -792,7 +807,6 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
                   currentUserReview.linkedReviewId ||
                   "",
               ],
-              ["isSelfReport", Boolean(currentUserReview.isSelfReport)],
               ["isAdjusted", Boolean(currentUserReview.isAdjusted)],
               [
                 "candidateForStandardization",
@@ -828,6 +842,15 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
           );
           this.existingReviews.set(otherReviews);
 
+          const selfReportControl = this.form.get("isSelfReport");
+          const otherReviewConflict = otherReviews.some((review) => currentSelfReportDecision(review, data) === false);
+          const selfReportDefault =
+            currentSelfReportDecision(currentUserReview, data) ?? (data.isSelfReport === true && !otherReviewConflict);
+          if (incidentChanged) selfReportControl?.markAsPristine();
+          if (selfReportControl?.pristine && selfReportControl.value !== selfReportDefault) {
+            selfReportControl.setValue(selfReportDefault);
+          }
+
           // If there's exactly one other review and current user hasn't reviewed yet,
           // pre-fill the form with that review's data
           if (!currentUserReview && otherReviews.length === 1) {
@@ -851,7 +874,6 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
           // Load penalties for this series
           if (data?.event?.seriesId) {
             this.loadPenalties(data.event.seriesId);
-            this.loadDrivers();
           }
         }
 
@@ -1030,6 +1052,7 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
         throw new Error("Not authenticated");
       }
 
+      const expectedIncidentChangedAt = this.report()?.incidentChangedAt ?? null;
       const formValue = this.form.value;
       const isNoDriverAtFault =
         formValue.atFaultDriverId === this.NO_DRIVER_OPTION_VALUE;
@@ -1039,6 +1062,7 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
       const updatePayload = {
         reviewId: currentUserReview?._id,
         userId,
+        expectedIncidentChangedAt,
         incidentDescription: formValue.incidentDescription,
         reviewNotes: formValue.reviewNotes,
         recommendedPenalty: formValue.recommendedPenalty || undefined,
@@ -1072,6 +1096,7 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
             )
         : await this.convex.mutation(this.convex.api.reviews.create, {
             userId,
+            expectedIncidentChangedAt,
             reportId: this.reportId as any,
             incidentDescription: formValue.incidentDescription,
             reviewNotes: formValue.reviewNotes,

@@ -1,5 +1,6 @@
 import { DRIVER_DIRECTORY_ROLES, FINALIZATION_ROLES, REVIEW_ROLES } from "@core/models/route-roles";
 import { Routes } from "@angular/router";
+import { agentAccessGuard } from "@core/guards/agent-access.guard";
 import { authGuard } from "@core/guards/auth.guard";
 import { roleGuard } from "@core/guards/role.guard";
 import { appRuntimeConfig } from "@core/config/runtime-config";
@@ -328,6 +329,14 @@ export const routes: Routes = [
     ],
   },
   {
+    path: "agent-connections",
+    canActivate: [authGuard, agentAccessGuard],
+    loadComponent: () =>
+      import("@features/agent-connections/agent-connections.component").then(
+        (m) => m.AgentConnectionsComponent,
+      ),
+  },
+  {
     path: "admin",
     canActivate: [authGuard, roleGuard],
     data: { roles: ["event_manager", "league_manager"] },
@@ -339,6 +348,13 @@ export const routes: Routes = [
         loadComponent: () =>
           import("@features/admin/user-management/user-management.component").then(
             (m) => m.UserManagementComponent,
+          ),
+      },
+      {
+        path: "series/:seriesId/penalties",
+        loadComponent: () =>
+          import("@features/admin/series-penalties/series-penalties-page.component").then(
+            (m) => m.SeriesPenaltiesPageComponent,
           ),
       },
       {

@@ -15,6 +15,7 @@ import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ActivatedRoute, Router } from "@angular/router";
 import { toPng } from "html-to-image";
 import { debounceTime, Subject } from "rxjs";
+import type { Doc, Id } from "@convex/_generated/dataModel";
 import { ConvexService } from "@core/services/convex.service";
 import { AuthService } from "@core/services/auth.service";
 import { SidebarStateService } from "@core/services/sidebar-state.service";
@@ -82,6 +83,8 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
 
   events = signal<any[]>([]);
   series = signal<any[]>([]);
+  readonly linkedExtraSeries = signal<Doc<"series"> | null>(null);
+  private seriesRequest = 0;
   eventRundown = signal<RaceRundown[]>([]);
   seriesPoints = signal<DriverPointsRow[]>([]);
   timePenaltySummary = signal<RaceTimePenaltySummary[]>([]);
@@ -291,13 +294,18 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
   });
 
   seriesOptions = computed(() => {
-    return [
+    const extra = this.linkedExtraSeries();
+    const options = [
       { value: "", label: "Choose a series" },
       ...this.series().map((s: any) => ({
         value: s._id,
         label: s.name,
       })),
     ];
+    if (extra && !options.some((option) => option.value === extra._id)) {
+      options.push({ value: extra._id, label: `${extra.name} (Inactive)` });
+    }
+    return options;
   });
 
   timePenaltyEventOptions = computed(() => {
@@ -335,7 +343,8 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
     const selectedSeries = this.series().find(
       (series: any) => series._id === this.selectedSeriesId(),
     );
-    return selectedSeries?.name ?? "";
+    const extra = this.linkedExtraSeries();
+    return selectedSeries?.name ?? (extra?._id === this.selectedSeriesId() ? extra.name : "");
   });
 
   selectedTimePenaltySeries = computed(() => {
@@ -637,9 +646,19 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
       });
   }
 
-  private applyQueryParamsFromUrl(
+  private async applyQueryParamsFromUrl(
     params: Record<string, string | undefined>,
-  ): void {
+  ): Promise<void> {
+    const request = ++this.seriesRequest;
+    const overview = this.activeTab() === STATISTICS_TABS.SERIES_OVERVIEW;
+    if (!overview || this.linkedExtraSeries()?._id !== params["series"]) {
+      this.linkedExtraSeries.set(null);
+    }
+    if (overview && params["series"] !== this.selectedSeriesId()) {
+      this.selectedSeriesId.set("");
+      this.seriesPoints.set([]);
+      this.seriesPenaltyDefinitions.set([]);
+    }
     let needsUpdate = false;
     const paramsToUpdate: Record<string, string | undefined> = {};
 
@@ -670,6 +689,26 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
           this.loadSeriesPoints();
         } else if (this.activeTab() === STATISTICS_TABS.TIME_PENALTY_SUMMARY) {
           this.timePenaltySeriesId.set(params["series"]);
+        }
+      } else if (overview) {
+        let found = this.linkedExtraSeries();
+        if (!found) {
+          try {
+            found = await this.convex.query(this.convex.api.series.getById, {
+              id: params["series"] as Id<"series">,
+            });
+          } catch (error) {
+            console.error("Failed to load linked series:", error);
+          }
+        }
+        if (request !== this.seriesRequest || this.activeTab() !== STATISTICS_TABS.SERIES_OVERVIEW) return;
+        if (found) {
+          this.linkedExtraSeries.set(found);
+          this.selectedSeriesId.set(found._id);
+          void this.loadSeriesPoints();
+        } else {
+          paramsToUpdate["series"] = undefined;
+          needsUpdate = true;
         }
       } else {
         paramsToUpdate["series"] = undefined;
@@ -719,6 +758,7 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    ++this.seriesRequest;
     this.unsubscribes.forEach((unsub) => unsub());
     this.sidebarStateService.setExportMode(false);
   }
@@ -783,6 +823,8 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
   }
 
   async loadSeriesPoints(): Promise<void> {
+    const request = ++this.seriesRequest;
+    const seriesId = this.selectedSeriesId() as Id<"series">;
     if (!this.selectedSeriesId()) {
       this.seriesPoints.set([]);
       this.seriesPenaltyDefinitions.set([]);
@@ -799,12 +841,13 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
       const [data, seriesPenalties] = await Promise.all([
         this.convex.query(
           this.convex.api.statistics.getSeriesLicensePointsWithPenalties,
-          { seriesId: this.selectedSeriesId() as any },
+          { seriesId },
         ),
         this.convex.query(this.convex.api.seriesPenalties.listBySeries, {
-          seriesId: this.selectedSeriesId() as any,
+          seriesId,
         }),
       ]);
+      if (request !== this.seriesRequest || this.activeTab() !== STATISTICS_TABS.SERIES_OVERVIEW) return;
       this.seriesPoints.set(data || []);
       this.seriesPenaltyDefinitions.set((seriesPenalties as any[]) || []);
       this.updateQueryParams({
@@ -814,6 +857,7 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
         sortDirection: this.seriesSortDirection() || undefined,
       });
     } catch (error: any) {
+      if (request !== this.seriesRequest) return;
       console.error("Failed to load series points:", error);
       this.seriesPoints.set([]);
       this.seriesPenaltyDefinitions.set([]);

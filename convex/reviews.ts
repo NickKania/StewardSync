@@ -1,3 +1,4 @@
+import { publicReport } from "./lib/selfReportEvidence";
 import { action, internalMutation, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { requireCorrectionActor } from "./lib/discordAuth";
@@ -37,6 +38,17 @@ const ASSESSMENT_FIELDS = [
 const hasAssessmentFields = (updates: Record<string, unknown>): boolean =>
   ASSESSMENT_FIELDS.some((field) => updates[field] !== undefined);
 
+const expectedIncidentChangedAtValidator = v.optional(v.union(v.number(), v.null()));
+
+function assertCurrentIncident(
+  report: { incidentChangedAt?: number },
+  expectedIncidentChangedAt: number | null | undefined,
+) {
+  if (expectedIncidentChangedAt !== undefined && expectedIncidentChangedAt !== (report.incidentChangedAt ?? null)) {
+    throw new UserFacingError("The report incident changed. Review the current incident and try again.");
+  }
+}
+
 export const list = query({
   args: {},
   handler: async (ctx) => {
@@ -62,7 +74,7 @@ export const list = query({
         return {
           ...review,
           reviewer: user,
-          report,
+          report: report ? publicReport(report) : null,
           linkedReview: linkedReviewWithReviewer,
         };
       }),
@@ -125,7 +137,7 @@ export const getByUser = query({
           : null;
         return {
           ...review,
-          report,
+          report: report ? publicReport(report) : null,
           recommendedPenaltyObj,
         };
       }),
@@ -159,7 +171,7 @@ export const getById = query({
     return {
       ...review,
       reviewer: user,
-      report,
+      report: report ? publicReport(report) : null,
       linkedReview: linkedReviewWithReviewer,
     };
   },
@@ -168,6 +180,7 @@ export const getById = query({
 export const create = mutation({
   args: {
     userId: v.id("users"),
+    expectedIncidentChangedAt: expectedIncidentChangedAtValidator,
     reportId: v.id("reports"),
     incidentDescription: v.string(),
     reviewNotes: v.string(),
@@ -188,6 +201,7 @@ export const create = mutation({
     if (!report) {
       throw new Error("Report not found");
     }
+    assertCurrentIncident(report, args.expectedIncidentChangedAt);
 
     if (report.isFinalized) {
       return failure("Cannot review a finalized report");
@@ -296,6 +310,7 @@ export const create = mutation({
       isAdjusted: args.isAdjusted,
       adjustedReason: args.adjustedReason,
       reviewDate: now,
+      selfReportAssessedAt: args.isSelfReport !== undefined ? now : undefined,
       createdAt: now,
       updatedAt: now,
     };
@@ -472,6 +487,7 @@ export const update = mutation({
   args: {
     reviewId: v.id("reviews"),
     userId: v.id("users"),
+    expectedIncidentChangedAt: expectedIncidentChangedAtValidator,
     incidentDescription: v.optional(v.string()),
     reviewNotes: v.optional(v.string()),
     candidateForStandardization: v.optional(v.boolean()),
@@ -485,7 +501,7 @@ export const update = mutation({
   },
   handler: async (ctx, args) => {
     await requireExactRole(ctx, args.userId, ["steward", "head_steward", "league_manager"]);
-    const { reviewId, userId, ...updates } = args;
+    const { reviewId, userId, expectedIncidentChangedAt, ...updates } = args;
 
     const review = await ctx.db.get(reviewId);
     if (!review) {
@@ -500,6 +516,7 @@ export const update = mutation({
     if (!report) {
       throw new Error("Report not found");
     }
+    assertCurrentIncident(report, expectedIncidentChangedAt);
     if (report.isFinalized) {
       throw new UserFacingError("Cannot update review for a finalized report");
     }
@@ -552,6 +569,7 @@ export const update = mutation({
     const now = Date.now();
     await ctx.db.patch(reviewId, {
       ...cleanUpdates,
+      ...(updates.isSelfReport !== undefined ? { selfReportAssessedAt: now } : {}),
       ...(isAssessment
         ? {
             assessedReportedDriverId: report.reportedDriverId,
@@ -581,6 +599,7 @@ export const updateWithSecondSteward = mutation({
   args: {
     reviewId: v.id("reviews"),
     userId: v.id("users"),
+    expectedIncidentChangedAt: expectedIncidentChangedAtValidator,
     secondStewardId: v.id("users"),
     incidentDescription: v.optional(v.string()),
     reviewNotes: v.optional(v.string()),
@@ -607,6 +626,7 @@ export const updateWithSecondSteward = mutation({
     if (!report) {
       throw new Error("Report not found");
     }
+    assertCurrentIncident(report, args.expectedIncidentChangedAt);
 
     if (report.isFinalized) {
       return failure("Cannot update a review for a finalized report");
@@ -684,9 +704,11 @@ export const updateWithSecondSteward = mutation({
         }
       : {};
 
+    const selfReportStamp = updates.isSelfReport !== undefined ? { selfReportAssessedAt: now } : {};
     await ctx.db.patch(args.reviewId, {
       ...cleanUpdates,
       ...assessmentStamp,
+      ...selfReportStamp,
       updatedAt: now,
     });
 
@@ -707,7 +729,7 @@ export const updateWithSecondSteward = mutation({
         // Linked reviews share the jointly submitted assessment (mirroring
         // create-with-second-steward), so copy it before stamping freshness.
         await ctx.db.patch(linkedReviewId, {
-          ...(isAssessment ? cleanUpdates : {}),
+          ...(isAssessment ? { ...cleanUpdates, ...selfReportStamp } : {}),
           userId: args.secondStewardId,
           ...assessmentStamp,
           updatedAt: now,
@@ -735,7 +757,7 @@ export const updateWithSecondSteward = mutation({
 
     if (existingSecondReview) {
       await ctx.db.patch(existingSecondReview._id, {
-        ...(isAssessment ? cleanUpdates : {}),
+        ...(isAssessment ? { ...cleanUpdates, ...selfReportStamp } : {}),
         linkedReviewId: args.reviewId,
         ...assessmentStamp,
         updatedAt: now,
@@ -772,6 +794,7 @@ export const updateWithSecondSteward = mutation({
       isNoDriverAtFault: updates.isNoDriverAtFault,
       videoTimestamp: updates.videoTimestamp,
       isSelfReport: updates.isSelfReport,
+      ...selfReportStamp,
       isAdjusted: updates.isAdjusted,
       adjustedReason: updates.adjustedReason,
       linkedReviewId: args.reviewId,
@@ -924,7 +947,7 @@ export const search = query({
         return {
           ...review,
           reviewer: user,
-          report,
+          report: report ? publicReport(report) : null,
           linkedReview: linkedReviewWithReviewer,
         };
       }),

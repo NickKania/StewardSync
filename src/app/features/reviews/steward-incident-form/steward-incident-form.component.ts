@@ -5,6 +5,8 @@ import {
   OnDestroy,
   signal,
   computed,
+  effect,
+  untracked,
 } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { ActivatedRoute, Router } from "@angular/router";
@@ -16,9 +18,19 @@ import {
 } from "@angular/forms";
 import { ConvexService } from "@core/services/convex.service";
 import { AuthService } from "@core/services/auth.service";
+import { SelfReportDiscordCacheService } from "@core/services/self-report-discord-cache.service";
 import { ToastService } from "@core/services/toast.service";
+import { IS_LOCAL_TEST_MODE } from "@core/test-mode/test-mode.entry";
 import { Penalty } from "@core/models/series.model";
 import { getReportingWindow } from "@core/utils/reporting-window";
+import {
+  matchDraftIncidentSelfReports,
+  type DraftSelfReportMatch,
+} from "@core/utils/steward-draft-self-report";
+import { getDiscordMessageId } from "@convex/lib/discordMessage";
+import type { SelfReportLinkCandidate } from "@convex/lib/selfReportAnalysis";
+import { getSelfReportDateRange, type SelfReportDateRange } from "@convex/lib/selfReportWindow";
+import type { Id } from "@convex/_generated/dataModel";
 import { CardComponent } from "@shared/components/card/card.component";
 import { ButtonComponent } from "@shared/components/button/button.component";
 import { BadgeComponent } from "@shared/components/badge/badge.component";
@@ -344,11 +356,178 @@ import { SelectOption } from "@shared/components/select/select.component";
                   </div>
 
                   <div>
-                    <app-toggle
-                      formControlName="isSelfReport"
-                      label="Self Report"
-                      hint="Driver self reported?"
-                    />
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                      <app-toggle
+                        formControlName="isSelfReport"
+                        label="Self Report"
+                        hint="Driver self reported?"
+                      />
+                      @if (!localTestMode()) {
+                        <app-button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          [loading]="selfReportChecking()"
+                          [disabled]="!eventId() || selfReportChecking()"
+                          (onClick)="refreshSelfReports()"
+                        >
+                          Refresh Self-Reports
+                        </app-button>
+                      }
+                    </div>
+
+                    @if (!localTestMode() && eventId()) {
+                      @if (selfReportChecking()) {
+                        <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                          Checking Discord self-reports for this event...
+                        </p>
+                      } @else if (selfReportError()) {
+                        <p class="mt-2 text-xs text-amber-800 dark:text-amber-300">
+                          {{ selfReportError() }}
+                        </p>
+                      } @else {
+                        @if (selectedSelfReportMatch(); as match) {
+                        <section
+                          aria-label="Auto-detected self-report"
+                          class="mt-2 space-y-2 rounded-lg border border-primary-200 border-l-4 bg-primary-50 p-3 dark:border-primary-800 dark:bg-primary-900/20"
+                        >
+                          <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
+                              <app-badge variant="primary" size="sm">
+                                Auto-detected self-report
+                              </app-badge>
+                              <app-badge
+                                [variant]="match.score >= 0.7 ? 'success' : 'warning'"
+                                size="sm"
+                              >
+                                {{ match.score | percent }} confidence
+                              </app-badge>
+                              @if (hasSafeDiscordUrl(match.candidate.messageUrl)) {
+                                <a
+                                  [href]="match.candidate.messageUrl"
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  class="text-sm font-medium text-primary-800 underline underline-offset-2 dark:text-primary-200"
+                                >
+                                  Open Discord message
+                                </a>
+                              }
+                            </div>
+                            @if (selfReportCachedFetchedAt(); as fetchedAt) {
+                              <span class="text-xs text-gray-500 dark:text-gray-400">
+                                Cached {{ fetchedAt | date: "shortTime" }}
+                              </span>
+                            }
+                          </div>
+
+                          <p class="text-xs text-gray-700 dark:text-gray-300">
+                            <span class="font-medium">Reporting Driver:</span>
+                            {{ match.candidate.reportingDriver.name }}
+                            @if (match.candidate.reportingDriver.carNumber !== undefined) {
+                              #{{ match.candidate.reportingDriver.carNumber }}
+                            }
+                            · <span class="font-medium">Involved Parties:</span>
+                            {{ match.candidate.reportedDriver.name }}
+                            @if (match.candidate.reportedDriver.carNumber !== undefined) {
+                              #{{ match.candidate.reportedDriver.carNumber }}
+                            }
+                            · Race
+                            {{
+                              match.candidate.raceMatch?.raceNumber ??
+                                match.candidate.parsed.raceInfo.raceNumber ??
+                                "unconfirmed"
+                            }}
+                            · Lap {{ match.candidate.parsed.lap || "unknown" }}
+                            · Turn {{ match.candidate.parsed.turn || "unknown" }}
+                          </p>
+
+                          <p class="text-xs text-gray-600 dark:text-gray-400">
+                            {{ match.reason }}
+                          </p>
+
+                          @if (
+                            match.candidate.displayDescription ||
+                            match.candidate.parsed.description
+                          ) {
+                            <blockquote
+                              class="whitespace-pre-wrap break-words text-sm text-gray-700 dark:text-gray-300"
+                            >
+                              {{
+                                match.candidate.displayDescription ||
+                                  match.candidate.parsed.description
+                              }}
+                            </blockquote>
+                          }
+
+                          @if (draftSelfReportMatches().length > 1) {
+                            <div class="flex flex-wrap items-center gap-2 pt-1">
+                              <span class="text-xs text-gray-600 dark:text-gray-400">
+                                Matching messages:
+                              </span>
+                              @for (
+                                option of draftSelfReportMatches();
+                                track option.candidate.candidateId;
+                                let idx = $index
+                              ) {
+                                <button
+                                  type="button"
+                                  class="rounded border px-2 py-0.5 text-xs transition-colors"
+                                  [class.border-primary-600]="
+                                    option.candidate.candidateId ===
+                                    match.candidate.candidateId
+                                  "
+                                  [class.bg-primary-600]="
+                                    option.candidate.candidateId ===
+                                    match.candidate.candidateId
+                                  "
+                                  [class.text-white]="
+                                    option.candidate.candidateId ===
+                                    match.candidate.candidateId
+                                  "
+                                  [class.border-gray-300]="
+                                    option.candidate.candidateId !==
+                                    match.candidate.candidateId
+                                  "
+                                  [class.dark:border-gray-600]="
+                                    option.candidate.candidateId !==
+                                    match.candidate.candidateId
+                                  "
+                                  (click)="
+                                    selectSelfReportCandidate(
+                                      option.candidate.candidateId
+                                    )
+                                  "
+                                >
+                                  #{{ idx + 1 }} (Lap
+                                  {{ option.candidate.parsed.lap || "?" }}, T{{
+                                    option.candidate.parsed.turn || "?"
+                                  }})
+                                </button>
+                              }
+                            </div>
+                          }
+
+                          <p class="text-xs text-gray-600 dark:text-gray-400">
+                            @if (isSelfReportEnabled()) {
+                              This Discord self-report will be linked when you submit.
+                            } @else {
+                              Self Report is off — this Discord message will not be linked.
+                            }
+                          </p>
+                        </section>
+                      } @else if (
+                        reportedDriverId() &&
+                        selfReportLoadedEventId() === eventId()
+                      ) {
+                        <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                          No matching Discord self-report found for this driver.
+                          @if (selfReportCachedFetchedAt(); as fetchedAt) {
+                            (Cached {{ fetchedAt | date: "shortTime" }})
+                          }
+                        </p>
+                      }
+                      }
+                    }
                   </div>
 
                   <div>
@@ -517,6 +696,7 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
   private fb = inject(FormBuilder);
   private convex = inject(ConvexService);
   private authService = inject(AuthService);
+  private discordCache = inject(SelfReportDiscordCacheService);
   private router = inject(Router);
   private route = inject(ActivatedRoute);
   private toast = inject(ToastService);
@@ -535,6 +715,18 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
   secondStewardId = signal<string>("");
   eventId = signal<string>("");
   raceId = signal<string>("");
+  reportedDriverId = signal<string>("");
+  lap = signal<string>("");
+  turn = signal<string>("");
+  incidentDescription = signal<string>("");
+  isSelfReportEnabled = signal<boolean>(false);
+  localTestMode = signal(false);
+  selfReportCandidates = signal<SelfReportLinkCandidate[]>([]);
+  selfReportLoadedEventId = signal<string | null>(null);
+  selfReportChecking = signal(false);
+  selfReportError = signal("");
+  selfReportCachedFetchedAt = signal<number | null>(null);
+  selectedSelfReportCandidateId = signal<string | null>(null);
   eventWithSeries = signal<any>(null);
   selectedSeriesId = signal<string>("");
   sourceReportId = signal<string | null>(null);
@@ -542,6 +734,10 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
   sourceReport = signal<any>(null);
   prefillApplied = signal(false);
   pendingPenaltyEventId = signal<string | null>(null);
+  private selfReportManuallyToggled = false;
+  private selfReportAutoEnabled = false;
+  private selfReportScanToken = 0;
+  private destroyed = false;
 
   driverOptions = computed(() => {
     return this.drivers().map((driver) => ({
@@ -578,8 +774,54 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
 
   currentUser = computed(() => this.authService.user());
   selectedEvent = computed(() => {
-    const eventId = this.form.get("eventId")?.value;
+    const eventId = this.eventId();
     return this.events().find((e) => e._id === eventId);
+  });
+
+  selectedEventDateRange = computed<SelfReportDateRange | null>(() => {
+    const event = this.selectedEvent();
+    if (!event || typeof event.eventDate !== "number") return null;
+    const seriesEvents = this.events().filter(
+      (entry) => String(entry.seriesId) === String(event.seriesId),
+    );
+    return getSelfReportDateRange(event.eventDate, seriesEvents);
+  });
+
+  draftSelfReportMatches = computed<DraftSelfReportMatch[]>(() => {
+    const eventId = this.eventId();
+    const reportedDriverId = this.reportedDriverId();
+    if (!eventId || !reportedDriverId || this.selfReportLoadedEventId() !== eventId) {
+      return [];
+    }
+    const event = this.selectedEvent();
+    const race = this.races().find((entry) => String(entry._id) === String(this.raceId()));
+    const driver = this.drivers().find(
+      (entry) => String(entry._id) === String(reportedDriverId),
+    );
+    return matchDraftIncidentSelfReports(this.selfReportCandidates(), {
+      seriesId: String(this.selectedSeriesId() || event?.seriesId || ""),
+      eventId,
+      trackName: event?.trackName || "",
+      raceId: this.raceId(),
+      raceNumber: typeof race?.raceNumber === "number" ? race.raceNumber : null,
+      reportedDriverId,
+      reportedDriverName: driver?.driverName ?? null,
+      reportedDriverNumber:
+        typeof driver?.driverNumber === "number" ? driver.driverNumber : null,
+      lap: this.lap(),
+      turn: this.turn(),
+      description: this.incidentDescription(),
+    });
+  });
+
+  selectedSelfReportMatch = computed<DraftSelfReportMatch | null>(() => {
+    const matches = this.draftSelfReportMatches();
+    if (!matches.length) return null;
+    const selectedId = this.selectedSelfReportCandidateId();
+    return (
+      matches.find((entry) => entry.candidate.candidateId === selectedId) ??
+      matches[0]
+    );
   });
 
   availableStewards = computed(() => {
@@ -705,6 +947,71 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
       reportId: [""],
       createAnother: [false],
     });
+
+    if (IS_LOCAL_TEST_MODE) {
+      void this.convex
+        .query(this.convex.api.testMode.getStatus, {})
+        .then(({ enabled }) => {
+          if (!this.destroyed) this.localTestMode.set(enabled);
+        })
+        .catch((error: unknown) =>
+          console.warn("Unable to check Local Test Mode status", error),
+        );
+    }
+
+    effect(
+      () => {
+        const eventId = this.eventId();
+        const dateRange = this.selectedEventDateRange();
+        const session = this.discordCache.session();
+        const localTest = this.localTestMode();
+        untracked(() => {
+          if (!eventId || !dateRange || !session || localTest) {
+            this.selfReportScanToken++;
+            this.selfReportCandidates.set([]);
+            this.selfReportLoadedEventId.set(null);
+            this.selfReportChecking.set(false);
+            this.selfReportError.set("");
+            this.selfReportCachedFetchedAt.set(null);
+            this.selectedSelfReportCandidateId.set(null);
+            return;
+          }
+          if (this.selfReportLoadedEventId() !== eventId) {
+            void this.loadSelfReportsForEvent(
+              eventId as Id<"events">,
+              dateRange,
+              session,
+              false,
+            );
+          }
+        });
+      },
+      { allowSignalWrites: true },
+    );
+
+    effect(
+      () => {
+        const matches = this.draftSelfReportMatches();
+        untracked(() => {
+          if (this.selfReportManuallyToggled) return;
+          const control = this.form.get("isSelfReport");
+          if (!control) return;
+          const hasStrongMatch = Boolean(
+            matches[0] && matches[0].score >= 0.7 && matches[0].autoLinkEligible,
+          );
+          if (hasStrongMatch && !control.value) {
+            control.setValue(true, { emitEvent: false });
+            this.isSelfReportEnabled.set(true);
+            this.selfReportAutoEnabled = true;
+          } else if (!hasStrongMatch && this.selfReportAutoEnabled && control.value) {
+            control.setValue(false, { emitEvent: false });
+            this.isSelfReportEnabled.set(false);
+            this.selfReportAutoEnabled = false;
+          }
+        });
+      },
+      { allowSignalWrites: true },
+    );
   }
 
   ngOnInit(): void {
@@ -771,10 +1078,36 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
 
     // Pre-select atFaultDriverId when reportedDriverId changes
     this.form.get("reportedDriverId")?.valueChanges.subscribe((value) => {
+      this.reportedDriverId.set(value || "");
+      this.selectedSelfReportCandidateId.set(null);
+      this.selfReportManuallyToggled = false;
+      if (this.selfReportAutoEnabled) {
+        this.form.get("isSelfReport")?.setValue(false, { emitEvent: false });
+        this.isSelfReportEnabled.set(false);
+        this.selfReportAutoEnabled = false;
+      }
       const atFaultDriverControl = this.form.get("atFaultDriverId");
       if (atFaultDriverControl && atFaultDriverControl.pristine) {
         atFaultDriverControl.setValue(value);
       }
+    });
+
+    this.form.get("lap")?.valueChanges.subscribe((value) => {
+      this.lap.set(String(value ?? ""));
+    });
+
+    this.form.get("turn")?.valueChanges.subscribe((value) => {
+      this.turn.set(String(value ?? ""));
+    });
+
+    this.form.get("incidentDescription")?.valueChanges.subscribe((value) => {
+      this.incidentDescription.set(String(value ?? ""));
+    });
+
+    this.form.get("isSelfReport")?.valueChanges.subscribe((value) => {
+      this.isSelfReportEnabled.set(Boolean(value));
+      this.selfReportManuallyToggled = true;
+      this.selfReportAutoEnabled = false;
     });
 
     this.form
@@ -782,6 +1115,80 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
       ?.valueChanges.subscribe((candidate: boolean) => {
         this.updateReviewNotesValidation(candidate);
       });
+  }
+
+  hasSafeDiscordUrl(url: string | undefined): boolean {
+    return !!url && !!getDiscordMessageId(url);
+  }
+
+  selectSelfReportCandidate(candidateId: string): void {
+    this.selectedSelfReportCandidateId.set(candidateId);
+  }
+
+  async refreshSelfReports(): Promise<void> {
+    const eventId = this.eventId();
+    const dateRange = this.selectedEventDateRange();
+    const session = this.discordCache.session();
+    if (!eventId || !dateRange || !session || this.localTestMode() || this.selfReportChecking()) {
+      return;
+    }
+    await this.loadSelfReportsForEvent(
+      eventId as Id<"events">,
+      dateRange,
+      session,
+      true,
+    );
+  }
+
+  private async loadSelfReportsForEvent(
+    eventId: Id<"events">,
+    dateRange: SelfReportDateRange,
+    session: ReturnType<SelfReportDiscordCacheService["session"]>,
+    forceRefresh: boolean,
+  ): Promise<void> {
+    const token = ++this.selfReportScanToken;
+    const isCurrent = () =>
+      !this.destroyed &&
+      token === this.selfReportScanToken &&
+      this.eventId() === eventId;
+
+    this.selfReportChecking.set(true);
+    this.selfReportError.set("");
+    const cached = forceRefresh ? undefined : this.discordCache.get(eventId, dateRange);
+    this.selfReportCachedFetchedAt.set(cached?.fetchedAt ?? null);
+
+    try {
+      const discordAccessToken = this.authService.requireDiscordAccessToken();
+      const api = this.convex.api.selfReportLinking;
+      const summary = cached
+        ? await this.convex.action(api.analyzeSelfReportMessages, {
+            eventId,
+            discordAccessToken,
+            messages: cached.messages,
+            truncated: cached.truncated,
+            useAI: false,
+          })
+        : await this.convex.action(api.processSelfReportsForEvent, {
+            eventId,
+            discordAccessToken,
+            includeMessages: true,
+            useAI: false,
+          });
+
+      if (!cached && summary.fetchedChannelBatch) {
+        this.discordCache.store(session, eventId, summary.fetchedChannelBatch);
+      }
+      if (!isCurrent()) return;
+      this.selfReportCandidates.set(summary.candidates);
+      this.selfReportLoadedEventId.set(eventId);
+    } catch (error) {
+      if (!isCurrent()) return;
+      const message =
+        error instanceof Error ? error.message : "Unable to check Discord self-reports";
+      this.selfReportError.set(message);
+    } finally {
+      if (isCurrent()) this.selfReportChecking.set(false);
+    }
   }
 
   private updateReviewNotesValidation(candidate: boolean): void {
@@ -797,6 +1204,7 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
     this.unsubscribes.forEach((unsub) => unsub());
   }
 
@@ -1277,6 +1685,10 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
         reportNumber = parsedTicketNumber;
       }
 
+      const matchedSelfReport = formValue.isSelfReport
+        ? this.selectedSelfReportMatch()
+        : null;
+
       const result = await this.convex.mutation(
         this.convex.api.reports.createBySteward,
         {
@@ -1312,6 +1724,44 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
         this.toast.error(result.error);
         this.submitting.set(false);
         return;
+      }
+
+      if (matchedSelfReport && result.data) {
+        try {
+          await this.convex.action(
+            this.convex.api.selfReportLinking.linkSelfReportToReport,
+            {
+              discordAccessToken: this.authService.requireDiscordAccessToken(),
+              reportId: result.data,
+              expectedReportedDriverId: formValue.reportedDriverId as Id<"drivers">,
+              expectedEventId: formValue.eventId as Id<"events">,
+              expectedRaceId: formValue.raceId as Id<"races">,
+              messageId: matchedSelfReport.candidate.messageId,
+              messageUrl: matchedSelfReport.candidate.messageUrl,
+              candidateId: matchedSelfReport.candidate.candidateId,
+              confidence: matchedSelfReport.score,
+              reason: matchedSelfReport.reason,
+              snippet:
+                matchedSelfReport.candidate.displayDescription ??
+                matchedSelfReport.candidate.parsed.description,
+            },
+          );
+          this.selfReportCandidates.update((candidates) =>
+            candidates.map((candidate) =>
+              candidate.candidateId === matchedSelfReport.candidate.candidateId
+                ? { ...candidate, linked: true }
+                : candidate,
+            ),
+          );
+        } catch (linkError) {
+          console.warn(
+            "Incident created, but failed to link Discord self-report:",
+            linkError,
+          );
+          this.toast.warning(
+            "Incident created, but the Discord self-report could not be linked automatically.",
+          );
+        }
       }
 
       this.toast.success("Incident created successfully");
@@ -1357,6 +1807,15 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
       reportId: "",
       createAnother: true,
     });
+
+    this.reportedDriverId.set("");
+    this.lap.set("");
+    this.turn.set("");
+    this.incidentDescription.set("");
+    this.isSelfReportEnabled.set(false);
+    this.selectedSelfReportCandidateId.set(null);
+    this.selfReportManuallyToggled = false;
+    this.selfReportAutoEnabled = false;
 
     this.form.markAsPristine();
     this.form.markAsUntouched();

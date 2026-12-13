@@ -18,6 +18,7 @@ export interface Report {
   status: ReportStatus;
   isFinalized: boolean;
   isSelfReport?: boolean;
+  incidentChangedAt?: number;
   isStewardReported?: boolean;
   videoLink?: string;
   videoTimestamp?: string;
