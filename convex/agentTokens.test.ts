@@ -1,0 +1,181 @@
+import { expect, it } from "bun:test";
+import { getFunctionName } from "convex/server";
+import type { ActionCtx, MutationCtx } from "./_generated/server";
+import { authenticateToken, create, insertToken, list, markRevoked, revoke, touchLastUsed } from "./agentTokens";
+import { resolveUserSession } from "./auth";
+import { hasScopeAndRole, hashAgentToken, isValidAgentTokenFormat, type AgentRole } from "./lib/agentTokens";
+import { generateSessionToken, hashToken } from "./lib/userSessions";
+
+type Row = Record<string, unknown>;
+
+function fixture() {
+  const rows = new Map<string, Row>();
+  let serial = 0;
+  const db = {
+    insert: async (table: string, data: Row) => {
+      const id = table + ++serial;
+      rows.set(id, { ...data, _id: id, table });
+      return id;
+    },
+    get: async (id: string) => rows.get(id) ?? null,
+    patch: async (id: string, data: Row) => Object.assign(rows.get(id)!, data),
+    query: (table: string) => {
+      let matches = [...rows.values()].filter(row => row.table === table);
+      const result = { collect: async () => matches, unique: async () => matches[0] ?? null };
+      return {
+        ...result,
+        withIndex: (_name: string, filter: (q: unknown) => void) => {
+          filter({ eq: (key: string, value: unknown) => {
+            matches = matches.filter(row => row[key] === value);
+          } });
+          return result;
+        },
+      };
+    },
+  };
+  const ctx = { db } as unknown as MutationCtx;
+  const action = {
+    runQuery: (_ref: unknown, args: { sessionToken: string }) => resolveUserSession._handler(ctx, args),
+    runMutation: (ref: Parameters<typeof getFunctionName>[0], args: never) => {
+      switch (getFunctionName(ref)) {
+        case "agentTokens:insertToken": return insertToken._handler(ctx, args);
+        case "agentTokens:markRevoked": return markRevoked._handler(ctx, args);
+        default: throw new Error("Unexpected mutation");
+      }
+    },
+  } as unknown as ActionCtx;
+
+  async function login(role: AgentRole) {
+    const roleId = await db.insert("roles", { name: role });
+    const userId = await db.insert("users", { name: role, roleId });
+    const sessionToken = generateSessionToken();
+    const sessionId = await db.insert("userSessions", {
+      userId, token: await hashToken(sessionToken), expiresAt: Date.now() + 60_000,
+    });
+    return {
+      roleId, userId, sessionId,
+      mint: (options: Partial<Parameters<typeof create._handler>[1]> = {}) =>
+        create._handler(action, { sessionToken, name: " Assistant ", scopes: ["read:reports"], ...options }),
+      list: (includeAllForAdmin = false) => list._handler(ctx, { sessionToken, includeAllForAdmin }),
+      revoke: (tokenId: Parameters<typeof revoke._handler>[1]["tokenId"]) =>
+        revoke._handler(action, { sessionToken, tokenId }),
+    };
+  }
+  return { rows, ctx, login };
+}
+
+it("returns a one-time secret and persists only its SHA-256 hash and display prefix", async () => {
+  const { rows, login } = fixture();
+  const owner = await login("steward");
+  const result = await owner.mint({ scopes: [" read:reports ", "read:reports"], expiresInDays: 1 });
+  expect(result.token).toMatch(/^ss_mcp_[0-9a-f]{64}$/);
+  expect(isValidAgentTokenFormat(result.token)).toBeTrue();
+  expect(isValidAgentTokenFormat(result.token + " ")).toBeFalse();
+  expect(result.tokenPrefix).toBe(result.token.slice(0, 15));
+  expect(result.expiresAt).toBe(result.createdAt + 86_400_000);
+  expect(result).toMatchObject({ mode: "read_only", roleScope: "steward", name: "Assistant", scopes: ["read:reports"] });
+  expect(rows.get(result.tokenId)).toMatchObject({
+    tokenHash: await hashToken(result.token), tokenPrefix: result.tokenPrefix, createdByUserId: owner.userId,
+  });
+  expect(JSON.stringify([...rows.values()])).not.toContain(result.token);
+  expect(JSON.stringify(await owner.list())).not.toContain(result.token);
+});
+
+it("rejects unsafe or invalid requests before storing a token", async () => {
+  const { login } = fixture();
+  const owner = await login("steward");
+  for (const scopes of [[], [" "], ["write:reports"], ["read:series", "read:unknown"]]) {
+    await expect(owner.mint({ scopes })).rejects.toThrow("scope");
+  }
+  for (const name of ["  ", "x".repeat(81)]) await expect(owner.mint({ name })).rejects.toThrow("name");
+  for (const expiresInDays of [0, -1, 366, 1.1, NaN, Infinity]) {
+    await expect(owner.mint({ expiresInDays })).rejects.toThrow("Expiration");
+  }
+  await expect(owner.mint({ roleScope: "league_manager" })).rejects.toThrow("cannot exceed");
+  await expect(owner.mint({ roleScope: "driver", scopes: ["read:reviews"] })).rejects.toThrow("read:reviews");
+  expect(await owner.list()).toEqual([]);
+});
+
+it("caps access at the token role and immediately applies demotions and scope minimums", async () => {
+  const { ctx, rows, login } = fixture();
+  const owner = await login("head_steward");
+  const { token, tokenId } = await owner.mint({ scopes: ["read:reviews"] });
+  const tokenHash = await hashAgentToken(token);
+  const auth = () => authenticateToken._handler(ctx, { tokenHash });
+  rows.get(tokenId)!.scopes = ["read:reviews", "write:series", "read:unknown"];
+  expect(await auth()).toMatchObject({
+    tokenId, tokenName: "Assistant", userId: owner.userId, effectiveRole: "head_steward",
+    mode: "read_only", scopes: ["read:reviews"],
+  });
+  rows.get(owner.roleId)!.name = "league_manager";
+  expect((await auth())?.effectiveRole).toBe("head_steward");
+  expect(hasScopeAndRole((await auth())!, "read:reviews")).toBeTrue();
+  expect(hasScopeAndRole((await auth())!, "read:series")).toBeFalse();
+  rows.get(owner.roleId)!.name = "driver";
+  const demoted = (await auth())!;
+  expect(demoted.effectiveRole).toBe("driver");
+  expect(hasScopeAndRole(demoted, "read:reviews")).toBeFalse();
+  expect(hasScopeAndRole(demoted, null, "steward")).toBeFalse();
+  rows.get(owner.roleId)!.name = "unknown";
+  expect(await auth()).toBeNull();
+  rows.delete(owner.roleId);
+  expect(await auth()).toBeNull();
+});
+
+it("rejects unknown hashes, expired tokens and deleted owners", async () => {
+  const { ctx, rows, login } = fixture();
+  const owner = await login("driver");
+  const { token, expiresAt } = await owner.mint({ expiresInDays: 1 });
+  const tokenHash = await hashAgentToken(token);
+  expect(await authenticateToken._handler(ctx, { tokenHash: "unknown" })).toBeNull();
+  expect(await authenticateToken._handler(ctx, { tokenHash, now: expiresAt })).toBeNull();
+  rows.delete(owner.userId);
+  expect(await authenticateToken._handler(ctx, { tokenHash })).toBeNull();
+});
+
+it("lists newest first without hashes and limits global access to opted-in league managers", async () => {
+  const { rows, ctx, login } = fixture();
+  const owner = await login("driver");
+  const admin = await login("league_manager");
+  const first = await owner.mint();
+  rows.get(first.tokenId)!.createdAt = 1;
+  const second = await admin.mint();
+  expect(await owner.list(true)).toHaveLength(1);
+  expect(await admin.list()).toHaveLength(1);
+  const all = await admin.list(true);
+  expect(all.map(item => item._id)).toEqual([second.tokenId, first.tokenId]);
+  expect(all[1]).toMatchObject({ createdByName: "driver", status: "active" });
+  for (const item of all) expect(item).not.toHaveProperty("tokenHash");
+  rows.get(owner.sessionId)!.expiresAt = Date.now();
+  await expect(owner.list()).rejects.toThrow("Your session has expired");
+  await expect(list._handler(ctx, { sessionToken: "invalid" })).rejects.toThrow("Your session has expired");
+});
+
+it("allows owner and league manager revocation and preserves the original actor and time", async () => {
+  const { rows, ctx, login } = fixture();
+  const owner = await login("driver");
+  const other = await login("event_manager");
+  const admin = await login("league_manager");
+  const { tokenId, token } = await owner.mint();
+  await expect(other.revoke(tokenId)).rejects.toThrow("Unauthorized");
+  const revokedAt = await owner.revoke(tokenId);
+  expect(await admin.revoke(tokenId)).toBe(revokedAt);
+  expect(rows.get(tokenId)).toMatchObject({ revokedAt, revokedByUserId: owner.userId });
+  expect(await authenticateToken._handler(ctx, { tokenHash: await hashAgentToken(token) })).toBeNull();
+  expect((await owner.list())[0].status).toBe("revoked");
+  const next = await owner.mint();
+  await admin.revoke(next.tokenId);
+  expect(rows.get(next.tokenId)?.revokedByUserId).toBe(admin.userId);
+});
+
+it("updates usage on first use and at the 60-second boundary", async () => {
+  const { ctx, rows, login } = fixture();
+  const { tokenId } = await (await login("driver")).mint();
+  const touch = (usedAt: number) => touchLastUsed._handler(ctx, { tokenId, usedAt });
+  await touch(1000);
+  expect(rows.get(tokenId)?.lastUsedAt).toBe(1000);
+  await touch(60_999);
+  expect(rows.get(tokenId)?.lastUsedAt).toBe(1000);
+  await touch(61_000);
+  expect(rows.get(tokenId)?.lastUsedAt).toBe(61_000);
+});

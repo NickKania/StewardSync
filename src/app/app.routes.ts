@@ -328,6 +328,15 @@ export const routes: Routes = [
     ],
   },
   {
+    path: "agent-connections",
+    canActivate: [authGuard, roleGuard],
+    data: { roles: ["steward", "head_steward", "event_manager", "league_manager"] },
+    loadComponent: () =>
+      import("@features/agent-connections/agent-connections.component").then(
+        (m) => m.AgentConnectionsComponent,
+      ),
+  },
+  {
     path: "admin",
     canActivate: [authGuard, roleGuard],
     data: { roles: ["event_manager", "league_manager"] },

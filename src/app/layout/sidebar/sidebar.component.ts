@@ -242,6 +242,12 @@ export class SidebarComponent implements OnDestroy, OnInit {
       icon: "events",
     },
     {
+      label: "Agent Connections",
+      path: "/agent-connections",
+      icon: "agent",
+      roles: ["steward", "head_steward", "event_manager", "league_manager"],
+    },
+    {
       label: "Series Management",
       path: "/admin/series",
       icon: "series",
