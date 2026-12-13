@@ -1,7 +1,10 @@
 import { expect, it } from "bun:test";
 import { getFunctionName } from "convex/server";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
-import { authenticateToken, create, insertToken, list, markRevoked, revoke, touchLastUsed } from "./agentTokens";
+import {
+  authenticateToken, create, getAccessPolicy, getMyAccess, insertToken, list, markRevoked,
+  revoke, saveAccessPolicy, touchLastUsed, updateAccessPolicy,
+} from "./agentTokens";
 import { resolveUserSession } from "./auth";
 import { hasScopeAndRole, hashAgentToken, isValidAgentTokenFormat, type AgentRole } from "./lib/agentTokens";
 import { generateSessionToken, hashToken } from "./lib/userSessions";
@@ -40,6 +43,7 @@ function fixture() {
       switch (getFunctionName(ref)) {
         case "agentTokens:insertToken": return insertToken._handler(ctx, args);
         case "agentTokens:markRevoked": return markRevoked._handler(ctx, args);
+        case "agentTokens:saveAccessPolicy": return saveAccessPolicy._handler(ctx, args);
         default: throw new Error("Unexpected mutation");
       }
     },
@@ -59,6 +63,10 @@ function fixture() {
       list: (includeAllForAdmin = false) => list._handler(ctx, { sessionToken, includeAllForAdmin }),
       revoke: (tokenId: Parameters<typeof revoke._handler>[1]["tokenId"]) =>
         revoke._handler(action, { sessionToken, tokenId }),
+      access: () => getMyAccess._handler(ctx, { userId: userId as never }),
+      policy: () => getAccessPolicy._handler(ctx, { sessionToken }),
+      setPolicy: (allowedRoles: AgentRole[], allowedUserIds: string[] = []) =>
+        updateAccessPolicy._handler(action, { sessionToken, allowedRoles, allowedUserIds: allowedUserIds as never }),
     };
   }
   return { rows, ctx, login };
@@ -132,6 +140,11 @@ it("caps access at the token role and immediately applies demotions and scope mi
   expect(hasScopeAndRole((await auth())!, "read:reviews")).toBeTrue();
   expect(hasScopeAndRole((await auth())!, "read:series")).toBeFalse();
   rows.get(owner.roleId)!.name = "driver";
+  // Without an individual allowlist entry, demoting to a disallowed role blocks MCP auth.
+  expect(await auth()).toBeNull();
+  // Granting the driver an explicit user exception keeps the token active, capped at driver.
+  const admin = await login("league_manager");
+  await admin.setPolicy(["head_steward", "event_manager", "league_manager"], [owner.userId]);
   const demoted = (await auth())!;
   expect(demoted.effectiveRole).toBe("driver");
   expect(hasScopeAndRole(demoted, "read:reviews")).toBeFalse();
@@ -140,6 +153,55 @@ it("caps access at the token role and immediately applies demotions and scope mi
   expect(await auth()).toBeNull();
   rows.delete(owner.roleId);
   expect(await auth()).toBeNull();
+});
+
+it("allows league managers to configure allowed roles and specific users dynamically", async () => {
+  const { ctx, login } = fixture();
+  const driver = await login("driver");
+  const steward = await login("steward");
+  const headSteward = await login("head_steward");
+  const admin = await login("league_manager");
+
+  // Defaults match head_steward, event_manager, league_manager.
+  expect(await driver.access()).toMatchObject({ canAccess: false, canConfigure: false });
+  expect(await steward.access()).toMatchObject({ canAccess: false, canConfigure: false });
+  expect(await headSteward.access()).toMatchObject({ canAccess: true, canConfigure: false });
+  expect(await admin.access()).toMatchObject({ canAccess: true, canConfigure: true });
+
+  // Non-league managers cannot read or update access policy.
+  await expect(headSteward.policy()).rejects.toThrow("Unauthorized");
+  await expect(headSteward.setPolicy(["steward"], [])).rejects.toThrow("Unauthorized");
+
+  // Grant steward role + specific driver; omit league_manager to verify it is always preserved.
+  const saved = await admin.setPolicy(["steward"], [driver.userId, driver.userId]);
+  expect(saved.allowedRoles).toEqual(["steward", "league_manager"]);
+  expect(saved.allowedUserIds).toEqual([driver.userId]);
+
+  const policy = await admin.policy();
+  expect(policy.allowedRoles).toEqual(["steward", "league_manager"]);
+  expect(policy.allowedUsers).toHaveLength(1);
+  expect(policy.allowedUsers[0]._id).toBe(driver.userId);
+
+  // Driver (allowlisted) and steward (role enabled) can now mint/list/authenticate; head_steward is blocked.
+  expect((await driver.access()).canAccess).toBeTrue();
+  expect((await steward.access()).canAccess).toBeTrue();
+  expect((await headSteward.access()).canAccess).toBeFalse();
+  await expect(headSteward.mint()).rejects.toThrow("Unauthorized");
+
+  const driverToken = await driver.mint({ roleScope: "driver", scopes: ["read:reports"] });
+  expect(await authenticateToken._handler(ctx, { tokenHash: await hashAgentToken(driverToken.token) })).toMatchObject({
+    effectiveRole: "driver",
+  });
+  const stewardToken = await steward.mint({ roleScope: "steward", scopes: ["read:reviews"] });
+  expect(await authenticateToken._handler(ctx, { tokenHash: await hashAgentToken(stewardToken.token) })).toMatchObject({
+    effectiveRole: "steward",
+  });
+
+  // Removing the driver exception immediately blocks both UI access and existing token auth.
+  await admin.setPolicy(["head_steward", "event_manager", "league_manager"], []);
+  expect((await driver.access()).canAccess).toBeFalse();
+  expect(await authenticateToken._handler(ctx, { tokenHash: await hashAgentToken(driverToken.token) })).toBeNull();
+  await expect(driver.list()).rejects.toThrow("Unauthorized");
 });
 
 it("rejects unknown hashes, expired tokens and deleted owners", async () => {

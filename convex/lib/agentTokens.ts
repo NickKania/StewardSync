@@ -8,6 +8,12 @@ export const AGENT_TOKEN_LAST_USED_THROTTLE_MS = 60_000;
 
 export const AGENT_ROLES = ["driver", "steward", "head_steward", "event_manager", "league_manager"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
+export const DEFAULT_AGENT_ACCESS_ROLES: readonly AgentRole[] = ["head_steward", "event_manager", "league_manager"];
+
+export interface AgentAccessPolicy {
+  allowedRoles: readonly AgentRole[];
+  allowedUserIds: readonly string[];
+}
 
 export const AGENT_READ_SCOPES = [
   "read:series", "read:events", "read:drivers", "read:reports",
@@ -100,4 +106,26 @@ export function getAgentTokenStatus(
 ): "active" | "expired" | "revoked" {
   if (token.revokedAt !== undefined) return "revoked";
   return token.expiresAt !== undefined && token.expiresAt <= now ? "expired" : "active";
+}
+
+export function normalizeAllowedAgentRoles(roles: readonly string[]): AgentRole[] {
+  const selected = new Set<AgentRole>(["league_manager"]);
+  for (const role of roles) {
+    if (!isAgentRole(role)) {
+      throw new UserFacingError(`Unsupported role: ${role}`);
+    }
+    selected.add(role);
+  }
+  return AGENT_ROLES.filter(role => selected.has(role));
+}
+
+export function hasAgentAccess(
+  policy: AgentAccessPolicy,
+  userId: string,
+  roleName: string | undefined,
+): boolean {
+  if (!roleName || !isAgentRole(roleName)) return false;
+  if (roleName === "league_manager") return true;
+  if (policy.allowedRoles.includes(roleName)) return true;
+  return policy.allowedUserIds.includes(userId);
 }

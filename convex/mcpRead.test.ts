@@ -318,7 +318,7 @@ async function endpoint() {
   const token = generateAgentToken();
   const id = "agentTokens_a";
   add(id, {
-    createdByUserId: steward.userId,
+    createdByUserId: head.userId,
     roleScope: "steward",
     name: "Assistant",
     scopes: [...steward.scopes],
