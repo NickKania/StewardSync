@@ -13,7 +13,7 @@ import {
   ɵinternalCreateApplication,
 } from "@angular/core";
 import { ActivatedRoute } from "@angular/router";
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { BehaviorSubject } from "rxjs";
 
 import { AuthService } from "@core/services/auth.service";
@@ -108,6 +108,24 @@ async function createDriverUserDetail(options: {
   return { component, query };
 }
 
+async function initAndWaitForInitialLoad(component: DriverUserDetailComponent) {
+  let initialLoad: Promise<void> | undefined;
+  const originalLoad = component.load.bind(component);
+  const loadSpy = spyOn(component, "load").mockImplementation(() => {
+    const promise = originalLoad();
+    initialLoad ??= promise;
+    return promise;
+  });
+
+  try {
+    component.ngOnInit();
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+    await initialLoad;
+  } finally {
+    loadSpy.mockRestore();
+  }
+}
+
 describe("DriverUserDetailComponent", () => {
   afterEach(() => {
     while (applications.length > 0) {
@@ -116,7 +134,7 @@ describe("DriverUserDetailComponent", () => {
   });
 
   it("shows grouped user stats from getUserProfile across multiple series without double-counting", async () => {
-    const { component } = await createDriverUserDetail({
+    const { component, query } = await createDriverUserDetail({
       params: { userId: "user-1" },
       queryImpl: async (endpoint) => {
         if (endpoint === "drivers:getUserProfile") {
@@ -168,10 +186,12 @@ describe("DriverUserDetailComponent", () => {
       },
     });
 
-    component.ngOnInit();
-    await component.load();
+    await initAndWaitForInitialLoad(component);
 
     expect(component.isUserMode()).toBe(true);
+    expect(
+      query.mock.calls.filter(([endpoint]) => endpoint === "drivers:getUserProfile"),
+    ).toHaveLength(1);
     expect(component.statsToShow()).toEqual({
       reportsFiledCount: 8,
       reportsAgainstCount: 5,
@@ -191,7 +211,7 @@ describe("DriverUserDetailComponent", () => {
   });
 
   it("shows standalone driver stats in driver mode", async () => {
-    const { component } = await createDriverUserDetail({
+    const { component, query } = await createDriverUserDetail({
       params: { id: "driver-series-b" },
       queryImpl: async (endpoint) => {
         if (endpoint === "drivers:getByIdWithUser") {
@@ -224,10 +244,12 @@ describe("DriverUserDetailComponent", () => {
       },
     });
 
-    component.ngOnInit();
-    await component.load();
+    await initAndWaitForInitialLoad(component);
 
     expect(component.isDriverMode()).toBe(true);
+    expect(
+      query.mock.calls.filter(([endpoint]) => endpoint === "drivers:getDriverStats"),
+    ).toHaveLength(1);
     expect(component.statsToShow()).toEqual({
       reportsFiledCount: 8,
       reportsAgainstCount: 2,

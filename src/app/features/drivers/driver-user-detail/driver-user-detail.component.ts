@@ -28,6 +28,11 @@ import { FINALIZATION_ROLES } from "@core/models/route-roles";
 import { debounceTime, Subject } from "rxjs";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { effect } from "@angular/core";
+import type { FunctionReturnType } from "convex/server";
+import { api } from "@convex/_generated/api";
+
+type UserProfileResult = FunctionReturnType<typeof api.drivers.getUserProfile>;
+type DriverStatsResult = FunctionReturnType<typeof api.drivers.getDriverStats>;
 
 interface SeriesPenaltyRow {
   _id: string;
@@ -886,7 +891,7 @@ export class DriverUserDetailComponent implements OnInit {
   private readonly _userId = signal<string | undefined>(undefined);
 
   loading = signal(true);
-  profile = signal<any>(null);
+  profile = signal<UserProfileResult>(null);
   selectedDriverIds = signal<string[]>([]);
   staffNoteDraft = signal<string>("");
   savingStaffNote = signal(false);
@@ -1017,7 +1022,7 @@ export class DriverUserDetailComponent implements OnInit {
     if (this.isDriverMode()) {
       return this.driver()?.externalId ?? null;
     }
-    return this.primaryUserSeriesProfile()?.externalId ?? null;
+    return null;
   });
   readonly showLinkedUserField = computed(() => this.isDriverMode());
   readonly showLinkedDriversField = computed(() => {
@@ -1042,7 +1047,7 @@ export class DriverUserDetailComponent implements OnInit {
   // Driver Mode signals
   driver = signal<any>(null);
   linkedUser = signal<any>(null);
-  stats = signal<any>(null);
+  stats = signal<DriverStatsResult>(null);
   penalties = signal<DriverSeriesPenaltyDetails[]>([]);
   penaltyHistory = signal<any[]>([]);
   penaltiesLoading = signal(false);
@@ -1092,30 +1097,7 @@ export class DriverUserDetailComponent implements OnInit {
     return this.visibleProfiles();
   });
 
-  aggregatedStats = computed(() => {
-    const profile = this.profile();
-    if (!profile) return null;
-    if (profile.stats) {
-      return profile.stats;
-    }
-
-    const profiles = profile.profiles || [];
-    return {
-      reportsFiledCount: 0,
-      reportsAgainstCount: profiles.reduce(
-        (sum: number, p: any) => sum + (p.reportsAgainstCount || 0),
-        0,
-      ),
-      pendingReports: profiles.reduce(
-        (sum: number, p: any) => sum + (p.pendingReports || 0),
-        0,
-      ),
-      finalizedReports: profiles.reduce(
-        (sum: number, p: any) => sum + (p.finalizedReports || 0),
-        0,
-      ),
-    };
-  });
+  aggregatedStats = computed(() => this.profile()?.stats ?? null);
 
   statsToShow = computed(() => {
     return this.isDriverMode() ? this.stats() : this.aggregatedStats();
@@ -1738,12 +1720,12 @@ export class DriverUserDetailComponent implements OnInit {
       }
     } else {
       const profile = this.visibleProfiles().find(
-        (p: any) => p.driverId === driverId,
+        (p) => p.driverId === driverId,
       );
       if (profile) {
         this.pendingDriverClass.update((state) => ({
           ...state,
-          [driverId]: profile.driverClass || "",
+          [driverId]: profile.driverClassId || "",
         }));
       }
     }
