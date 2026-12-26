@@ -1,3 +1,4 @@
+import { asActor } from "../tests/session";
 import { describe, expect, it, mock } from "bun:test";
 import type { Id } from "./_generated/dataModel";
 import { getDashboardPenaltyGroups } from "./driverSeriesPenalties";
@@ -75,10 +76,6 @@ describe("countSeriesDrivers", () => {
   });
 });
 
-type QueryHandler = {
-  _handler(ctx: unknown, args: { seriesId?: string }): Promise<unknown>;
-};
-
 it("lists enriched series in descending order using each series' indexed records", async () => {
   const series = [
     { _id: "new", name: "New" },
@@ -110,7 +107,7 @@ it("lists enriched series in descending order using each series' indexed records
     };
   });
 
-  const result = await (listForManagement as unknown as QueryHandler)._handler({ db: { query } }, {});
+  const result = await asActor(listForManagement)._handler({ db: { query } }, {});
   expect(order.mock.calls).toEqual([["desc"]]);
   expect(lookups).toEqual(series.flatMap(({ _id }) => [
     ["events", "by_series", "seriesId", _id],
@@ -149,7 +146,7 @@ it("shows inactive series penalties only when that series is requested", async (
       return { collect, withIndex: () => ({ collect, first: async () => null }) };
     },
   };
-  const handler = (getDashboardPenaltyGroups as unknown as QueryHandler)._handler;
+  const handler = asActor(getDashboardPenaltyGroups)._handler;
   expect(await handler({ db }, {})).toEqual([]);
   expect(await handler({ db }, { seriesId: "old" })).toMatchObject([
     { seriesId: "old", penalties: [{ _id: "assignment" }] },

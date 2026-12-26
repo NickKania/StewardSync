@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { getDriverStats, getUserProfile } from "./drivers";
+import { getDriverStats, getUserProfile, getById } from "./drivers";
 import { reportCounter } from "./reportCounter";
 import { stageScenario } from "./testMode";
+import { asActor } from "../tests/session";
 
 type Row = { _id: string; _creationTime: number } & Record<string, unknown>;
 type Predicate = (row: Row) => boolean;
@@ -112,10 +113,12 @@ function createInMemoryDb() {
 }
 
 const originalTestMode = process.env["STEWARDSYNC_TEST_MODE"];
+const originalCloudUrl = process.env["CONVEX_CLOUD_URL"];
 
 describe("grouped driver profile report counts", () => {
   beforeEach(() => {
     process.env["STEWARDSYNC_TEST_MODE"] = "true";
+    process.env["CONVEX_CLOUD_URL"] = "http://127.0.0.1:3210";
   });
 
   afterEach(() => {
@@ -123,6 +126,11 @@ describe("grouped driver profile report counts", () => {
       delete process.env["STEWARDSYNC_TEST_MODE"];
     } else {
       process.env["STEWARDSYNC_TEST_MODE"] = originalTestMode;
+    }
+    if (originalCloudUrl === undefined) {
+      delete process.env["CONVEX_CLOUD_URL"];
+    } else {
+      process.env["CONVEX_CLOUD_URL"] = originalCloudUrl;
     }
     spyOn(reportCounter, "inc").mockRestore();
     spyOn(reportCounter, "count").mockRestore();
@@ -388,9 +396,9 @@ describe("grouped driver profile report counts", () => {
     });
 
     const [groupedProfile, statsA, statsB] = await Promise.all([
-      getUserProfile._handler(state.ctx, { userId: multiSeriesUserId }),
-      getDriverStats._handler(state.ctx, { driverId: driverA }),
-      getDriverStats._handler(state.ctx, { driverId: driverB }),
+      asActor(getUserProfile, multiSeriesUserId, "driver")._handler(state.ctx, { userId: multiSeriesUserId }),
+      asActor(getDriverStats, multiSeriesUserId, "driver")._handler(state.ctx, { driverId: driverA }),
+      asActor(getDriverStats, multiSeriesUserId, "driver")._handler(state.ctx, { driverId: driverB }),
     ]);
 
     expect(groupedProfile).not.toBeNull();
@@ -491,7 +499,7 @@ describe("grouped driver profile report counts", () => {
       updatedAt: now,
     });
 
-    const groupedProfile = await getUserProfile._handler(state.ctx, {
+    const groupedProfile = await asActor(getUserProfile, unlinkedUserId, "driver")._handler(state.ctx, {
       userId: unlinkedUserId,
     });
     expect(groupedProfile!.profiles).toHaveLength(0);
@@ -527,18 +535,18 @@ describe("grouped driver profile report counts", () => {
       driver2ReviewStats,
       driver2RaceBanStats,
     ] = await Promise.all([
-      getUserProfile._handler(state.ctx, { userId: driver1UserId }),
-      getDriverStats._handler(state.ctx, {
+      asActor(getUserProfile, driver1UserId, "driver")._handler(state.ctx, { userId: driver1UserId }),
+      asActor(getDriverStats, driver1UserId, "driver")._handler(state.ctx, {
         driverId: review.driverIds.driver1,
       }),
-      getDriverStats._handler(state.ctx, {
+      asActor(getDriverStats, driver1UserId, "driver")._handler(state.ctx, {
         driverId: raceBan.driverIds.driver1,
       }),
-      getUserProfile._handler(state.ctx, { userId: driver2UserId }),
-      getDriverStats._handler(state.ctx, {
+      asActor(getUserProfile, driver2UserId, "driver")._handler(state.ctx, { userId: driver2UserId }),
+      asActor(getDriverStats, driver2UserId, "driver")._handler(state.ctx, {
         driverId: review.driverIds.driver2,
       }),
-      getDriverStats._handler(state.ctx, {
+      asActor(getDriverStats, driver2UserId, "driver")._handler(state.ctx, {
         driverId: raceBan.driverIds.driver2,
       }),
     ]);
@@ -587,5 +595,22 @@ describe("grouped driver profile report counts", () => {
       pendingReports: 0,
       finalizedReports: 2,
     });
+  });
+
+  it("rejects cross-account profile and stats reads", async () => {
+    const state = createInMemoryDb();
+    const now = Date.now();
+    const role = await state.insert("roles", { name: "driver", displayName: "Driver" });
+    const owner = await state.insert("users", { name: "Owner", roleId: role, createdAt: now });
+    const other = await state.insert("users", { name: "Other", roleId: role, createdAt: now });
+    const driver = await state.insert("drivers", {
+      driverName: "Owner Driver", userId: owner, steamId: "private-steam", note: "private note", createdAt: now,
+    });
+
+    await expect(asActor(getUserProfile, other, "driver")._handler(state.ctx, { userId: owner })).rejects.toThrow("Unauthorized");
+    await expect(asActor(getDriverStats, other, "driver")._handler(state.ctx, { driverId: driver })).rejects.toThrow("Unauthorized");
+    const publicView = await asActor(getById, owner, "driver")._handler(state.ctx, { driverId: driver });
+    expect(publicView).not.toHaveProperty("steamId");
+    expect(publicView).not.toHaveProperty("note");
   });
 });

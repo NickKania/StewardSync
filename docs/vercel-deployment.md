@@ -8,7 +8,7 @@ Vercel and Netlify offer frontend hosting with a global CDN, automatic HTTPS, an
 
 - A Vercel account
 - A Convex Cloud deployment (or self-hosted Convex instance)
-- Discord OAuth credentials (optional, for Discord login)
+- Discord application client ID for both Vercel and Convex
 
 ## Setup Steps
 
@@ -54,7 +54,6 @@ Add the following variables:
 
 | Variable | Value | Description |
 |----------|-------|-------------|
-| `PUBLIC_ENABLE_DEV_LOGIN` | `false` (recommended) | Enable dev login bypass for testing |
 | `DISCORD_CLIENT_ID` | Your Discord application client ID | Required for Discord login |
 
 ### 3. Deploy to Vercel
@@ -123,7 +122,8 @@ The build process (`scripts/vercel-build.sh`) automatically:
 1. Create Discord application at [discord.com/developers](https://discord.com/developers)
 2. Add redirect URL: `https://your-vercel-domain.com/auth/callback`
 3. Copy Client ID
-4. Add `DISCORD_CLIENT_ID` to Vercel environment variables
+4. Set `DISCORD_CLIENT_ID` in both the Vercel and Convex deployment environments. The values must match.
+5. Configure [browser sessions](ENVIRONMENT_VARIABLES.md#browser-sessions). Set `SESSION_SIGNING_KEY` in Convex only and make `PUBLIC_CONVEX_URL` available to the Vercel session function at runtime.
 
 ### Automatic Detection Fails
 
@@ -146,12 +146,11 @@ bun run detect:convex-url
 | Variable | Required | Default | Notes |
 |----------|----------|---------|-------|
 | `PUBLIC_CONVEX_URL` | Yes | - | Convex deployment URL |
-| `PUBLIC_ENABLE_DEV_LOGIN` | No | `false` | Dev login bypass (set to `true` only for testing) |
-| `DISCORD_CLIENT_ID` | No | - | Discord OAuth client ID |
+| `DISCORD_CLIENT_ID` | Yes | - | Discord OAuth client ID matching the Convex environment |
 
 ## Production Best Practices
 
-1. **Set `PUBLIC_ENABLE_DEV_LOGIN` to `false`** in production
+1. Leave `STEWARDSYNC_TEST_MODE` unset outside the isolated local fixture backend.
 2. **Add Discord OAuth credentials** for user authentication
 3. **Use separate Discord applications** for staging and production
 4. **Monitor Vercel logs** for build issues
@@ -222,7 +221,6 @@ Both platforms support environment variables:
 
 ```
 PUBLIC_CONVEX_URL=https://your-prod.convex.cloud
-PUBLIC_ENABLE_DEV_LOGIN=false
 ```
 
 ## Auto Deployments

@@ -16,9 +16,9 @@ Convex handles MCP JSON-RPC messages at `POST /mcp`. The separate `GET /mcp/heal
 ## Create and manage an agent connection
 
 1. Sign in with an account allowed to access **Agent Connections** (`/agent-connections`). By default this includes **Head Stewards**, **Event Managers**, and **League Managers**; League Managers can configure allowed roles and individual user exceptions directly from the **Access Controls** card on `/agent-connections`.
-2. Create a token with a recognizable name for each client. Choose the lowest role ceiling and smallest set of read scopes needed. Set an expiration when appropriate.
+2. Create a token with a recognizable name for each client. Choose the lowest role ceiling and smallest set of read scopes needed. New tokens default to 90 days. Every token expires within 365 days of creation, including older tokens issued without an expiration date. Use the shortest lifetime that fits the client.
 3. Copy the `ss_mcp_` token during the one-time reveal. Save it in a secret manager. If you lose it, create a replacement and revoke the old token.
-4. Connect the client and inspect `get_connection_info` and `tools/list` to verify access. Return to Agent Connections to check usage, expiration and revocation status or to revoke a token.
+4. Connect the client and inspect `get_connection_info` and `tools/list` to verify access. Return to Agent Connections to check usage, expiration and revocation status. **Revoke My Tokens** is an emergency control that immediately revokes every MCP token owned by the signed-in account.
 
 The client sends `Authorization: Bearer <token>` on each MCP request. The `agentTokens` table stores a hash for lookup and a short identifying prefix. The full secret cannot be recovered from the table.
 
@@ -52,7 +52,7 @@ Use these connection values for Cursor, Codex, VS Code or Antigravity. This gene
 
 ### Local stdio bridge
 
-For a client that launches a process, install Bun and run the bridge from the StewardSync repository. Supply the token through the client environment or a secret manager.
+For a client that launches a process, install Bun and run the bridge from the StewardSync repository. Supply the token through the client environment or a secret manager. The bridge requires HTTPS for remote endpoints and permits HTTP only for loopback URLs such as `127.0.0.1`.
 
 ```sh
 export STEWARDSYNC_MCP_URL='http://127.0.0.1:3211/mcp'
@@ -136,7 +136,7 @@ Use `tools/list` to discover the tools available to this connection. Pass the to
 | `list_race_ban_reviews` | `read:race_ban_reviews` | driver | Find visible race ban reviews. |
 | `list_stewards` | `read:users` | steward | Look up stewards. |
 
-Drivers can search only their linked drivers and see finalized reports or reports involving them. Report details include reviews only for staff with `read:reviews`. Race ban reviews are limited to linked drivers below the head steward role.
+Drivers can search only their linked drivers and see reports they filed and finalized reports involving their linked drivers. Report details include reviews only for staff with `read:reviews`. Race ban reviews are limited to linked drivers below the head steward role.
 
 ### Resources
 

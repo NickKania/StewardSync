@@ -1,4 +1,4 @@
-import { query, mutation } from "./_generated/server";
+import { protectedQuery as query, protectedMutation } from "./lib/protected";
 import { v } from "convex/values";
 import { requireRole } from "./lib/auth";
 import { Id } from "./_generated/dataModel";
@@ -120,7 +120,7 @@ export const getById = query({
   },
 });
 
-export const create = mutation({
+export const create = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     seriesId: v.id("series"),
@@ -140,7 +140,7 @@ export const create = mutation({
   },
 });
 
-export const update = mutation({
+export const update = protectedMutation("currentUserId")({
   args: {
     id: v.id("seriesPenalties"),
     currentUserId: v.id("users"),
@@ -155,7 +155,7 @@ export const update = mutation({
   },
 });
 
-export const remove = mutation({
+export const remove = protectedMutation("currentUserId")({
   args: { id: v.id("seriesPenalties"), currentUserId: v.id("users") },
   handler: async (ctx, args) => {
     await requireRole(ctx, args.currentUserId as Id<"users">, ["event_manager", "league_manager"]);
