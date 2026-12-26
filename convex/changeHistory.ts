@@ -1,5 +1,6 @@
+import { publicUser, requireStaff } from "./lib/reportAccess";
 import { isPrivateReportHistoryField } from "./lib/selfReportEvidence";
-import { query } from "./_generated/server";
+import { protectedQuery as query } from "./lib/protected";
 import { v } from "convex/values";
 
 export const getByEntity = query({
@@ -8,6 +9,7 @@ export const getByEntity = query({
     documentId: v.string(),
   },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const changes = await ctx.db
       .query("changeHistory")
       .withIndex("by_entity", (q) =>
@@ -23,7 +25,7 @@ export const getByEntity = query({
           : null;
         return {
           ...change,
-          changedByUser: user,
+          changedByUser: publicUser(user),
         };
       }),
     );
@@ -39,6 +41,7 @@ export const getByEntityField = query({
     fieldName: v.string(),
   },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     if (isPrivateReportHistoryField(args.tableName, args.fieldName)) return [];
     const changes = await ctx.db
       .query("changeHistory")
@@ -58,7 +61,7 @@ export const getByEntityField = query({
           : null;
         return {
           ...change,
-          changedByUser: user,
+          changedByUser: publicUser(user),
         };
       }),
     );
@@ -72,6 +75,7 @@ export const getReportHistory = query({
     reportId: v.id("reports"),
   },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const changes = await ctx.db
       .query("changeHistory")
       .withIndex("by_entity", (q) =>
@@ -87,7 +91,7 @@ export const getReportHistory = query({
           : null;
         return {
           ...change,
-          changedByUser: user,
+          changedByUser: publicUser(user),
         };
       }),
     );
@@ -101,6 +105,7 @@ export const getReviewHistory = query({
     reviewId: v.id("reviews"),
   },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const changes = await ctx.db
       .query("changeHistory")
       .withIndex("by_entity", (q) =>
@@ -116,7 +121,7 @@ export const getReviewHistory = query({
           : null;
         return {
           ...change,
-          changedByUser: user,
+          changedByUser: publicUser(user),
         };
       }),
     );

@@ -1,0 +1,115 @@
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "bun:test";
+
+const temporaryDirectories: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(temporaryDirectories.splice(0).map(directory => rm(directory, { recursive: true, force: true })));
+});
+
+it("uses a ZIP export, imports only the sanitized ZIP, and cleans the workspace", async () => {
+  const root = await mkdtemp(join(tmpdir(), "stewardsync-sync-test-"));
+  temporaryDirectories.push(root);
+  const fixtureDir = join(root, "fixture");
+  const exportDir = join(root, "exports");
+  const fakeBin = join(root, "bin");
+  await mkdir(join(fixtureDir, "users"), { recursive: true });
+  await mkdir(join(fixtureDir, "userSessions"), { recursive: true });
+  await mkdir(join(fixtureDir, "_tables"), { recursive: true });
+  await mkdir(fakeBin, { recursive: true });
+  await writeFile(join(fixtureDir, "README.md"), "production metadata\n");
+  await writeFile(join(fixtureDir, "users", "documents.jsonl"), `${JSON.stringify({
+    _id: "users:1", _creationTime: 1, name: "Production Person", discordId: "123456789012345678",
+    discordUsername: "production-user", roleId: "roles:driver", createdAt: 1,
+  })}\n`);
+  await writeFile(join(fixtureDir, "users", "generated_schema.jsonl"), '"uniform"\n');
+  await writeFile(join(fixtureDir, "userSessions", "documents.jsonl"), `${JSON.stringify({
+    _id: "userSessions:1", _creationTime: 1, token: "raw-session-token",
+  })}\n`);
+  await writeFile(join(fixtureDir, "_tables", "documents.jsonl"), `${JSON.stringify({
+    name: "users", id: 1,
+  })}\n`);
+  const fixtureZip = join(root, "fixture.zip");
+  const zipResult = Bun.spawnSync(["bsdtar", "-a", "-cf", fixtureZip, "."], { cwd: fixtureDir });
+  expect(zipResult.exitCode).toBe(0);
+
+  const importList = join(root, "import-list.txt");
+  const importedUsers = join(root, "imported-users.jsonl");
+  // Keep the fixture independent of the host's NVM and installed Node versions.
+  const fakeNvm = join(fakeBin, "nvm");
+  await writeFile(fakeNvm, '#!/usr/bin/env bash\n[[ "$*" == "use 20" ]]\n', { mode: 0o755 });
+  const fakeBun = join(fakeBin, "bun");
+  await writeFile(fakeBun, `#!/usr/bin/env bash
+set -euo pipefail
+if [ "\${1:-}" = "x" ] && [ "\${2:-}" = "convex" ] && [ "\${3:-}" = "export" ]; then
+  path=""
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "--path" ]; then path="$2"; shift 2; continue; fi
+    shift
+  done
+  cp "$FIXTURE_ZIP" "$path"
+  exit 0
+fi
+if [ "\${1:-}" = "scripts/sanitize-convex-export.ts" ]; then
+  exec "$REAL_BUN" "$@"
+fi
+if [ "\${1:-}" = "x" ] && [ "\${2:-}" = "convex" ] && [ "\${3:-}" = "import" ]; then
+  archive="\${@: -1}"
+  unzip -l "$archive" > "$IMPORT_LIST"
+  unzip -p "$archive" '*users/documents.jsonl' > "$IMPORTED_USERS"
+  exit 0
+fi
+echo "unexpected fake bun invocation" >&2
+exit 1
+`);
+  await chmod(fakeBun, 0o755);
+  const prodEnv = join(root, "production.env");
+  const devEnv = join(root, "development.env");
+  await writeFile(prodEnv, "CONVEX_DEPLOYMENT=prod/stewardsync\n");
+  await writeFile(devEnv, "CONVEX_DEPLOYMENT=dev/stewardsync\n");
+
+  const result = Bun.spawnSync(["bash", "scripts/sync-prod-data-to-dev.sh", "--yes"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      PATH: `${fakeBin}:${process.env.PATH}`,
+      FIXTURE_ZIP: fixtureZip,
+      IMPORT_LIST: importList,
+      IMPORTED_USERS: importedUsers,
+      REAL_BUN: process.execPath,
+      PROD_ENV_FILE: prodEnv,
+      DEV_ENV_FILE: devEnv,
+      EXPORT_DIR: exportDir,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(result.exitCode).toBe(0);
+  const archiveListing = await readFile(importList, "utf8");
+  expect(archiveListing).toContain("users/documents.jsonl");
+  expect(archiveListing).toContain("users/generated_schema.jsonl");
+  expect(archiveListing).toContain("_tables/documents.jsonl");
+  expect(archiveListing).not.toContain("userSessions/documents.jsonl");
+  const sanitizedUser = await readFile(importedUsers, "utf8");
+  expect(sanitizedUser).toContain("[DEV USER 1]");
+  expect(sanitizedUser).not.toContain("Production Person");
+  expect(sanitizedUser).not.toContain("123456789012345678");
+  expect(await readdir(exportDir)).toEqual([]);
+});
+
+it("refuses production and development env files that resolve to the same deployment", async () => {
+  const root = await mkdtemp(join(tmpdir(), "stewardsync-sync-same-target-"));
+  temporaryDirectories.push(root);
+  const env = join(root, "same.env");
+  await writeFile(env, "CONVEX_DEPLOYMENT=prod/same\n");
+  const result = Bun.spawnSync(["bash", "scripts/sync-prod-data-to-dev.sh", "--yes"], {
+    cwd: process.cwd(),
+    env: { ...process.env, PROD_ENV_FILE: env, DEV_ENV_FILE: env, EXPORT_DIR: join(root, "exports") },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(result.exitCode).toBe(1);
+  expect(new TextDecoder().decode(result.stderr)).toContain("same env file");
+});

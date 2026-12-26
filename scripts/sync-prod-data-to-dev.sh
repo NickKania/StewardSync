@@ -8,22 +8,22 @@ cd "$ROOT_DIR"
 PROD_ENV_FILE="${PROD_ENV_FILE:-.env.production}"
 DEV_ENV_FILE="${DEV_ENV_FILE:-.env.staging}"
 EXPORT_DIR="${EXPORT_DIR:-tmp/convex-exports}"
-INCLUDE_FILE_STORAGE="${INCLUDE_FILE_STORAGE:-false}"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/sync-prod-data-to-dev.sh [--yes] [--include-file-storage]
+Usage: scripts/sync-prod-data-to-dev.sh [--yes]
 
 Exports Convex data from the production deployment configured by .env.production
 and imports it into the development deployment configured by .env.staging.
 
-This overwrites the development deployment with the production snapshot.
+This copies a sanitized production dataset into development. Authentication,
+agent, test-mode and file-storage data are never copied. Raw and sanitized
+exports are temporary and deleted on exit.
 
 Environment overrides:
   PROD_ENV_FILE=.env.production   Source deployment env file
   DEV_ENV_FILE=.env.staging       Destination deployment env file
-  EXPORT_DIR=tmp/convex-exports   Snapshot output directory
-  INCLUDE_FILE_STORAGE=true       Include Convex file storage in the export
+  EXPORT_DIR=tmp/convex-exports   Parent directory for a temporary workspace
 
 Examples:
   scripts/sync-prod-data-to-dev.sh --yes
@@ -39,7 +39,8 @@ while [ "$#" -gt 0 ]; do
       CONFIRMED=true
       ;;
     --include-file-storage)
-      INCLUDE_FILE_STORAGE=true
+      echo "File storage is intentionally excluded from sanitized syncs." >&2
+      exit 1
       ;;
     --help|-h)
       usage
@@ -64,6 +65,28 @@ if [ ! -f "$DEV_ENV_FILE" ]; then
   exit 1
 fi
 
+if [ "$(realpath "$PROD_ENV_FILE")" = "$(realpath "$DEV_ENV_FILE")" ]; then
+  echo "Refusing to sync because production and development use the same env file." >&2
+  exit 1
+fi
+
+read_env_value() {
+  local file="$1"
+  local key="$2"
+  sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=[[:space:]]*//p" "$file" \
+    | head -n 1 \
+    | sed -E "s/^[\"']//; s/[\"']$//; s:/*$::"
+}
+
+for deployment_key in CONVEX_DEPLOYMENT PUBLIC_CONVEX_URL CONVEX_URL CONVEX_SELF_HOSTED_URL; do
+  production_value="$(read_env_value "$PROD_ENV_FILE" "$deployment_key")"
+  development_value="$(read_env_value "$DEV_ENV_FILE" "$deployment_key")"
+  if [ -n "$production_value" ] && [ "$production_value" = "$development_value" ]; then
+    echo "Refusing to sync because production and development resolve to the same deployment ($deployment_key)." >&2
+    exit 1
+  fi
+done
+
 if command -v nvm >/dev/null 2>&1; then
   nvm use 20
 elif [ -s "$HOME/.nvm/nvm.sh" ]; then
@@ -82,22 +105,30 @@ else
   echo "Warning: nvm was not found; continuing with Node $(node --version 2>/dev/null || echo unknown)." >&2
 fi
 
+if ! command -v bsdtar >/dev/null; then
+  echo "Install bsdtar (libarchive tools) before exporting any data." >&2
+  exit 1
+fi
+umask 077
 mkdir -p "$EXPORT_DIR"
-
-TIMESTAMP="$(date -u +"%Y%m%dT%H%M%SZ")"
-SNAPSHOT_PATH="$EXPORT_DIR/production-snapshot-$TIMESTAMP.zip"
+EXPORT_ROOT="$(realpath "$EXPORT_DIR")"
+WORK_DIR="$(mktemp -d "$EXPORT_ROOT/sync-XXXXXXXX")"
+RAW_DIR="$WORK_DIR/raw"
+SANITIZED_DIR="$WORK_DIR/sanitized"
+SANITIZED_ZIP="$WORK_DIR/sanitized.zip"
+RAW_ZIP="$WORK_DIR/production.zip"
+cleanup() {
+  rm -rf -- "$WORK_DIR"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 cat <<EOF
 Source:      $PROD_ENV_FILE
 Destination: $DEV_ENV_FILE
-Snapshot:    $SNAPSHOT_PATH
+Mode:        sanitized, temporary export only
 EOF
-
-if [ "$INCLUDE_FILE_STORAGE" = "true" ]; then
-  echo "File storage: included"
-else
-  echo "File storage: data tables only"
-fi
 
 if [ "$CONFIRMED" != "true" ]; then
   echo ""
@@ -114,19 +145,23 @@ if [ "$CONFIRMED" != "true" ]; then
   esac
 fi
 
-EXPORT_ARGS=(export --env-file "$PROD_ENV_FILE" --path "$SNAPSHOT_PATH")
-if [ "$INCLUDE_FILE_STORAGE" = "true" ]; then
-  EXPORT_ARGS+=(--include-file-storage)
-fi
+echo ""
+echo "Exporting production data to a temporary ZIP archive..."
+bun x convex export --env-file "$PROD_ENV_FILE" --path "$RAW_ZIP"
+mkdir -p "$RAW_DIR"
+bsdtar -xf "$RAW_ZIP" -C "$RAW_DIR"
+rm -f -- "$RAW_ZIP"
+
+echo "Sanitizing export and removing credentials, identifiers, evidence and content..."
+bun scripts/sanitize-convex-export.ts --input "$RAW_DIR" --output "$SANITIZED_DIR"
+(
+  cd "$SANITIZED_DIR"
+  bsdtar -a -cf "$SANITIZED_ZIP" -- *
+)
 
 echo ""
-echo "Exporting production data..."
-bun x convex "${EXPORT_ARGS[@]}"
+echo "Importing sanitized data into development with --replace-all..."
+bun x convex import --env-file "$DEV_ENV_FILE" --replace-all --yes "$SANITIZED_ZIP"
 
 echo ""
-echo "Importing snapshot into development with --replace-all..."
-bun x convex import --env-file "$DEV_ENV_FILE" --replace-all --yes "$SNAPSHOT_PATH"
-
-echo ""
-echo "Development data has been overwritten from production."
-echo "Snapshot retained at: $SNAPSHOT_PATH"
+echo "Development data has been overwritten with sanitized production data."

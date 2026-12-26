@@ -122,3 +122,17 @@ describe("SimGrid driver imports", () => {
     expect(drivers[1].isActive).toBe(false);
   });
 });
+
+it("keeps an existing user link isolated when a car number or handle changes owner", async () => {
+  const { ctx, drivers } = createTestContext([{
+    _id: "driver-1", championshipId: "series-1", driverName: "Original",
+    steamId: "original", username: "reused", userId: "linked", driverNumber: 10,
+  }]);
+  const result = await importOrUpdateDriver._handler(ctx, {
+    championshipId: "series-1", driverName: "New entrant",
+    steamId: "new", username: "reused", driverNumber: 10,
+  });
+  expect(result.action).toBe("created");
+  expect(drivers[0]).toMatchObject({ steamId: "original", userId: "linked" });
+  expect(drivers[1]).not.toHaveProperty("userId");
+});

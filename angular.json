@@ -119,6 +119,7 @@
         },
         "serve": {
           "builder": "@angular-devkit/build-angular:dev-server",
+          "options": { "proxyConfig": "scripts/session-proxy.cjs" },
           "configurations": {
             "production": {
               "buildTarget": "steward-sync:build:production"
