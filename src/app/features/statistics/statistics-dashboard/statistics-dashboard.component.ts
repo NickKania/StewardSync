@@ -244,10 +244,8 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
 
     const dynamicItems: LegendItem[] = this.seriesPenaltyDefinitions()
       .flatMap((penalty) =>
-        (penalty.thresholds ?? []).map((threshold) => {
-          const classNames = (threshold.driverClassObjects ?? [])
-            .map((driverClass) => driverClass.displayName)
-            .filter((name): name is string => Boolean(name))
+        penalty.thresholds.map((threshold) => {
+          const classNames = [...threshold.classNames]
             .sort((a, b) => a.localeCompare(b));
 
           const classText =
@@ -838,18 +836,13 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
     }
 
     try {
-      const [data, seriesPenalties] = await Promise.all([
-        this.convex.query(
-          this.convex.api.statistics.getSeriesLicensePointsWithPenalties,
-          { seriesId },
-        ),
-        this.convex.query(this.convex.api.seriesPenalties.listBySeries, {
-          seriesId,
-        }),
-      ]);
+      const { points, legend } = await this.convex.query(
+        this.convex.api.statistics.getSeriesOverview,
+        { seriesId },
+      );
       if (request !== this.seriesRequest || this.activeTab() !== STATISTICS_TABS.SERIES_OVERVIEW) return;
-      this.seriesPoints.set(data || []);
-      this.seriesPenaltyDefinitions.set((seriesPenalties as any[]) || []);
+      this.seriesPoints.set(points);
+      this.seriesPenaltyDefinitions.set(legend);
       this.updateQueryParams({
         series: this.selectedSeriesId(),
         event: undefined,
