@@ -85,19 +85,21 @@ export const runDriverImport = internalAction({
         name: string;
       }> = [];
 
+      const classIds = new Map<string, Id<"driverClasses">>();
       for (const simgridDriver of simgridDrivers) {
         const carNumber = simgridDriver.carNumber?.trim()
           ? Number(simgridDriver.carNumber)
           : undefined;
 
-        // Get or create driver class based on carClass from SimGrid
-        let driverClassId: Id<"driverClasses"> | undefined;
-        if (simgridDriver.carClass) {
-          const classResult: any = await ctx.runMutation(internal.driverClasses.getOrCreate, {
-            seriesId: args.championshipId,
-            className: simgridDriver.carClass,
-          });
+        const { carClass } = simgridDriver;
+        let driverClassId = carClass ? classIds.get(carClass) : undefined;
+        if (carClass && driverClassId === undefined) {
+          const classResult: { driverClassId: Id<"driverClasses"> } = await ctx.runMutation(
+            internal.driverClasses.getOrCreate,
+            { seriesId: args.championshipId, className: carClass },
+          );
           driverClassId = classResult.driverClassId;
+          classIds.set(carClass, driverClassId);
         }
 
         const result = await runImportOrUpdateDriver(ctx, {
