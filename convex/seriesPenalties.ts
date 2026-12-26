@@ -1,4 +1,5 @@
 import { query, mutation } from "./_generated/server";
+import { cacheQueryDocuments } from "./lib/queryCache";
 import { v } from "convex/values";
 import { requireRole } from "./lib/auth";
 import { Id } from "./_generated/dataModel";
@@ -8,9 +9,10 @@ export const list = query({
   handler: async (ctx) => {
     const seriesPenalties = await ctx.db.query("seriesPenalties").collect();
 
+    const get = cacheQueryDocuments(ctx.db);
     const seriesPenaltiesWithDetails = await Promise.all(
       seriesPenalties.map(async (sp) => {
-        const series = await ctx.db.get(sp.seriesId);
+        const series = await get(sp.seriesId);
         const thresholds = await ctx.db
           .query("seriesPenaltyThresholds")
           .withIndex("by_series_penalty", (q) => q.eq("seriesPenaltyId", sp._id))
@@ -20,7 +22,7 @@ export const list = query({
         const thresholdsWithDriverClasses = await Promise.all(
           thresholds.map(async (t) => {
             const driverClassObjects = await Promise.all(
-              t.driverClassIds.map(async (id) => await ctx.db.get(id)),
+              t.driverClassIds.map((id) => get(id)),
             ).then((classes) => classes.filter(Boolean));
 
             return {
@@ -50,9 +52,10 @@ export const listBySeries = query({
       .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
       .collect();
 
+    const get = cacheQueryDocuments(ctx.db);
     const seriesPenaltiesWithDetails = await Promise.all(
       seriesPenalties.map(async (sp) => {
-        const series = await ctx.db.get(sp.seriesId);
+        const series = await get(sp.seriesId);
         const thresholds = await ctx.db
           .query("seriesPenaltyThresholds")
           .withIndex("by_series_penalty", (q) => q.eq("seriesPenaltyId", sp._id))
@@ -62,7 +65,7 @@ export const listBySeries = query({
         const thresholdsWithDriverClasses = await Promise.all(
           thresholds.map(async (t) => {
             const driverClassObjects = await Promise.all(
-              t.driverClassIds.map(async (id) => await ctx.db.get(id)),
+              t.driverClassIds.map((id) => get(id)),
             ).then((classes) => classes.filter(Boolean));
 
             return {

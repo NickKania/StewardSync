@@ -1,4 +1,5 @@
 import { query, mutation } from "./_generated/server";
+import { cacheQueryDocuments } from "./lib/queryCache";
 import { v } from "convex/values";
 import { requireRole } from "./lib/auth";
 import { Id } from "./_generated/dataModel";
@@ -8,11 +9,12 @@ import { UserFacingError } from "./lib/errors";
 export const list = query({
   handler: async (ctx) => {
     const penalties = await ctx.db.query("penalties").collect();
+    const get = cacheQueryDocuments(ctx.db);
 
     // Populate series information
     return await Promise.all(
       penalties.map(async (penalty) => {
-        const series = await ctx.db.get(penalty.seriesId);
+        const series = await get(penalty.seriesId);
         return { ...penalty, series };
       })
     );
