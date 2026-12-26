@@ -1,4 +1,4 @@
-import { internalMutation, mutation, query } from "./_generated/server";
+import { type MutationCtx, internalMutation, mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { UserFacingError } from "./lib/errors";
 import { requireRole } from "./lib/auth";
@@ -43,30 +43,35 @@ export const getOrCreate = internalMutation({
     seriesId: v.id("series"),
     className: v.string(),
   },
-  handler: async (ctx, args) => {
-    // First, try to find existing driver class
-    const existing = await ctx.db
-      .query("driverClasses")
-      .withIndex("by_series_class", (q) =>
-        q.eq("seriesId", args.seriesId).eq("className", args.className)
-      )
-      .first();
-
-    if (existing) {
-      return { action: "existing" as const, driverClassId: existing._id };
-    }
-
-    // Create new driver class
-    const driverClassId = await ctx.db.insert("driverClasses", {
-      seriesId: args.seriesId,
-      className: args.className,
-      displayName: args.className, // Initially same as className
-      createdAt: Date.now(),
-    });
-
-    return { action: "created" as const, driverClassId };
-  },
+  handler: getOrCreateDriverClass,
 });
+
+export async function getOrCreateDriverClass(
+  ctx: MutationCtx,
+  args: { seriesId: Id<"series">; className: string },
+) {
+  // First, try to find existing driver class
+  const existing = await ctx.db
+    .query("driverClasses")
+    .withIndex("by_series_class", (q) =>
+      q.eq("seriesId", args.seriesId).eq("className", args.className)
+    )
+    .first();
+
+  if (existing) {
+    return { action: "existing" as const, driverClassId: existing._id };
+  }
+
+  // Create new driver class
+  const driverClassId = await ctx.db.insert("driverClasses", {
+    seriesId: args.seriesId,
+    className: args.className,
+    displayName: args.className, // Initially same as className
+    createdAt: Date.now(),
+  });
+
+  return { action: "created" as const, driverClassId };
+}
 
 export const create = mutation({
   args: {
