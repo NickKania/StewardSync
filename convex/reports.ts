@@ -1294,17 +1294,16 @@ export const listDashboard = query({
     limit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const reports = await ctx.db
+    const reports = ctx.db
       .query("reports")
       .withIndex("by_date")
-      .order("desc")
-      .collect();
+      .order("desc");
 
     const eventCache = new Map<string, any>();
     const seriesCache = new Map<string, any>();
     const result: any[] = [];
 
-    for (const report of reports) {
+    for await (const report of reports) {
       if (args.status && report.status !== args.status) {
         continue;
       }
