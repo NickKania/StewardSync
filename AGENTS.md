@@ -4,7 +4,7 @@
 
 - **Use bun instead of npm for all commands**
 - **Use node 20 through node version manager by running `nvm use 20`**
-- **Do not run build commands** - I will tell you if there are build issues
+- **Run builds selectively.** Prefer focused tests and type checks during development. Run `bun run build` when requested or when it can catch issues those checks may miss, such as after changes to dependencies, build configuration, or asset loading. Batch related edits before building and rerun only if a fix or later change could affect the result. Skip builds for documentation-only changes.
 - **Do not commit screenshots or proof images** - Screenshots and videos taken as verification evidence are for review only, never for source control. Keep them in the gitignored `screenshots/` directory (or in the thread/PR description) and never stage or commit media files from it.
 - **Attaching screenshots and videos to PR descriptions via secret GitHub Gist** - When asked to add verification screenshots or smoke-test videos to a PR (without committing them to the repo):
   1. Keep local files in the gitignored `screenshots/` directory.

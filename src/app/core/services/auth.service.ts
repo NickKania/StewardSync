@@ -67,6 +67,9 @@ export class AuthService implements OnDestroy {
   private _isLoading = signal(true);
   private _userId = signal<Id<"users"> | null>(null);
   private readonly _sessionVersion = signal(0);
+  // Unlike sessionVersion, this also changes on a silent token refresh.
+  private readonly _credentialVersion = signal(0);
+  readonly credentialVersion = this._credentialVersion.asReadonly();
   private _authEpoch = 0;
   private _externalAuthEpoch = 0;
 
@@ -278,6 +281,7 @@ export class AuthService implements OnDestroy {
     if (this.sessionExpiryTimer) clearTimeout(this.sessionExpiryTimer);
     if (this.sessionWarningTimer) clearTimeout(this.sessionWarningTimer);
     this.activeSession = { token: sessionToken, expiresAt, deviceId: device?.sessionId };
+    this._credentialVersion.update(version => version + 1);
     this._user.set(user);
     this._userId.set(user._id);
     if (renewing) this.convex.refreshSessionToken(sessionToken);
@@ -325,7 +329,8 @@ export class AuthService implements OnDestroy {
     await this.convex.mutation(this.convex.api.auth.revokeSession, { sessionToken });
   }
 
-  async loginWithDiscord(): Promise<void> {
+  async loginWithDiscord(options?: { reconnect?: boolean }): Promise<void> {
+    const previousUserId = this._userId();
     const clientId = environment.discordClientId || appRuntimeConfig.discordClientId;
     if (!clientId) {
       throw new Error("Discord client ID not configured");
@@ -450,7 +455,9 @@ export class AuthService implements OnDestroy {
     this.setLogoutPending(false);
     this._externalAuthEpoch += 1;
     this.bumpSessionVersion();
-    this.router.navigate(["/"]);
+    if (!options?.reconnect || previousUserId !== session.userId) {
+      this.router.navigate(["/"]);
+    }
   }
 
   async logout(): Promise<boolean> {

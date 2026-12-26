@@ -85,6 +85,7 @@ describe("Series navigation", () => {
 function createComponent() {
   const api = {
     series: { listForManagement: "series:listForManagement" },
+    events: { importFromSimGrid: "events:importFromSimGrid" },
     penalties: { list: "penalties:list" },
     seriesPenalties: { list: "seriesPenalties:list" },
     driverClasses: { getDriverClassesWithUsage: "classes" },
@@ -96,7 +97,14 @@ function createComponent() {
     emit: (value: unknown) => void;
     unsubscribe: ReturnType<typeof mock>;
   }[] = [];
+  const auth = {
+    requireUserId: () => "admin",
+    hasRole: () => true,
+    credentialVersion: signal(1),
+    loginWithDiscord: mock(async () => auth.credentialVersion.update(value => value + 1)),
+  };
   const convex = {
+    action: mock(async () => { throw new Error("Your session has expired. Sign in with Discord again to continue."); }),
     api,
     createReactiveQuery(name: string, args: { seriesId?: string }, onData?: (value: unknown) => void) {
       const data = signal<unknown>(undefined);
@@ -112,7 +120,7 @@ function createComponent() {
   const injector = Injector.create({
     providers: [
       { provide: ConvexService, useValue: convex },
-      { provide: AuthService, useValue: { requireUserId: () => "admin" } },
+      { provide: AuthService, useValue: auth },
     ],
   });
   const component = runInInjectionContext(injector, () => new SeriesManagementComponent());
@@ -123,10 +131,34 @@ function createComponent() {
     return matches[0];
   }
   const emitSeries = query("series:listForManagement").emit;
-  return { component, query, emitSeries, subscriptions };
+  return { component, query, emitSeries, subscriptions, auth };
 }
 
 describe("SeriesManagementComponent", () => {
+  it("offers reconnect only while the rejected session is still current", async () => {
+    const { component, auth } = createComponent();
+    const originalAlert = globalThis.alert;
+    globalThis.alert = mock(() => {});
+    try {
+      expect(component.canManageImports()).toBe(true);
+      await component.importEvents(seriesId);
+      expect(component.needsDiscordReconnect()).toBe(true);
+      expect(component.canManageImports()).toBe(false);
+      await component.reconnectDiscord();
+      expect(auth.loginWithDiscord).toHaveBeenCalledWith({ reconnect: true });
+      expect(component.canManageImports()).toBe(true);
+
+      const pending = component.importEvents(seriesId);
+      auth.credentialVersion.update(value => value + 1);
+      await pending;
+      expect(component.needsDiscordReconnect()).toBe(false);
+    } finally {
+      if (originalAlert) globalThis.alert = originalAlert;
+      else Reflect.deleteProperty(globalThis, "alert");
+      component.ngOnDestroy();
+    }
+  });
+
   it("parses the desktop table with all six column headings in order", async () => {
     const file = Bun.file(import.meta.dir + "/series-management.component.html");
     const template = parseTemplate(await file.text(), file.name!);

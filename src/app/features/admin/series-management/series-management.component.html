@@ -29,6 +29,15 @@
     </app-button>
   </div>
 
+  @if (needsDiscordReconnect()) {
+    <div role="alert" class="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+      Sign in again to manage SimGrid imports and schedules.
+      <app-button variant="secondary" size="sm" [loading]="reconnecting()" (onClick)="reconnectDiscord()">
+        Reconnect Discord
+      </app-button>
+    </div>
+  }
+
   <!-- Series List -->
   @if (loading()) {
     <app-loading text="Loading series..." />
@@ -216,10 +225,10 @@
           Copy From
         </app-button>
         @if (s.simgridLink) {
-          <app-button variant="secondary" size="sm" (onClick)="importEvents(s._id)" [disabled]="importing()">
+          <app-button variant="secondary" size="sm" (onClick)="importEvents(s._id)" [disabled]="importing() || !canManageImports()">
             {{ importing() ? "Importing..." : "Import Events" }}
           </app-button>
-          <app-button variant="secondary" size="sm" (onClick)="importDrivers(s._id)" [disabled]="importing()">
+          <app-button variant="secondary" size="sm" (onClick)="importDrivers(s._id)" [disabled]="importing() || !canManageImports()">
             {{ importing() ? "Importing..." : "Import Drivers" }}
           </app-button>
         }
@@ -594,6 +603,7 @@
         } @else if (s.simgridLink) {
           <app-scheduled-import-section
             [status]="getScheduledImportStatus(s._id)"
+            [disabled]="!canManageImports()"
             (cancelSchedule)="cancelScheduledImport(s._id)"
             (openSchedule)="openScheduleModal(s._id)"
           />
@@ -908,6 +918,7 @@
             (click)="saveScheduledImport()"
             [disabled]="
               scheduleSaving() ||
+              !canManageImports() ||
               !editableSchedule(scheduleForm.seriesId) ||
               scheduleForm.scheduledImportDays.length === 0 ||
               !scheduleForm.scheduledImportTime

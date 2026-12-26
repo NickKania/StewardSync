@@ -160,6 +160,14 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   });
 
   private unsubscribes: (() => void)[] = [];
+  private readonly rejectedCredential = signal<number | null>(null);
+  readonly needsDiscordReconnect = computed(
+    () => this.rejectedCredential() === this.authService.credentialVersion(),
+  );
+  readonly canManageImports = computed(
+    () => this.authService.hasRole("event_manager", "league_manager") && !this.needsDiscordReconnect(),
+  );
+  readonly reconnecting = signal(false);
   importing = signal(false);
   importResult = signal<{ created: number; skipped: number } | null>(null);
   copyLoading = signal(false);
@@ -759,10 +767,34 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     }
   }
 
+  async reconnectDiscord(): Promise<void> {
+    this.reconnecting.set(true);
+    try {
+      await this.authService.loginWithDiscord({ reconnect: true });
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Failed to reconnect Discord.");
+    } finally {
+      this.reconnecting.set(false);
+    }
+  }
+
+  private handleImportError(error: unknown, operation: string, credential: number): void {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    if (/session (?:has )?expired|sign in with Discord again/i.test(message)) {
+      // A refresh may have already replaced the credential that failed.
+      if (credential === this.authService.credentialVersion()) {
+        this.rejectedCredential.set(credential);
+        if (this.showScheduleModal) this.closeScheduleModal();
+      }
+    }
+    alert(`Failed to ${operation}: ${message}`);
+  }
+
   async importEvents(seriesId: Id<"series">): Promise<void> {
     this.importing.set(true);
     this.importResult.set(null);
 
+    const credential = this.authService.credentialVersion();
     try {
       const result = await this.convex.action(
         this.convex.api.events.importFromSimGrid,
@@ -781,8 +813,8 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       } else {
         alert("No events found on SimGrid.");
       }
-    } catch (error: any) {
-      alert(`Failed to import events: ${error.message}`);
+    } catch (error) {
+      this.handleImportError(error, "import events", credential);
     } finally {
       this.importing.set(false);
     }
@@ -792,6 +824,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     this.importing.set(true);
     this.importResult.set(null);
 
+    const credential = this.authService.credentialVersion();
     try {
       const series = await this.convex.query(this.convex.api.series.getById, {
         id: seriesId,
@@ -806,7 +839,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       }
 
       const result = await this.convex.action(
-        (this.convex.api as any).actions.importDriversFromSimGrid,
+        this.convex.api.actions.importDriversFromSimGrid,
         {
           currentUserId: this.authService.requireUserId(),
           championshipId: seriesId,
@@ -816,19 +849,24 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
 
       if (result.success) {
         const createdCount = result.results.filter(
-          (r: any) => r.action === "created",
+          (r) => r.action === "created",
         ).length;
         const updatedCount = result.results.filter(
-          (r: any) => r.action === "updated",
+          (r) => r.action === "updated",
         ).length;
-        alert(
+        const { updated, unchanged, skipped, failed, errors } = result.nicknameSync;
+        const summary = [
           `Successfully imported ${result.imported} drivers (${createdCount} created, ${updatedCount} updated)`,
-        );
+          `Discord nicknames: ${updated} updated, ${unchanged} already correct, ${skipped} skipped, ${failed} failed.`,
+          ...errors.slice(0, 5),
+        ];
+        if (errors.length > 5) summary.push(`...and ${errors.length - 5} more (see Convex logs)`);
+        alert(summary.join("\n"));
       } else {
         alert(`Failed to import drivers: ${result.error}`);
       }
-    } catch (error: any) {
-      alert(`Failed to import drivers: ${error.message}`);
+    } catch (error) {
+      this.handleImportError(error, "import drivers", credential);
     } finally {
       this.importing.set(false);
     }
@@ -904,11 +942,12 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     
     this.scheduleSaving.set(true);
     
+    const credential = this.authService.credentialVersion();
     try {
       const utcTime = this.localToUtcTime(form.scheduledImportTime);
       
       await this.convex.mutation(
-        (this.convex.api as any).scheduledImports.scheduleImport,
+        this.convex.api.scheduledImports.scheduleImport,
         {
           currentUserId: this.authService.requireUserId(),
           seriesId: form.seriesId,
@@ -918,8 +957,8 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       );
       
       if (this.scheduleForm === form) this.closeScheduleModal();
-    } catch (error: any) {
-      alert(`Failed to schedule import: ${error.message}`);
+    } catch (error) {
+      this.handleImportError(error, "schedule import", credential);
     } finally {
       this.scheduleSaving.set(false);
     }
@@ -930,13 +969,14 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       return;
     }
     
+    const credential = this.authService.credentialVersion();
     try {
       await this.convex.mutation(
-        (this.convex.api as any).scheduledImports.cancelScheduledImport,
+        this.convex.api.scheduledImports.cancelScheduledImport,
         { seriesId, currentUserId: this.authService.requireUserId() },
       );
-    } catch (error: any) {
-      alert(`Failed to cancel scheduled import: ${error.message}`);
+    } catch (error) {
+      this.handleImportError(error, "cancel scheduled import", credential);
     }
   }
 

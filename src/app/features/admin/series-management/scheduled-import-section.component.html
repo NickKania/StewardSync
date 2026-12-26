@@ -10,7 +10,8 @@
        <app-button
          variant="danger"
          size="sm"
-         (click)="cancelSchedule.emit()"
+         [disabled]="disabled"
+         (onClick)="cancelSchedule.emit()"
        >
          Cancel Schedule
        </app-button>
@@ -18,7 +19,8 @@
        <app-button
          variant="secondary"
          size="sm"
-         (click)="openSchedule.emit()"
+         [disabled]="disabled"
+         (onClick)="openSchedule.emit()"
        >
          <svg
            class="w-4 h-4 mr-1"

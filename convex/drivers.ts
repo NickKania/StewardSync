@@ -802,7 +802,7 @@ export const importOrUpdateDriver = internalMutation({
         isActive: true,
       });
 
-      return { action: "updated", driverId: driverInThisChampionship._id };
+      return { action: "updated" as const, driverId: driverInThisChampionship._id };
     }
 
     const unassignedDriver = existing.find(
@@ -821,7 +821,7 @@ export const importOrUpdateDriver = internalMutation({
         isActive: true,
       });
 
-      return { action: "updated", driverId: unassignedDriver._id };
+      return { action: "updated" as const, driverId: unassignedDriver._id };
     }
 
     const driverId = await ctx.db.insert("drivers", {
@@ -837,7 +837,7 @@ export const importOrUpdateDriver = internalMutation({
       createdAt: Date.now(),
     });
 
-    return { action: "created", driverId };
+    return { action: "created" as const, driverId };
   },
 });
 

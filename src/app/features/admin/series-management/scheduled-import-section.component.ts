@@ -13,6 +13,7 @@ import { formatDaysOfWeek, formatSeriesDateRange } from "./scheduled-import.util
 })
 export class ScheduledImportSectionComponent {
   @Input({ required: true }) status!: ScheduledImportStatus | undefined;
+  @Input() disabled = false;
   readonly cancelSchedule = output<void>();
   readonly openSchedule = output<void>();
 

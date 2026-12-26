@@ -23,7 +23,7 @@ export interface DiscordThread {
   thread_metadata?: DiscordThreadMetadata;
 }
 
-class DiscordRestError extends Error {
+export class DiscordRestError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
   }
