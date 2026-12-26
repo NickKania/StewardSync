@@ -36,12 +36,10 @@ export interface DriverPointsRow {
 }
 
 export interface SeriesPenaltyDefinition {
-  _id: string;
   penaltyName: string;
-  thresholds?: Array<{
-    _id: string;
+  thresholds: Array<{
     threshold: number;
-    driverClassObjects?: Array<{ displayName?: string }>;
+    classNames: string[];
   }>;
 }
 
