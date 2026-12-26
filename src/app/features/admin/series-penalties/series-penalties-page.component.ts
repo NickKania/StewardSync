@@ -173,7 +173,7 @@ export class SeriesPenaltiesPageComponent implements OnDestroy {
       })) ?? [],
     );
     try {
-      const classes = await this.convex.query(this.api.driverClasses.getDriverClassesWithUsage, {
+      const classes = await this.convex.query(this.api.driverClasses.listBySeries, {
         seriesId: series._id,
       });
       if (this.rule() === editor) this.classes.set(classes);
