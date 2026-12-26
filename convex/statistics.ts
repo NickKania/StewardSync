@@ -55,10 +55,17 @@ function raceSortValue(race: { raceNumber?: number; sessionName?: string }): num
   return Number.MAX_SAFE_INTEGER;
 }
 
-async function getEventReportsByRace(ctx: QueryCtx, eventId: Id<"events">) {
-  const reports = await ctx.db.query("reports")
-    .withIndex("by_event", (q) => q.eq("eventId", eventId))
-    .collect();
+async function getEventReportsByRace(
+  ctx: QueryCtx,
+  eventId: Id<"events">,
+  status?: Doc<"reports">["status"],
+) {
+  const table = ctx.db.query("reports");
+  const query = status
+    ? table.withIndex("by_event_and_status", (q) =>
+        q.eq("eventId", eventId).eq("status", status))
+    : table.withIndex("by_event", (q) => q.eq("eventId", eventId));
+  const reports = await query.collect();
   const byRace = new Map<Id<"races">, Doc<"reports">[]>();
   for (const report of reports) {
     const raceReports = byRace.get(report.raceId);
@@ -688,12 +695,10 @@ export const getEventTimePenaltySummary = query({
 
     races.sort((a, b) => raceSortValue(a) - raceSortValue(b));
 
-    const reportsByRace = await getEventReportsByRace(ctx, args.eventId);
+    const reportsByRace = await getEventReportsByRace(ctx, args.eventId, "finalized");
     const timePenaltySummary = await Promise.all(
       races.map(async (race) => {
-        const raceReports = reportsByRace.get(race._id) ?? [];
-
-        const finalizedReports = raceReports.filter((r) => r.status === "finalized");
+        const finalizedReports = reportsByRace.get(race._id) ?? [];
 
         const driverPenaltyMap = new Map<string, {
           driverId: string;
