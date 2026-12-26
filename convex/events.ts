@@ -3,6 +3,7 @@ import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { requireRole } from "./lib/auth";
+import { cacheQueryDocuments } from "./lib/queryCache";
 import { getSelfReportDateRange } from "./lib/selfReportWindow";
 import { fetchSimGridRaces } from "./lib/simgridRaces";
 
@@ -35,9 +36,10 @@ export const list = query({
       .collect();
 
     // Filter out events from inactive series and populate series information
+    const get = cacheQueryDocuments(ctx.db);
     const filteredEvents: any[] = [];
     for (const event of events) {
-      const series = await ctx.db.get(event.seriesId);
+      const series = await get(event.seriesId);
       if (series && series.isActive !== false) {
         filteredEvents.push({ ...event, series });
       }
