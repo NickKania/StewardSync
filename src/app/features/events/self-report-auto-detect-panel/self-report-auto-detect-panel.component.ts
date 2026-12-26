@@ -129,12 +129,12 @@ export class SelfReportAutoDetectPanelComponent {
     let linked = 0;
     const failures: string[] = [];
     try {
-      const discordAccessToken = this.auth.requireDiscordAccessToken();
+      const sessionToken = this.auth.requireSessionToken();
       for (const candidate of candidates) {
         if (!candidate.ticket || candidate.ticket.isFinalized || !candidate.match || candidate.linked) continue;
         try {
           await this.convex.action(this.convex.api.selfReportLinking.linkSelfReportToReport, {
-            discordAccessToken,
+            sessionToken,
             reportId: candidate.ticket.reportId,
             expectedReportedDriverId: candidate.ticket.expectedReportedDriverId,
             expectedEventId: candidate.ticket.expectedEventId,
@@ -168,7 +168,7 @@ export class SelfReportAutoDetectPanelComponent {
     this.error.set("");
     try {
       await this.convex.action(this.convex.api.selfReportLinking.unlinkSelfReport, {
-        discordAccessToken: this.auth.requireDiscordAccessToken(),
+        sessionToken: this.auth.requireSessionToken(),
         reportId: candidate.ticket.reportId,
       });
       this.updateLinked(candidate.candidateId, false);
@@ -186,7 +186,7 @@ export class SelfReportAutoDetectPanelComponent {
     this.clearScanResult();
     this.cachedDiscordFetchedAt.set(cached?.fetchedAt ?? null);
     try {
-      const args = { eventId: scope.eventId, discordAccessToken: this.auth.requireDiscordAccessToken() };
+      const args = { eventId: scope.eventId, sessionToken: this.auth.requireSessionToken() };
       const api = this.convex.api.selfReportLinking;
       let result: LinkingResult;
       if (scope.mode === "paste") {

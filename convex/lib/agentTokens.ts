@@ -5,6 +5,10 @@ export const AGENT_TOKEN_PREFIX = "ss_mcp_";
 export const AGENT_TOKEN_MODE = "read_only" as const;
 export type AgentTokenMode = typeof AGENT_TOKEN_MODE;
 export const AGENT_TOKEN_LAST_USED_THROTTLE_MS = 60_000;
+/** Maximum lifetime for an MCP credential, including credentials issued before expiry was mandatory. */
+export const AGENT_TOKEN_MAX_TTL_DAYS = 365;
+export const AGENT_TOKEN_MAX_TTL_MS = AGENT_TOKEN_MAX_TTL_DAYS * 86_400_000;
+export const AGENT_TOKEN_DEFAULT_TTL_DAYS = 90;
 
 export const AGENT_ROLES = ["driver", "steward", "head_steward", "event_manager", "league_manager"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
@@ -101,11 +105,26 @@ export function hasScopeAndRole(
 }
 
 export function getAgentTokenStatus(
-  token: { revokedAt?: number; expiresAt?: number },
+  token: { revokedAt?: number; expiresAt?: number; createdAt?: number },
   now = Date.now(),
 ): "active" | "expired" | "revoked" {
   if (token.revokedAt !== undefined) return "revoked";
-  return token.expiresAt !== undefined && token.expiresAt <= now ? "expired" : "active";
+  return getAgentTokenExpiresAt(token) <= now ? "expired" : "active";
+}
+
+/**
+ * Return the effective expiration for a token. Older rows may have no
+ * expiresAt, so they are bounded from their creation time for compatibility.
+ */
+export function getAgentTokenExpiresAt(
+  token: { createdAt?: number; expiresAt?: number },
+): number {
+  const createdAt = typeof token.createdAt === "number" && Number.isFinite(token.createdAt)
+    ? token.createdAt
+    : 0;
+  const boundedAt = createdAt + AGENT_TOKEN_MAX_TTL_MS;
+  if (typeof token.expiresAt !== "number" || !Number.isFinite(token.expiresAt)) return boundedAt;
+  return Math.min(token.expiresAt, boundedAt);
 }
 
 export function normalizeAllowedAgentRoles(roles: readonly string[]): AgentRole[] {

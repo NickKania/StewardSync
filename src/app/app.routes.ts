@@ -3,7 +3,6 @@ import { Routes } from "@angular/router";
 import { agentAccessGuard } from "@core/guards/agent-access.guard";
 import { authGuard } from "@core/guards/auth.guard";
 import { roleGuard } from "@core/guards/role.guard";
-import { appRuntimeConfig } from "@core/config/runtime-config";
 import { RouteRedirectComponent } from "@core/components/route-redirect/route-redirect.component";
 import { localTestModeRoutes } from "@core/test-mode/test-mode.entry";
 
@@ -39,17 +38,6 @@ export const routes: Routes = [
         (m) => m.LoginComponent,
       ),
   },
-  ...(appRuntimeConfig.enableDevLogin
-    ? [
-        {
-          path: "dev-login",
-          loadComponent: () =>
-            import("@features/auth/dev-login/dev-login.component").then(
-              (m) => m.DevLoginComponent,
-            ),
-        },
-      ]
-    : []),
   {
     path: "auth/callback",
     loadComponent: () =>

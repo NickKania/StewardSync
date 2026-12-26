@@ -155,7 +155,7 @@ it("restricts series, events and status counts to visible data", async () => {
   );
   const event = await read.getEventDetails._handler(ctx, { ...driver, eventId: "events_a" });
   expect(event.races.map((r) => r.sessionName)).toEqual(["Race 1", "Sprint"]);
-  expect(event.reportStatusCounts.total).toBe(6);
+  expect(event.reportStatusCounts.total).toBe(3);
   expect(await read.getSeriesDetails._handler(ctx, { ...driver, seriesId: "series_a" })).toMatchObject({
     driverCount: 2,
     eventCount: 1,
@@ -201,23 +201,26 @@ it("limits profiles to linked drivers and computes effective points and penaltie
 it("filters every report involvement path before pagination and redacts private fields", async () => {
   const { ctx } = fixture();
   const result = await read.listReports._handler(ctx, driver);
-  expect(result.reports.map((r) => r.reportId)).toEqual([17, 16, 15, 14, 13, 12]);
+  expect(result.reports.map((r) => r.reportId)).toEqual([15, 13, 12]);
   expect(JSON.stringify(result)).not.toContain("private");
   await expect(read.getReportDetails._handler(ctx, { ...driver, reportId: 11 })).rejects.toThrow(
     "Report not found",
   );
-  for (const args of [{ id: "reports_12" }, { reportId: 12 }, { reportId: 16 }]) {
+  for (const reportId of [14, 16, 17]) {
+    await expect(read.getReportDetails._handler(ctx, { ...driver, reportId })).rejects.toThrow("Report not found");
+  }
+  for (const args of [{ id: "reports_12" }, { reportId: 12 }, { reportId: 15 }]) {
     const report = await read.getReportDetails._handler(ctx, { ...driver, ...args, includeHistory: true });
     expect(report).not.toHaveProperty("reviews");
     expect(report).not.toHaveProperty("changeHistory");
     expect(JSON.stringify(report)).not.toContain("private");
   }
   expect(await read.listReports._handler(ctx, { ...driver, limit: 2, offset: 2 })).toMatchObject({
-    total: 6,
+    total: 3,
     limit: 2,
     offset: 2,
-    hasMore: true,
-    reports: [{ reportId: 15 }, { reportId: 14 }],
+    hasMore: false,
+    reports: [{ reportId: 12 }],
   });
   expect(
     await read.listReports._handler(ctx, {
@@ -227,7 +230,7 @@ it("filters every report involvement path before pagination and redacts private 
       isSelfReport: true,
     }),
   ).toMatchObject({ total: 1, hasMore: false, reports: [{ reportId: 15, appliedPenaltyName: "Contact" }] });
-  expect((await read.listReports._handler(ctx, { ...driver, search: "16" })).total).toBe(1);
+  expect((await read.listReports._handler(ctx, { ...driver, search: "16" })).total).toBe(0);
   expect(await read.listReports._handler(ctx, { ...steward, limit: 200 })).toMatchObject({
     total: 7,
     limit: 100,
@@ -319,6 +322,7 @@ async function endpoint() {
   const id = "agentTokens_a";
   add(id, {
     createdByUserId: head.userId,
+    createdAt: Date.now(),
     roleScope: "steward",
     name: "Assistant",
     scopes: [...steward.scopes],

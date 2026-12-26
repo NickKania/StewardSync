@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { correctVerified } from "./reviews";
 import { getById, list } from "./reports";
+import { asActor } from "../tests/session";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 
@@ -80,7 +81,7 @@ describe("league manager review corrections", () => {
     const state = fixture();
     Object.assign(state.documents.get("report")!, { atFaultDriverId: undefined, isNoDriverAtFault: true });
     await state.save();
-    const result = await getById._handler(state.ctx as unknown as QueryCtx, { reportId: "report" as Id<"reports"> });
+    const result = await asActor(getById as any)._handler(state.ctx as unknown as QueryCtx, { reportId: "report" as Id<"reports"> });
     expect(result?.atFaultDriver).toBeNull();
     expect(result?.reviews[0].atFaultDriver).toMatchObject({ championshipId: "series" });
     expect(result?.reviews[0].atFaultDriverId).toBe("otherDriver");
@@ -90,7 +91,7 @@ describe("league manager review corrections", () => {
     const state = fixture();
     Object.assign(state.documents.get("report")!, { atFaultDriverId: undefined, isNoDriverAtFault: true });
     await state.save();
-    const result = await list._handler(state.ctx as unknown as QueryCtx, {});
+    const result = await asActor(list as any)._handler(state.ctx as unknown as QueryCtx, {});
     expect(result[0].atFaultDriver).toBeNull();
     expect(result[0].isNoDriverAtFault).toBe(true);
   });
@@ -100,8 +101,8 @@ describe("league manager review corrections", () => {
     state.documents.get("driver")!.driverName = "Final ruling driver";
     state.documents.get("otherDriver")!.driverName = "Corrected assessment driver";
     await state.save();
-    const detail = await getById._handler(state.ctx as unknown as QueryCtx, { reportId: "report" as Id<"reports"> });
-    const reports = await list._handler(state.ctx as unknown as QueryCtx, {});
+    const detail = await asActor(getById as any)._handler(state.ctx as unknown as QueryCtx, { reportId: "report" as Id<"reports"> });
+    const reports = await asActor(list as any)._handler(state.ctx as unknown as QueryCtx, {});
     expect(detail?.atFaultDriver?.driverName).toBe("Final ruling driver");
     expect(reports[0].atFaultDriver?.driverName).toBe("Final ruling driver");
   });
@@ -112,8 +113,8 @@ describe("league manager review corrections", () => {
       const report = state.documents.get("report")!;
       Object.assign(report, { status, atFaultDriverId: undefined });
       delete report.isNoDriverAtFault;
-      const detail = await getById._handler(state.ctx as unknown as QueryCtx, { reportId: "report" as Id<"reports"> });
-      const reports = await list._handler(state.ctx as unknown as QueryCtx, {});
+      const detail = await asActor(getById as any)._handler(state.ctx as unknown as QueryCtx, { reportId: "report" as Id<"reports"> });
+      const reports = await asActor(list as any)._handler(state.ctx as unknown as QueryCtx, {});
       expect(detail?.atFaultDriver).toMatchObject({ championshipId: "series" });
       expect(reports[0].atFaultDriver).toMatchObject({ championshipId: "series" });
     });
@@ -122,7 +123,7 @@ describe("league manager review corrections", () => {
   it("retains the review-driver fallback for unfinalized reports", async () => {
     const state = fixture();
     Object.assign(state.documents.get("report")!, { atFaultDriverId: undefined, isFinalized: false });
-    const result = await getById._handler(state.ctx as unknown as QueryCtx, { reportId: "report" as Id<"reports"> });
+    const result = await asActor(getById as any)._handler(state.ctx as unknown as QueryCtx, { reportId: "report" as Id<"reports"> });
     expect(result?.atFaultDriver).toMatchObject({ championshipId: "series" });
   });
 

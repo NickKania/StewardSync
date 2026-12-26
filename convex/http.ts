@@ -1,3 +1,4 @@
+import { handleSessionRequest } from "./lib/sessionHttp";
 import { httpRouter, type ApiFromModules, type FunctionArgs } from "convex/server";
 import { ConvexError } from "convex/values";
 import { api, internal } from "./_generated/api";
@@ -24,7 +25,7 @@ type Reads = ApiFromModules<{
 }>;
 const refs: Reads = internal as unknown as Reads;
 const statistics: ApiFromModules<{ statistics: typeof import("./statistics") }>["statistics"] =
-  api.statistics;
+  (internal as unknown as ApiFromModules<{ statistics: typeof import("./statistics") }>).statistics;
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
@@ -106,8 +107,8 @@ function makeBackend(
           eventId: String(args["eventId"]),
         });
         if (name === "get_event_time_penalties")
-          return await ctx.runQuery(statistics.getEventTimePenaltySummary, { eventId });
-        const races = await ctx.runQuery(statistics.getEventRundown, { eventId });
+          return await ctx.runQuery(statistics.getEventTimePenaltySummaryInternal, { eventId });
+        const races = await ctx.runQuery(statistics.getEventRundownInternal, { eventId });
         if (scopes.includes("read:reviews")) return races;
         // The existing rundown derives provisional incident text from steward assessments.
         return races.map((race) => ({
@@ -221,6 +222,7 @@ export async function handleMcpHttpRequest(ctx: ActionCtx, request: Request): Pr
 }
 
 const http = httpRouter();
+http.route({ path: "/api/session", method: "POST", handler: httpAction(handleSessionRequest) });
 const handler = httpAction(handleMcpHttpRequest);
 http.route({ path: "/mcp/health", method: "GET", handler });
 for (const method of ["OPTIONS", "GET", "POST"] as const) http.route({ path: "/mcp", method, handler });

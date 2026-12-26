@@ -14,10 +14,17 @@ The StewardSync application now reads environment variables directly from the sy
 
 - `PUBLIC_CONVEX_URL`: The URL of your Convex backend (e.g., `http://127.0.0.1:3210` or `https://your-project.convex.cloud`)
 
-### Optional
+- `DISCORD_CLIENT_ID` — Required for Discord login. Set the same numeric client ID on the frontend and in that deployment’s Convex environment. Missing or mismatched configuration prevents sign-in. Configure the exact callback URL ending in `/auth/callback` and request only `identify`. No client secret belongs in the browser.
 
-- `PUBLIC_ENABLE_DEV_LOGIN`: Enable/disable the developer login page (`true`/`false`)
-- `DISCORD_CLIENT_ID`: Discord OAuth 2.0 client ID
+## Browser sessions
+
+- Set `SESSION_SIGNING_KEY` **only in the Convex deployment environment**. Generate a separate random value per deployment, for example with `openssl rand -hex 32`, and store it using the dashboard. Keep it out of browser configuration, version control and logs. Rotating the key invalidates current access tokens. Revoke the associated database sessions to invalidate device cookies too.
+- On Vercel, set `PUBLIC_CONVEX_URL` at runtime. The session function maps a Convex Cloud URL to its corresponding HTTP actions site. For a custom deployment, set `CONVEX_SITE_URL` on Vercel to its HTTPS actions origin.
+- Other hosting must proxy `POST /api/session` on the application origin to the matching Convex HTTP action. Preserve the session cookie, `Set-Cookie`, content type and `X-StewardSync` header. Disable caching and cross-origin access. Use HTTPS. Angular development uses a local proxy and defaults to the next port for a loopback backend. Set `CONVEX_SITE_URL` for a different actions port.
+- Each browser shares a host-only HttpOnly cookie across tabs. Access tokens last up to 15 minutes, renew during use and are checked against the session row on every protected operation. A session expires after 30 days or seven days of inactivity. Background renewals from idle tabs leave the inactivity deadline unchanged. Never copy session rows or signing keys between environments.
+
+### Optional backend settings
+
 - `DISCORD_BOT_TOKEN`: Discord bot token used for race ban review meeting notifications and self-report message fetching
 - `DISCORD_RACE_REVIEW_CHANNEL_ID`: Parent Discord **text channel** ID used to create private meeting threads
 - `DISCORD_SELF_REPORT_CHANNEL_ID`: Discord **text channel** ID where drivers submit self-reports for incident linking
@@ -35,7 +42,6 @@ cp .env.docker.example .env.docker
 # Set your variables
 export CONVEX_INSTANCE_SECRET=$(openssl rand -hex 32)
 export PUBLIC_CONVEX_URL=http://localhost:3210
-export PUBLIC_ENABLE_DEV_LOGIN=false
 ```
 
 ## Local Development
@@ -44,8 +50,12 @@ Create a `.env` file in the project root:
 
 ```bash
 PUBLIC_CONVEX_URL=http://127.0.0.1:3210
-PUBLIC_ENABLE_DEV_LOGIN=true
 DISCORD_CLIENT_ID=your-discord-client-id
+```
+
+Set `DISCORD_CLIENT_ID` separately in the Convex deployment environment. Keep the following optional secrets and channel settings on the backend.
+
+```bash
 DISCORD_BOT_TOKEN=your-discord-bot-token
 DISCORD_RACE_REVIEW_CHANNEL_ID=your-discord-text-channel-id
 DISCORD_SELF_REPORT_CHANNEL_ID=your-self-report-channel-id
@@ -64,12 +74,12 @@ The application supports three build configurations:
 
 ### Development (default)
 - Uses `environment.ts` with development defaults
-- Enables dev login
+- Use Local Test Mode for fixture identities
 - Local Convex URL
 
 ### Production
 - Uses `environment.prod.ts`
-- Disables dev login
+- Requires verified Discord sign-in
 - Production Convex URL
 
 ### Local

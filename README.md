@@ -32,8 +32,7 @@ cp .env.example .env
 
 Edit `.env` and set:
 - `PUBLIC_CONVEX_URL` — Your Convex deployment URL (cloud or self-hosted)
-- `PUBLIC_ENABLE_DEV_LOGIN` — Set to `true` for development, `false` for production
-- `DISCORD_CLIENT_ID` — Discord application client ID
+- `DISCORD_CLIENT_ID` — Set the same Discord application ID in the frontend configuration and the Convex deployment environment. Use a separate Discord application for each environment.
 
 ### 3. Set up Convex
 
@@ -85,14 +84,31 @@ bun run convex:deploy    # Deploy Convex functions
 | **Event Manager** | All head steward actions + manage series/events |
 | **League Manager** | Full administrative access + user/role management |
 
-Review corrections and finalized report detail edits require a current Discord OAuth sign-in.
-The browser keeps the access token in this tab's session storage until it expires or the user
-logs out. The backend verifies the token with Discord, derives the acting user, and calls an
-internal mutation for role checks and auditing. User-ID-only sessions and demo logins must
-sign in with Discord again before making these corrections.
+### Authentication and rollout
 
-Deploy the frontend and backend together: `reviews.correct` and
-`reports.updateFinalizedDetails` are actions, not client-callable mutations.
+Discord login uses PKCE with the `identify` scope. Convex verifies the issuing application,
+scope, expiry and Discord user before issuing a StewardSync session. Every protected
+request checks the session. Role changes revoke all browser sessions for the affected user.
+A manager must verify and link new driver accounts explicitly.
+
+Deploy the frontend and Convex changes together after configuring `DISCORD_CLIENT_ID`
+on both sides. Older clients and previously issued 30-day credentials stop working.
+Set a separate random `SESSION_SIGNING_KEY` in each Convex deployment and configure the
+[same-origin session endpoint](docs/ENVIRONMENT_VARIABLES.md#browser-sessions).
+A Secure, HttpOnly cookie keeps users signed in across reloads and tabs for up to
+30 days, with a seven-day inactivity limit and at most five browser sessions per account.
+The app renews short-lived access tokens in memory. Sign out on shared devices.
+
+The account menu supports individual and all-session sign-out. League managers can
+use **User Management → Edit User → Sign out all devices** to revoke another user's
+StewardSync sessions. The audit history records the manager, target user and time.
+This permits a fresh Discord login and leaves existing Discord grants and agent tokens
+unchanged. [Agent credentials](docs/MCP_SERVER.md)
+have separate expiration and revocation controls.
+
+For a development copy, follow [safe data sync](docs/SAFE_DATA_SYNC.md). Review
+and securely remove old unsanitized copies separately. Existing archives, historical
+logs, and previously issued Discord grants are unaffected by this code update.
 
 ## Project Structure
 

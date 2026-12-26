@@ -1,6 +1,8 @@
+import { requireStaff } from "./lib/reportAccess";
 import { cacheQueryDocuments } from "./lib/queryCache";
 import type { Doc, Id } from "./_generated/dataModel";
-import { query, type QueryCtx } from "./_generated/server";
+import { internalQuery, type QueryCtx } from "./_generated/server";
+import { protectedQuery as query } from "./lib/protected";
 import { v } from "convex/values";
 import { getDriverDisplayName } from "./lib/formatting";
 import { getEffectiveLicensePoints } from "./lib/penalties";
@@ -98,9 +100,7 @@ async function getSeriesPoints(
   return points;
 }
 
-export const getEventRundown = query({
-  args: { eventId: v.id("events") },
-  handler: async (ctx, args) => {
+const getEventRundownHandler = async (ctx: QueryCtx, args: { eventId: Id<"events"> }) => {
     const get = cacheQueryDocuments(ctx.db);
     const event = await get(args.eventId);
     if (!event) {
@@ -297,7 +297,19 @@ export const getEventRundown = query({
     );
 
     return rundown;
+};
+
+export const getEventRundown = query({
+  args: { eventId: v.id("events") },
+  handler: async (ctx, args) => {
+    requireStaff(ctx);
+    return getEventRundownHandler(ctx, args);
   },
+});
+
+export const getEventRundownInternal = internalQuery({
+  args: { eventId: v.id("events") },
+  handler: getEventRundownHandler,
 });
 
 /**
@@ -309,6 +321,7 @@ export const getEventRundown = query({
 export const debugEventRundownDriverMismatches = query({
   args: { eventId: v.id("events") },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const get = cacheQueryDocuments(ctx.db);
     const event = await get(args.eventId);
     if (!event) {
@@ -411,6 +424,7 @@ export const debugEventRundownDriverMismatches = query({
 export const getSeriesLicensePoints = query({
   args: { seriesId: v.id("series") },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const get = cacheQueryDocuments(ctx.db);
     const drivers = await ctx.db
       .query("drivers")
@@ -452,6 +466,7 @@ export const getSeriesLicensePoints = query({
 export const getSeriesLicensePointsWithPenalties = query({
   args: { seriesId: v.id("series") },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const get = cacheQueryDocuments(ctx.db);
     const drivers = await ctx.db
       .query("drivers")
@@ -599,6 +614,7 @@ export const getSeriesLicensePointsWithPenalties = query({
 export const debugSeriesDriverMismatches = query({
   args: { seriesId: v.id("series") },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const get = cacheQueryDocuments(ctx.db);
     const drivers = await ctx.db
       .query("drivers")
@@ -672,9 +688,7 @@ export const debugSeriesDriverMismatches = query({
   },
 });
 
-export const getEventTimePenaltySummary = query({
-  args: { eventId: v.id("events") },
-  handler: async (ctx, args) => {
+const getEventTimePenaltySummaryHandler = async (ctx: QueryCtx, args: { eventId: Id<"events"> }) => {
     const get = cacheQueryDocuments(ctx.db);
     const event = await get(args.eventId);
     if (!event) {
@@ -793,5 +807,17 @@ export const getEventTimePenaltySummary = query({
     );
 
     return timePenaltySummary;
+};
+
+export const getEventTimePenaltySummary = query({
+  args: { eventId: v.id("events") },
+  handler: async (ctx, args) => {
+    requireStaff(ctx);
+    return getEventTimePenaltySummaryHandler(ctx, args);
   },
+});
+
+export const getEventTimePenaltySummaryInternal = internalQuery({
+  args: { eventId: v.id("events") },
+  handler: getEventTimePenaltySummaryHandler,
 });

@@ -47,7 +47,7 @@ function createPanel(mode: "discord" | "paste" = "paste") {
     {
       provide: AuthService,
       useValue: {
-        getUserId: userId, sessionVersion: signal(0), hasRole: () => true, requireDiscordAccessToken: () => "fixture-token",
+        getUserId: userId, sessionVersion: signal(0), hasRole: () => true, requireSessionToken: () => "fixture-token",
       },
     },
     { provide: ToastService, useValue: { success } },
@@ -87,7 +87,7 @@ describe("SelfReportAutoDetectPanelComponent", () => {
     await component.scan();
     expect(action).toHaveBeenCalledTimes(1);
     expect(action).toHaveBeenCalledWith("process", {
-      eventId: EVENT_ID, discordAccessToken: "fixture-token", includeMessages: true,
+      eventId: EVENT_ID, sessionToken: "fixture-token", includeMessages: true,
     });
     expect(cache.get(EVENT_ID, RANGE)).toMatchObject(DISCORD_BATCH);
     expect(component.result()).toEqual(MATCH);
@@ -100,7 +100,7 @@ describe("SelfReportAutoDetectPanelComponent", () => {
     await component.scan();
 
     const analysisArgs = {
-      eventId: EVENT_ID, discordAccessToken: "fixture-token", messages: DISCORD_BATCH.messages, truncated: false,
+      eventId: EVENT_ID, sessionToken: "fixture-token", messages: DISCORD_BATCH.messages, truncated: false,
     };
     await component.scan();
     expect(action.mock.calls[1]).toEqual(["analyze", analysisArgs]);
@@ -124,7 +124,7 @@ describe("SelfReportAutoDetectPanelComponent", () => {
     action.mockResolvedValueOnce({ ...MATCH, fetchedChannelBatch: updatedBatch });
     await component.refreshFromDiscord();
     expect(action.mock.calls[2]).toEqual(["process", {
-      eventId: EVENT_ID, discordAccessToken: "fixture-token", includeMessages: true,
+      eventId: EVENT_ID, sessionToken: "fixture-token", includeMessages: true,
     }]);
     expect(cache.get(EVENT_ID, RANGE)).toMatchObject(updatedBatch);
     expect(component.cachedDiscordFetchedAt()).toBeNull();
@@ -139,7 +139,7 @@ describe("SelfReportAutoDetectPanelComponent", () => {
     await component.scan();
     await component.scan();
     expect(action.mock.calls[1]).toEqual(["analyze", {
-      eventId: EVENT_ID, discordAccessToken: "fixture-token", messages: DISCORD_BATCH.messages, truncated: true,
+      eventId: EVENT_ID, sessionToken: "fixture-token", messages: DISCORD_BATCH.messages, truncated: true,
     }]);
     expect(component.result()?.truncated).toBe(true);
     expect(component.autoLinkCandidates()).toEqual([]);
@@ -171,7 +171,7 @@ describe("SelfReportAutoDetectPanelComponent", () => {
     await component.scan();
     expect(action).toHaveBeenCalledTimes(1);
     expect(action).toHaveBeenCalledWith("analyze", {
-      eventId: "event", discordAccessToken: "fixture-token",
+      eventId: "event", sessionToken: "fixture-token",
       messages: [{
         id: expect.stringMatching(/^paste-[0-9a-f]{64}$/), authorId: "test-mode-driver_2",
         authorUsername: "", content: CONTENT, timestamp: EVENT_DATE, url: "",
