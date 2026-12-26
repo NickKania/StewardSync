@@ -86,8 +86,14 @@ function fixture() {
 }
 
 const originalTestMode = process.env["STEWARDSYNC_TEST_MODE"];
-beforeEach(() => { process.env["STEWARDSYNC_TEST_MODE"] = "true"; });
+const originalCloudUrl = process.env["CONVEX_CLOUD_URL"];
+beforeEach(() => {
+  process.env["STEWARDSYNC_TEST_MODE"] = "true";
+  process.env["CONVEX_CLOUD_URL"] = "http://127.0.0.1:3210";
+});
 afterEach(() => {
+  if (originalCloudUrl === undefined) delete process.env["CONVEX_CLOUD_URL"];
+  else process.env["CONVEX_CLOUD_URL"] = originalCloudUrl;
   if (originalTestMode === undefined) delete process.env["STEWARDSYNC_TEST_MODE"];
   else process.env["STEWARDSYNC_TEST_MODE"] = originalTestMode;
   spyOn(reportCounter, "inc").mockRestore();
@@ -116,6 +122,14 @@ it("fails closed on every endpoint with the flag absent or different from true",
   }
 });
 
+it("blocks fixture sign-in on hosted or unconfigured deployments even if the flag is set", async () => {
+  const { ctx } = fixture();
+  for (const url of ["https://example.convex.cloud", "http://localhost.example.com:3210", ""]) {
+    process.env["CONVEX_CLOUD_URL"] = url;
+    await expect(authenticateAs._handler(ctx, { roleOrKey: "league_manager" })).rejects.toThrow("Test mode is disabled");
+  }
+});
+
 async function ordinarySeries(state: ReturnType<typeof fixture>) {
   const now = Date.now();
   const seriesId = await state.insert("series", { name: "[TEST] Legacy", isActive: true, createdAt: now });
@@ -130,7 +144,11 @@ it("stages and operates on real workflows, then resets only the selected scenari
   const legacy = await ordinarySeries(state);
   const { users } = await ensureTestUsers._handler(state.ctx, {});
   const staff = await authenticateAs._handler(state.ctx, { roleOrKey: "league_manager" });
+  const driver = await authenticateAs._handler(state.ctx, { roleOrKey: "driver" });
+  const driver2 = await authenticateAs._handler(state.ctx, { roleOrKey: "driver_2" });
+  const head = await authenticateAs._handler(state.ctx, { roleOrKey: "head_steward" });
   const ordinaryReport = await create._handler(state.ctx, {
+    sessionToken: staff.sessionToken,
     reportingUserId: users.league_manager.id, reportedDriverId: legacy.driverId,
     eventId: legacy.eventId, raceId: legacy.raceId, lap: "1", turn: "2", description: "Ordinary report of an incident.",
   });
@@ -148,24 +166,24 @@ it("stages and operates on real workflows, then resets only the selected scenari
   expect(await getStatus._handler(state.ctx, {})).toEqual({ enabled: true });
 
   const created = await create._handler(state.ctx, {
-    reportingUserId: users.driver.id, reportingDriverId: demo.driverIds.driver1,
+    sessionToken: driver.sessionToken, reportingUserId: users.driver.id, reportingDriverId: demo.driverIds.driver1,
     reportedDriverId: demo.driverIds.driver2, eventId: demo.eventIds.round1, raceId: demo.raceIds.round1Race1,
     lap: "2", turn: "3", description: "A new ordinary report inside the staged series.",
   });
   const requestable = demo.driverSeriesPenalties.find((assignment) =>
     assignment.driverId === demo.driverIds.driver2 && assignment.requiresReview)!;
   expect(await getDriverRequirement._handler(state.ctx, {
-    userId: users.driver_2.id, driverSeriesPenaltyId: requestable.id,
+    sessionToken: driver2.sessionToken, userId: users.driver_2.id, driverSeriesPenaltyId: requestable.id,
   })).toMatchObject({ existingRequest: null, threshold: { threshold: 6, requiresReview: true } });
   const open = demo.raceBanReviews.openRaceBanReview;
   expect(await getDriverRequirement._handler(state.ctx, {
-    userId: users.driver.id, driverSeriesPenaltyId: open.driverSeriesPenaltyId,
+    sessionToken: driver.sessionToken, userId: users.driver.id, driverSeriesPenaltyId: open.driverSeriesPenaltyId,
   })).toMatchObject({ existingRequest: { _id: open.id, status: "open" } });
-  expect(await listPendingRequests._handler(state.ctx, { seriesId: demo.seriesId, userId: users.head_steward.id }))
+  expect(await listPendingRequests._handler(state.ctx, { sessionToken: head.sessionToken, seriesId: demo.seriesId, userId: users.head_steward.id }))
     .toHaveLength(1);
-  expect((await getPendingForReview._handler(state.ctx, {})).find(({ _id }) => _id === other.reports.singleReviewReport.id))
+  expect((await getPendingForReview._handler(state.ctx, { sessionToken: staff.sessionToken })).find(({ _id }) => _id === other.reports.singleReviewReport.id))
     .toMatchObject({ reviewCount: 1 });
-  expect((await getReadyForFinalization._handler(state.ctx, {})).find(({ _id }) => _id === other.reports.readyToFinalizeReport.id))
+  expect((await getReadyForFinalization._handler(state.ctx, { sessionToken: staff.sessionToken })).find(({ _id }) => _id === other.reports.readyToFinalizeReport.id))
     .toMatchObject({ reviewCount: 2 });
 
   const ownedReport = demo.reports.driver2FinalizedReport1.id;
@@ -196,7 +214,7 @@ it("stages and operates on real workflows, then resets only the selected scenari
   expect(await resolveTestSession._handler(state.ctx, { token: staff.sessionToken })).toBe(staff.user._id);
 
   const next = await create._handler(state.ctx, {
-    reportingUserId: users.driver.id, reportedDriverId: legacy.driverId,
+    sessionToken: driver.sessionToken, reportingUserId: users.driver.id, reportedDriverId: legacy.driverId,
     eventId: legacy.eventId, raceId: legacy.raceId, lap: "2", turn: "3", description: "Another ordinary report.",
   });
   expect((await state.get(next))?.reportId).toBe(previousNumber + 1);
@@ -234,7 +252,9 @@ for (const dependency of ["report", "threshold"] as const) {
     const now = Date.now();
     let externalId: string;
     if (dependency === "report") {
+      const { sessionToken } = await authenticateAs._handler(state.ctx, { roleOrKey: "driver" });
       externalId = await create._handler(state.ctx, {
+        sessionToken,
         reportingUserId: demo.users.driver.id, reportedDriverId: demo.driverIds.driver2,
         eventId: legacy.eventId, raceId: legacy.raceId, lap: "1", turn: "1", description: "An external reference.",
       });

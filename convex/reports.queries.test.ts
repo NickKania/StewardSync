@@ -1,6 +1,7 @@
 import { expect, it, mock } from "bun:test";
 import { getQueueCounts, list } from "./reports";
 import { getEventRundown } from "./statistics";
+import { asActor } from "../tests/session";
 
 const report = { _id: "report", eventId: "event", raceId: "race", status: "pending",
   reportingDriverId: "driver", reportedDriverId: "driver", atFaultDriverId: "driver" };
@@ -14,7 +15,7 @@ it("uses the compound index and limits reports before hydrating shared documents
   });
   const get = mock(async (id: string) => id === "driver" ? { _id: id } : null);
   const query = mock((_table: string) => ({ withIndex }));
-  const result = await (list as any)._handler({ db: { query, get } }, {
+  const result = await asActor(list)._handler({ db: { query, get } }, {
     eventId: "event", status: "pending", limit: 2,
   });
 
@@ -22,7 +23,7 @@ it("uses the compound index and limits reports before hydrating shared documents
   expect(range.eq.mock.calls).toEqual([["eventId", "event"], ["status", "pending"]]);
   expect(take).toHaveBeenCalledWith(2);
   expect(query.mock.calls).toEqual([["reports"]]);
-  expect(get.mock.calls).toEqual([["driver"], ["event"], ["race"]]);
+  expect(get.mock.calls).toEqual([["actor"], ["driver"], ["event"], ["race"]]);
   expect(result).toHaveLength(2);
 });
 
@@ -31,7 +32,7 @@ it("counts each queue using a status index range", async () => {
   const withIndex = mock((_index: string, bound: (q: { eq: typeof eq }) => unknown) => ({
     collect: async () => bound({ eq }) === "pending" ? [report, report] : [report],
   }));
-  const result = await (getQueueCounts as any)._handler({
+  const result = await asActor(getQueueCounts)._handler({
     db: { query: () => ({ withIndex }) },
   }, {});
 
@@ -48,11 +49,40 @@ it("reads event reports once and keeps each rundown row with its race", async ()
         : [{ ...report, status: "finalized", isNoDriverAtFault: true, reportId: 7 }],
     }),
   }));
-  const result = await (getEventRundown as any)._handler({
+  const result = await asActor(getEventRundown)._handler({
     db: { get: async () => ({ _id: "event" }), query },
   }, { eventId: "event" });
 
   expect(query.mock.calls).toEqual([["races"], ["reports"]]);
   expect(result.map((race: { reports: { reportId: number }[] }) =>
     race.reports.map((row) => row.reportId))).toEqual([[7], []]);
+});
+
+it("filters driver report access and never returns staff notes or reviews through nested records", async () => {
+  const { getById } = await import("./reports");
+  const records = new Map<string, object>([
+    ["mine", { _id: "mine", reportingUserId: "self", reportedDriverId: "rival",
+      status: "pending", description: "My report", officialNotes: "internal", selfReportSnippet: "sensitive" }],
+    ["other", { _id: "other", reportingUserId: "other-user", reportedDriverId: "rival", status: "pending" }],
+    ["linked", { _id: "linked", reportingUserId: "other-user", reportedDriverId: "my-driver", status: "finalized",
+      appliedPenalty: "other-user", officialNotes: "internal", reportingDriverId: "rival" }],
+    ["other-user", { _id: "other-user", discordUsername: "private-handle", note: "internal", discordId: "100" }],
+    ["rival", { _id: "rival", note: "private", steamId: "private", userId: "other-user" }],
+  ]);
+  const ctx = { db: {
+    get: async (id: string) => records.get(id) ?? null,
+    normalizeId: () => null,
+    query(table: string) {
+      if (table !== "drivers") throw new Error("Driver details must not read staff reviews");
+      return { withIndex: () => ({ collect: async () => [{ _id: "my-driver" }] }) };
+    },
+  } };
+  const read = (reportId: string) => asActor(getById, "self", "driver")._handler(ctx, { reportId });
+  expect(await read("other")).toBeNull();
+  expect(await read("mine")).toMatchObject({ description: "My report", reviews: [] });
+  const linked = await read("linked");
+  expect(linked).toMatchObject({ reviews: [], appliedPenaltyObj: null });
+  for (const result of [await read("mine"), linked]) {
+    expect(JSON.stringify(result)).not.toMatch(/officialNotes|selfReportSnippet|private|internal|discordId|steamId/);
+  }
 });

@@ -1,4 +1,6 @@
-import { query, mutation, internalMutation } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
+import { internalMutation, type QueryCtx } from "./_generated/server";
+import { protectedMutation, protectedQuery } from "./lib/protected";
 import { v } from "convex/values";
 import { UserFacingError } from "./lib/errors";
 import { getCurrentUserRole } from "./lib/auth";
@@ -7,7 +9,7 @@ import {
   isSeriesPenaltyThresholdMet,
 } from "./lib/penalties";
 
-const getLinkedRaceBanReview = async (ctx: any, dsp: any) => {
+const getLinkedRaceBanReview = async (ctx: QueryCtx, dsp: Doc<"driverSeriesPenalties">) => {
   if (dsp.raceBanReviewId) {
     const linkedById = await ctx.db.get(dsp.raceBanReviewId);
     if (linkedById) {
@@ -24,6 +26,35 @@ const getLinkedRaceBanReview = async (ctx: any, dsp: any) => {
 
   return linkedByPenalty;
 };
+
+const publicDriver = (driver: Doc<"drivers"> | null) => driver ? {
+  _id: driver._id,
+  driverNumber: driver.driverNumber,
+  driverName: driver.driverName,
+  officialName: driver.officialName,
+  username: driver.username,
+  driverClassId: driver.driverClassId,
+  championshipId: driver.championshipId,
+  userId: driver.userId,
+  isActive: driver.isActive,
+} : null;
+
+const publicReview = (review: Doc<"raceBanReviews"> | null) => review ? {
+  _id: review._id,
+  driverSeriesPenaltyId: review.driverSeriesPenaltyId,
+  driverId: review.driverId,
+  userId: review.userId,
+  seriesId: review.seriesId,
+  seriesPenaltyId: review.seriesPenaltyId,
+  seriesPenaltyThresholdId: review.seriesPenaltyThresholdId,
+  status: review.status,
+  selectedMeetingStartAt: review.selectedMeetingStartAt,
+  selectedMeetingEndAt: review.selectedMeetingEndAt,
+  completedAt: review.completedAt,
+  manuallyCompleted: review.manuallyCompleted,
+  createdAt: review.createdAt,
+  updatedAt: review.updatedAt,
+} : null;
 
 const isPenaltyStillActive = (dsp: any, linkedReview: any): boolean => {
   if (!dsp.isServed) {
@@ -113,7 +144,7 @@ export const assignPenalty = internalMutation({
   },
 });
 
-export const markAsServed = mutation({
+export const markAsServed = protectedMutation("servedBy")({
   args: {
     id: v.id("driverSeriesPenalties"),
     servedBy: v.id("users"),
@@ -318,12 +349,16 @@ export const checkAndAssignThresholds = internalMutation({
   },
 });
 
-export const getByDriverAndSeries = query({
+export const getByDriverAndSeries = protectedQuery({
   args: {
     driverId: v.id("drivers"),
     seriesId: v.id("series"),
   },
   handler: async (ctx, args) => {
+    const driverOwner = await ctx.db.get(args.driverId);
+    if (!driverOwner || (driverOwner.userId !== ctx.actor.userId && !["steward", "head_steward", "event_manager", "league_manager"].includes(ctx.actor.role))) {
+      throw new UserFacingError("Unauthorized");
+    }
     const driverSeriesPenalties = await ctx.db
       .query("driverSeriesPenalties")
       .withIndex("by_driver_and_series", (q) =>
@@ -332,7 +367,7 @@ export const getByDriverAndSeries = query({
       .collect();
 
     const driverSeriesPenaltiesWithDetails = await Promise.all(
-      driverSeriesPenalties.map(async (dsp: any) => {
+      driverSeriesPenalties.map(async (dsp) => {
         const driver = await ctx.db.get(dsp.driverId);
         const series = await ctx.db.get(dsp.seriesId);
         const seriesPenalty = await ctx.db.get(dsp.seriesPenaltyId);
@@ -350,12 +385,16 @@ export const getByDriverAndSeries = query({
             dsp.requiresReview ??
             (seriesPenaltyThreshold as any)?.requiresReview ??
             false,
-          raceBanReview,
-          driver,
+          raceBanReview: publicReview(raceBanReview),
+          driver: publicDriver(driver),
           series,
           seriesPenalty,
           seriesPenaltyThreshold,
-          servedByUser,
+          servedByUser: servedByUser ? {
+            _id: servedByUser._id,
+            name: servedByUser.name,
+            officialName: servedByUser.officialName,
+          } : null,
         };
       }),
     );
@@ -364,16 +403,19 @@ export const getByDriverAndSeries = query({
   },
 });
 
-export const getBySeries = query({
+export const getBySeries = protectedQuery({
   args: { seriesId: v.id("series") },
   handler: async (ctx, args) => {
+    if (!["steward", "head_steward", "event_manager", "league_manager"].includes(ctx.actor.role)) {
+      throw new UserFacingError("Unauthorized");
+    }
     const driverSeriesPenalties = await ctx.db
       .query("driverSeriesPenalties")
       .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
       .collect();
 
     const driverSeriesPenaltiesWithDetails = await Promise.all(
-      driverSeriesPenalties.map(async (dsp: any) => {
+      driverSeriesPenalties.map(async (dsp) => {
         const driver = await ctx.db.get(dsp.driverId);
         const series = await ctx.db.get(dsp.seriesId);
         const seriesPenalty = await ctx.db.get(dsp.seriesPenaltyId);
@@ -391,12 +433,12 @@ export const getBySeries = query({
             dsp.requiresReview ??
             (seriesPenaltyThreshold as any)?.requiresReview ??
             false,
-          raceBanReview,
-          driver,
+          raceBanReview: publicReview(raceBanReview),
+          driver: publicDriver(driver),
           series,
           seriesPenalty,
           seriesPenaltyThreshold,
-          servedByUser,
+          servedByUser: servedByUser && { _id: servedByUser._id, name: servedByUser.name, officialName: servedByUser.officialName },
         };
       }),
     );
@@ -405,13 +447,17 @@ export const getBySeries = query({
   },
 });
 
-export const getDriverPenaltyDetails = query({
+export const getDriverPenaltyDetails = protectedQuery({
   args: {
     driverId: v.id("drivers"),
     seriesId: v.optional(v.id("series")),
   },
   handler: async (ctx, args) => {
-    let driverSeriesPenalties: any[] = [];
+    const driverOwner = await ctx.db.get(args.driverId);
+    if (!driverOwner || (driverOwner.userId !== ctx.actor.userId && !["steward", "head_steward", "event_manager", "league_manager"].includes(ctx.actor.role))) {
+      throw new UserFacingError("Unauthorized");
+    }
+    let driverSeriesPenalties: Doc<"driverSeriesPenalties">[] = [];
 
     if (args.seriesId) {
       driverSeriesPenalties = await ctx.db
@@ -445,7 +491,7 @@ export const getDriverPenaltyDetails = query({
     };
 
     const driverSeriesPenaltiesWithDetails = await Promise.all(
-      driverSeriesPenalties.map(async (dsp: any) => {
+      driverSeriesPenalties.map(async (dsp) => {
         const series = await ctx.db.get(dsp.seriesId);
         const seriesPenalty = await ctx.db.get(dsp.seriesPenaltyId);
         const seriesPenaltyThreshold = await ctx.db.get(
@@ -460,10 +506,10 @@ export const getDriverPenaltyDetails = query({
           (seriesPenaltyThreshold as any)?.requiresReview ??
           false;
         const reviewStatus = !requiresReview
-          ? "not_required"
+          ? ("not_required" as const)
           : raceBanReview
             ? raceBanReview.status
-            : "required_no_request";
+            : ("required_no_request" as const);
         const isServedButPendingReview =
           dsp.isServed && requiresReview && reviewStatus !== "completed";
 
@@ -487,7 +533,7 @@ export const getDriverPenaltyDetails = query({
           expectedServeDate: null,
           servedAt: dsp.servedAt,
           servedBy: dsp.servedBy,
-          servedByUserName: (servedByUser as any)?.name ?? null,
+          servedByUserName: servedByUser?.name ?? null,
           status: isServedButPendingReview
             ? ("served_pending_review" as const)
             : dsp.isServed
@@ -535,12 +581,15 @@ export const getDriverPenaltyDetails = query({
   },
 });
 
-export const getUnservedPenaltiesBySeries = query({
+export const getUnservedPenaltiesBySeries = protectedQuery({
   args: {
     seriesId: v.optional(v.id("series")),
   },
   handler: async (ctx, args) => {
-    let driverSeriesPenalties: any[] = [];
+    if (!["steward", "head_steward", "event_manager", "league_manager"].includes(ctx.actor.role)) {
+      throw new UserFacingError("Unauthorized");
+    }
+    let driverSeriesPenalties: Doc<"driverSeriesPenalties">[] = [];
 
     if (args.seriesId) {
       driverSeriesPenalties = await ctx.db
@@ -556,7 +605,7 @@ export const getUnservedPenaltiesBySeries = query({
     }
 
     const penaltiesWithDetails = await Promise.all(
-      driverSeriesPenalties.map(async (dsp: any) => {
+      driverSeriesPenalties.map(async (dsp) => {
         const driver = await ctx.db.get(dsp.driverId);
         const series = await ctx.db.get(dsp.seriesId);
         const seriesPenalty = await ctx.db.get(dsp.seriesPenaltyId);
@@ -573,17 +622,21 @@ export const getUnservedPenaltiesBySeries = query({
           seriesId: dsp.seriesId,
           seriesPenaltyId: dsp.seriesPenaltyId,
           seriesPenaltyThresholdId: dsp.seriesPenaltyThresholdId,
-          driver,
+          driver: publicDriver(driver),
           series,
           seriesPenalty,
           seriesPenaltyThreshold,
-          servedByUser,
+          servedByUser: servedByUser ? {
+            _id: servedByUser._id,
+            name: servedByUser.name,
+            officialName: servedByUser.officialName,
+          } : null,
           isServed: dsp.isServed,
           pointsAtAssignment: dsp.pointsAtAssignment,
           assignedAt: dsp.assignedAt,
           servedAt: dsp.servedAt,
           servedBy: dsp.servedBy,
-          servedByUserName: (servedByUser as any)?.name ?? null,
+          servedByUserName: servedByUser?.name ?? null,
         };
       }),
     );
@@ -643,11 +696,14 @@ export const getUnservedPenaltiesBySeries = query({
   },
 });
 
-export const getDashboardPenaltyGroups = query({
+export const getDashboardPenaltyGroups = protectedQuery({
   args: {
     seriesId: v.optional(v.id("series")),
   },
   handler: async (ctx, args) => {
+    if (!["steward", "head_steward", "event_manager", "league_manager"].includes(ctx.actor.role)) {
+      throw new UserFacingError("Unauthorized");
+    }
     const driverSeriesPenalties = args.seriesId
       ? await ctx.db
           .query("driverSeriesPenalties")
@@ -726,7 +782,7 @@ export const getDashboardPenaltyGroups = query({
     };
 
     const penaltiesWithDetails = await Promise.all(
-      driverSeriesPenalties.map(async (dsp: any) => {
+      driverSeriesPenalties.map(async (dsp) => {
         const [series, driver, seriesPenalty, threshold] = await Promise.all([
           getSeries(dsp.seriesId),
           getDriver(dsp.driverId),

@@ -5,7 +5,6 @@ import { AuthService } from "@core/services/auth.service";
 import { ToastService } from "@core/services/toast.service";
 import { ThemeService } from "@core/services/theme.service";
 import { ButtonComponent } from "@shared/components/button/button.component";
-import { appRuntimeConfig } from "@core/config/runtime-config";
 import { IS_LOCAL_TEST_MODE } from "@core/test-mode/test-mode.entry";
 
 @Component({
@@ -96,19 +95,11 @@ import { IS_LOCAL_TEST_MODE } from "@core/test-mode/test-mode.entry";
               </svg>
               Continue with Discord
             </button>
+            <p class="text-center text-sm text-gray-600 dark:text-gray-300">
+              Stay signed in for up to 30 days. Sign out when using a shared device.
+            </p>
           </div>
 
-          <!-- Dev Mode Link -->
-          @if (showDevLogin) {
-            <div class="mt-4 text-center">
-              <a
-                routerLink="/dev-login"
-                class="text-xs text-gray-400 hover:text-primary-600 transition-colors dark:text-gray-500 dark:hover:text-primary-300"
-              >
-                Developer Mode
-              </a>
-            </div>
-          }
           @if (showLocalTestMode) {
             <div class="mt-4 text-center">
               <a
@@ -145,7 +136,6 @@ export class LoginComponent {
   private authService = inject(AuthService);
   private toastService = inject(ToastService);
   public readonly themeService = inject(ThemeService);
-  protected readonly showDevLogin = appRuntimeConfig.enableDevLogin;
   protected readonly showLocalTestMode = IS_LOCAL_TEST_MODE;
 
   isLoading = false;
@@ -160,23 +150,9 @@ export class LoginComponent {
           ? error.message
           : "Failed to sign in with Discord";
       this.toastService.error(errorMessage);
-      console.error("Discord login error:", error);
     } finally {
       this.isLoading = false;
     }
   }
 
-  async loginDemo(): Promise<void> {
-    this.isLoading = true;
-    try {
-      await this.authService.mockLogin();
-      this.toastService.success("Signed in as demo user");
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to sign in";
-      this.toastService.error(errorMessage);
-      console.error("Login error:", error);
-    } finally {
-      this.isLoading = false;
-    }
-  }
 }
