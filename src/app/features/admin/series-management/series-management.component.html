@@ -68,10 +68,10 @@
                   <ng-container *ngTemplateOutlet="actions; context: { $implicit: s }" />
                 </td>
               </tr>
-              @if (isSeriesExpanded(s._id)) {
+              @if (seriesDetails().get(s._id); as details) {
                 <tr class="bg-gray-50/70 dark:bg-gray-900/40">
                   <td colspan="6" class="px-6 py-4">
-                    <ng-container *ngTemplateOutlet="configuration; context: { $implicit: s }" />
+                    <ng-container *ngTemplateOutlet="configuration; context: { $implicit: s, details: details }" />
                   </td>
                 </tr>
               }
@@ -100,9 +100,9 @@
             </dl>
             <ng-container *ngTemplateOutlet="links; context: { $implicit: s }" />
             <ng-container *ngTemplateOutlet="actions; context: { $implicit: s }" />
-            @if (isSeriesExpanded(s._id)) {
+            @if (seriesDetails().get(s._id); as details) {
               <div class="border-t pt-4 dark:border-gray-700">
-                <ng-container *ngTemplateOutlet="configuration; context: { $implicit: s }" />
+                <ng-container *ngTemplateOutlet="configuration; context: { $implicit: s, details: details }" />
               </div>
             }
           </article>
@@ -134,7 +134,7 @@
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
             {{ getSeriesPenalties(s._id).length }} {{ getSeriesPenalties(s._id).length === 1 ? "penalty" : "penalties" }} ·
             {{ getSeriesPenaltiesBySeries(s._id).length }} {{ getSeriesPenaltiesBySeries(s._id).length === 1 ? "series penalty" : "series penalties" }} ·
-            {{ getDriverClassesBySeries(s._id).length }} {{ getDriverClassesBySeries(s._id).length === 1 ? "class" : "classes" }}
+            {{ s.classCount }} {{ s.classCount === 1 ? "class" : "classes" }}
           </p>
           @if (s.simgridLink) {
             <a [href]="s.simgridLink" target="_blank" rel="noopener noreferrer"
@@ -227,7 +227,7 @@
       </div>
     </ng-template>
 
-    <ng-template #configuration let-s>
+    <ng-template #configuration let-s let-details="details">
       <div class="space-y-4">
         <!-- Penalties for this series -->
         <div class="space-y-3">
@@ -553,12 +553,16 @@
             </app-button>
           </div>
 
-          @if (getDriverClassesBySeries(s._id).length > 0) {
+          @if (details.classes.loading()) {
+            <app-loading text="Loading driver classes..." />
+          } @else if (details.classes.error()) {
+            <p>Unable to load driver classes.</p>
+          } @else if (details.classes.data()?.length) {
             <div
               class="grid sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2"
             >
               @for (
-                driverClass of getDriverClassesBySeries(s._id);
+                driverClass of details.classes.data();
                 track driverClass._id
               ) {
                 <div
@@ -583,7 +587,11 @@
         </div>
 
         <!-- Scheduled Import -->
-        @if (s.simgridLink) {
+        @if (s.simgridLink && details.schedule.loading()) {
+          <app-loading text="Loading import schedule..." />
+        } @else if (s.simgridLink && details.schedule.error()) {
+          <p>Unable to load the import schedule.</p>
+        } @else if (s.simgridLink) {
           <app-scheduled-import-section
             [status]="getScheduledImportStatus(s._id)"
             (cancelSchedule)="cancelScheduledImport(s._id)"
@@ -900,6 +908,7 @@
             (click)="saveScheduledImport()"
             [disabled]="
               scheduleSaving() ||
+              !editableSchedule(scheduleForm.seriesId) ||
               scheduleForm.scheduledImportDays.length === 0 ||
               !scheduleForm.scheduledImportTime
             "
