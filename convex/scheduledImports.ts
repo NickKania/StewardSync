@@ -293,7 +293,10 @@ export const runScheduledImport = internalAction({
           `Scheduled import failed for series ${args.seriesId}: ${result.error ?? "Unknown error"}`,
         );
       } else {
-        console.log(`Scheduled import completed for series ${args.seriesId}:`, result);
+        console.log(`Scheduled import completed for series ${args.seriesId}:`, {
+          imported: result.imported,
+          markedInactive: result.markedInactive,
+        });
       }
     } catch (error) {
       console.error(`Scheduled import failed for series ${args.seriesId}:`, error);
