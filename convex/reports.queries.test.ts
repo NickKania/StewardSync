@@ -1,6 +1,6 @@
 import { expect, it, mock } from "bun:test";
 import { getQueueCounts, list } from "./reports";
-import { getEventRundown } from "./statistics";
+import { getEventRundown, getEventTimePenaltySummary } from "./statistics";
 import { asActor } from "../tests/session";
 
 const report = { _id: "report", eventId: "event", raceId: "race", status: "pending",
@@ -85,4 +85,52 @@ it("filters driver report access and never returns staff notes or reviews throug
   for (const result of [await read("mine"), linked]) {
     expect(JSON.stringify(result)).not.toMatch(/officialNotes|selfReportSnippet|private|internal|discordId|steamId/);
   }
+});
+
+it("collects only finalized event reports for the time penalty summary", async () => {
+  const penaltyReport = { ...report, appliedPenalty: "penalty" };
+  const reports = [
+    ...["pending", "reviewed", "rejected", "finalized"].map((status) => ({
+      ...penaltyReport, _id: status, status,
+    })),
+    { ...penaltyReport, _id: "other", eventId: "otherEvent", status: "finalized" },
+  ];
+  const documents = new Map<string, unknown>([
+    ["event", { seriesId: "series" }],
+    ["driver", { championshipId: "series", driverName: "Alex", driverNumber: 9 }],
+    ["penalty", { timePenalty: 5 }],
+  ]);
+  const reads: string[] = [];
+  let rows = reports;
+  const range = {
+    eq(field: "eventId" | "status", value: string) {
+      rows = rows.filter((row) => row[field] === value);
+      return this;
+    },
+  };
+  const withIndex = mock((_index: string, bound: (q: typeof range) => unknown) => {
+    bound(range);
+    return {
+      collect: async () => {
+        reads.push(...rows.map((row) => row._id));
+        return rows;
+      },
+    };
+  });
+  const query = (table: string) => table === "races"
+    ? { withIndex: () => ({ collect: async () => [{ _id: "race", raceNumber: 1 }] }) }
+    : { withIndex };
+  const result = await asActor(getEventTimePenaltySummary)._handler({
+    db: { query, get: async (id: string) => documents.get(id) },
+  }, { eventId: "event" });
+
+  expect(result).toEqual([{
+    raceId: "race", raceNumber: 1, raceName: "Race 1",
+    driverPenalties: [{
+      driverId: "driver", driverName: "Alex", driverClass: "", carNumber: 9,
+      totalTimePenaltySeconds: 5,
+    }],
+  }]);
+  expect(reads).toEqual(["finalized"]);
+  expect(withIndex.mock.calls[0][0]).toBe("by_event_and_status");
 });
