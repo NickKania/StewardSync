@@ -37,19 +37,20 @@ function setup() {
   return { component, queryParams, subscribe, events, emitEvents };
 }
 
-it("waits for loaded event IDs and preserves deep-linked race selection", () => {
+it("preserves deep-linked session labels for events absent from the menu", () => {
   const { component, queryParams, subscribe, events, emitEvents } = setup();
   queryParams.next({ event: "a", race: "r" });
-  expect(subscribe).not.toHaveBeenCalled();
-  emitEvents(events);
-  emitEvents(events);
+  expect(subscribe).toHaveBeenCalledWith({ eventId: "a" });
+  emitEvents([events[1]]);
   queryParams.next({ event: "a", race: "r", status: "pending" });
   expect(subscribe.mock.calls).toEqual([[{ eventId: "a" }]]);
   const first = subscribe.mock.results[0].value;
   first.data.set([{ value: "r", label: "Final" }]);
   expect(component.raceOptions()[1]).toEqual({ value: "r", label: "Final" });
   expect(component.selectedRace).toBe("r");
-  queryParams.next({ event: "invalid" });
+  emitEvents([]);
+  expect(component.raceOptions()[1].label).toBe("Final");
+  queryParams.next({});
   expect(first.unsubscribe).toHaveBeenCalledTimes(1);
   expect(subscribe).toHaveBeenCalledTimes(1);
   expect(component.raceOptions()).toHaveLength(1);
@@ -70,10 +71,10 @@ it("releases subscriptions on event changes, series resets, removal and destroy"
   component.onSeriesChange();
   expect(component.raceOptions()[0].label).toBe("Select an event first");
   queryParams.next({ event: "a" });
-  emitEvents([]);
-  emitEvents(events);
-  component.ngOnDestroy();
+  queryParams.next({});
   queryParams.next({ event: "b" });
+  component.ngOnDestroy();
+  queryParams.next({ event: "a" });
   expect(subscribe).toHaveBeenCalledTimes(4);
   for (const result of subscribe.mock.results) {
     expect(result.value.unsubscribe).toHaveBeenCalledTimes(1);

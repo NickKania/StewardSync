@@ -423,7 +423,7 @@ export class ReportListComponent implements OnInit, OnDestroy {
   }
 
   private syncRaceQuery(): void {
-    const eventId = this.events().find((event) => event._id === this.selectedEvent)?._id;
+    const eventId = this.selectedEvent || undefined;
     const current = this.raceQuery();
     if (current?.eventId === eventId) return;
 
@@ -465,7 +465,6 @@ export class ReportListComponent implements OnInit, OnDestroy {
       {},
       (data) => {
         this.events.set(data);
-        this.syncRaceQuery();
         this.filterReports();
       },
     );

@@ -39,8 +39,12 @@ export const list = query({
 });
 
 export const reportFilterOptions = query({
-  args: { eventId: v.id("events") },
-  handler: async (ctx, { eventId }) => {
+  args: { eventId: v.string() },
+  handler: async (ctx, { eventId: raw }) => {
+    // Deep links can reference inactive events omitted from the filter menu.
+    const eventId = ctx.db.normalizeId("events", raw);
+    if (!eventId) return [];
+
     const races = await ctx.db
       .query("races")
       .withIndex("by_event", (q) => q.eq("eventId", eventId))
