@@ -385,9 +385,9 @@ export class DriverDashboardComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const drivers = await this.convex.query(this.convex.api.drivers.list, {});
-    const linkedDrivers = (drivers as any[]).filter(
-      (driver) => driver.userId === userId,
+    const linkedDrivers = await this.convex.query(
+      this.convex.api.drivers.listDashboardLinks,
+      { userId },
     );
 
     if (linkedDrivers.length === 0) {
