@@ -10,8 +10,15 @@ export function isTestModeEnabled(): boolean {
   return process.env["STEWARDSYNC_TEST_MODE"] === "true";
 }
 
+// The local launcher verifies the listening interfaces before enabling fixtures.
+// A copied flag on a hosted deployment must never enable anonymous identities.
+function canUseTestIdentities(): boolean {
+  const url = process.env["CONVEX_CLOUD_URL"] ?? "";
+  return isTestModeEnabled() && /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+\/?$/.test(url);
+}
+
 export function assertTestModeEnabled(): void {
-  if (!isTestModeEnabled()) throw new UserFacingError("Test mode is disabled");
+  if (!canUseTestIdentities()) throw new UserFacingError("Test mode is disabled");
 }
 
 export function isTestSessionToken(token: string): boolean {
@@ -25,7 +32,7 @@ export function findTestModeOwnership(ctx: QueryCtx, entityTable: string, entity
 }
 
 export async function getValidTestSessionUser(ctx: QueryCtx, token: string): Promise<Id<"users"> | null> {
-  if (!isTestModeEnabled() || !isTestSessionToken(token)) return null;
+  if (!canUseTestIdentities() || !isTestSessionToken(token)) return null;
   const session = await ctx.db.query("testModeSessions")
     .withIndex("by_token", (q) => q.eq("token", token))
     .unique();

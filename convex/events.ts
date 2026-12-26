@@ -1,5 +1,6 @@
-import { internalMutation, mutation, query, action } from "./_generated/server";
-import { api, internal } from "./_generated/api";
+import { internalMutation, action, internalQuery } from "./_generated/server";
+import { protectedQuery as query, protectedMutation } from "./lib/protected";
+import { internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { requireRole } from "./lib/auth";
@@ -60,6 +61,12 @@ export const getById = query({
   },
 });
 
+export const getForImport = internalQuery({
+  args: { seriesId: v.id("series") },
+  handler: (ctx, { seriesId }) => ctx.db.query("events")
+    .withIndex("by_series", q => q.eq("seriesId", seriesId)).collect(),
+});
+
 export const getBySeriesId = query({
   args: { seriesId: v.id("series") },
   handler: async (ctx, args) => {
@@ -106,7 +113,7 @@ export const getWithRaces = query({
   },
 });
 
-export const create = mutation({
+export const create = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     seriesId: v.id("series"),
@@ -132,7 +139,7 @@ export const create = mutation({
   },
 });
 
-export const update = mutation({
+export const update = protectedMutation("currentUserId")({
   args: {
     eventId: v.id("events"),
     currentUserId: v.id("users"),
@@ -268,15 +275,15 @@ export const importOrUpdateEvent = internalMutation({
 });
 
 export const importFromSimGrid = action({
-  args: { currentUserId: v.id("users"), seriesId: v.id("series") },
+  args: { currentUserId: v.id("users"), sessionToken: v.string(), seriesId: v.id("series") },
   handler: async (ctx, args): Promise<{ created: number; skipped: number }> => {
-    await ctx.runQuery(internal.actions.authorizeSimGridImport, { currentUserId: args.currentUserId });
+    await ctx.runQuery(internal.actions.authorizeSimGridImport, { currentUserId: args.currentUserId, sessionToken: args.sessionToken });
     const apiKey = process.env["SIMGRID_API_KEY"];
     if (!apiKey) {
       throw new Error("SIMGRID_API_KEY environment variable not configured");
     }
 
-    const series = await ctx.runQuery(api.series.getByIdWithSimgridLink, {
+    const series = await ctx.runQuery(internal.series.getForImport, {
       id: args.seriesId,
     });
     if (!series || !series.simgridLink) {

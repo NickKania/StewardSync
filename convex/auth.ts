@@ -1,10 +1,14 @@
+import { DEVICE_PREFIX, DEVICE_TTL, IDLE_TTL } from "./lib/browserSession";
 import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 import { v, type ObjectType } from "convex/values";
 import { fetchDiscordProfile } from "./lib/discordAuth";
 import { UserFacingError } from "./lib/errors";
-import { findSession, generateSessionToken, hashToken, USER_SESSION_TTL_MS } from "./lib/userSessions";
+import {
+  findSession, generateSessionToken, hashToken, isSessionActive, MAX_USER_SESSIONS, requireSessionActor, revokeAllSessionsForUser,
+  USER_SESSION_TTL_MS,
+} from "./lib/userSessions";
 
 const profileArgs = {
   name: v.string(),
@@ -12,8 +16,6 @@ const profileArgs = {
   discordId: v.string(),
   discordUsername: v.optional(v.string()),
 };
-
-export const getOrCreateUser = mutation({ args: profileArgs, handler: upsertUser });
 
 async function upsertUser(ctx: MutationCtx, args: ObjectType<typeof profileArgs>) {
   // Check if user exists by Discord ID
@@ -35,11 +37,6 @@ async function upsertUser(ctx: MutationCtx, args: ObjectType<typeof profileArgs>
       await ctx.db.patch(existingUser._id, updates);
     }
 
-    await linkDriversByDiscordUsername(
-      ctx,
-      existingUser._id,
-      args.discordUsername,
-    );
     return existingUser._id;
   }
 
@@ -68,95 +65,101 @@ async function upsertUser(ctx: MutationCtx, args: ObjectType<typeof profileArgs>
     createdAt: Date.now(),
   });
 
-  await linkDriversByDiscordUsername(
-    ctx,
-    userId,
-    args.discordUsername,
-  );
   return userId;
 }
 
-const linkDriversByDiscordUsername = async (
-  ctx: MutationCtx,
-  userId: Id<"users">,
-  discordUsername?: string,
-): Promise<void> => {
-  let matchedDrivers: Doc<"drivers">[] = [];
-
-  if (discordUsername) {
-    matchedDrivers = await ctx.db
-      .query("drivers")
-      .withIndex("by_username", (q) => q.eq("username", discordUsername))
-      .collect();
-  }
-
-  // Get the user to check if they have an officialName
-  const user = await ctx.db.get(userId);
-
-  await Promise.all(
-    matchedDrivers.map(async (driver) => {
-      if (driver.userId && driver.userId !== userId) {
-        return;
-      }
-
-      if (!driver.userId) {
-        await ctx.db.patch(driver._id, { userId });
-
-        // Auto-populate officialName on first driver link if user doesn't have one
-        if (user && !user.officialName) {
-          await ctx.db.patch(userId, { officialName: driver.driverName });
-        }
-      }
-    }),
-  );
-};
-
 async function currentUser(ctx: QueryCtx, userId: Id<"users">) {
   const user = await ctx.db.get(userId);
-  return user ? { ...user, role: await ctx.db.get(user.roleId) } : null;
+  if (!user) return null;
+  const role = await ctx.db.get(user.roleId);
+  // Never return private notes or internal account fields as part of session restore.
+  return {
+    _id: user._id,
+    name: user.name,
+    roleId: user.roleId,
+    avatarUrl: user.avatarUrl,
+    discordId: user.discordId,
+    discordUsername: user.discordUsername,
+    officialName: user.officialName,
+    createdAt: user.createdAt,
+    role,
+  };
 }
 
-export const getCurrentUser = query({
-  args: { userId: v.optional(v.id("users")) },
-  handler: (ctx, { userId }) => userId ? currentUser(ctx, userId) : null,
-});
+export async function verifiedProfile(discordAccessToken: string) {
+  const profile = await fetchDiscordProfile(discordAccessToken);
+  if (!profile.username) throw new UserFacingError("Unable to verify Discord identity");
+  return {
+    discordId: profile.id, discordUsername: profile.username,
+    name: profile.name || profile.username,
+    avatarUrl: profile.avatar
+      ? `https://cdn.discordapp.com/avatars/${profile.id}/${profile.avatar}.png`
+      : undefined,
+  };
+}
 
 export const createDiscordSession = action({
   args: { discordAccessToken: v.string() },
   handler: async (ctx, { discordAccessToken }): Promise<{
     sessionToken: string; expiresAt: number; userId: Id<"users">;
   }> => {
-    const profile = await fetchDiscordProfile(discordAccessToken);
-    if (!profile.username) throw new UserFacingError("Unable to verify Discord identity");
+    const profile = await verifiedProfile(discordAccessToken);
     const sessionToken = generateSessionToken();
-    const session = await ctx.runMutation(internal.auth.issueSession, {
-      tokenHash: await hashToken(sessionToken),
-      discordId: profile.id,
-      discordUsername: profile.username,
-      name: profile.name || profile.username,
-      avatarUrl: profile.avatar
-        ? `https://cdn.discordapp.com/avatars/${profile.id}/${profile.avatar}.png`
-        : undefined,
+    const { userId, expiresAt } = await ctx.runMutation(internal.auth.issueSession, {
+      tokenHash: await hashToken(sessionToken), ...profile,
     });
-    return { ...session, sessionToken };
+    return { userId, expiresAt, sessionToken };
   },
 });
 
 export const issueSession = internalMutation({
-  args: { ...profileArgs, tokenHash: v.string() },
-  handler: async (ctx, { tokenHash, ...profile }) => {
+  args: { ...profileArgs, tokenHash: v.string(), replaceHash: v.optional(v.string()) },
+  handler: async (ctx, { tokenHash, replaceHash, ...profile }) => {
+    if (replaceHash?.startsWith(DEVICE_PREFIX)) {
+      const prior = await ctx.db.query("userSessions").withIndex("by_token", q => q.eq("token", replaceHash)).unique();
+      if (prior) await ctx.db.delete(prior._id);
+    }
     const userId = await upsertUser(ctx, profile);
     const now = Date.now();
     const sessions = await ctx.db.query("userSessions")
       .withIndex("by_user", q => q.eq("userId", userId)).collect();
-    for (const session of sessions) {
-      if (session.expiresAt <= now) await ctx.db.delete(session._id);
-    }
-    const expiresAt = now + USER_SESSION_TTL_MS;
-    await ctx.db.insert("userSessions", {
+    const active = sessions.filter(session => isSessionActive(session, now))
+      .sort((a, b) => b.createdAt - a.createdAt);
+    for (const session of sessions.filter(session => !isSessionActive(session, now))) await ctx.db.delete(session._id);
+    for (const session of active.slice(MAX_USER_SESSIONS - 1)) await ctx.db.delete(session._id);
+    const expiresAt = now + (tokenHash.startsWith(DEVICE_PREFIX) ? DEVICE_TTL : USER_SESSION_TTL_MS);
+    const sessionId = await ctx.db.insert("userSessions", {
       token: tokenHash, userId, createdAt: now, lastUsedAt: now, expiresAt,
     });
-    return { userId, expiresAt };
+    // Expiration is also scheduled so reactive clients lose access promptly even
+    // when the browser remains open and no subsequent request is made.
+    await ctx.scheduler.runAt(expiresAt, internal.auth.expireSession, { sessionId });
+    return { userId, expiresAt, sessionId };
+  },
+});
+
+export const useDevice = internalMutation({
+  args: { tokenHash: v.string(), logout: v.boolean(), idle: v.optional(v.boolean()) },
+  handler: async (ctx, { tokenHash, logout, idle }) => {
+    if (!tokenHash.startsWith(DEVICE_PREFIX)) return null;
+    const row = await ctx.db.query("userSessions").withIndex("by_token", q => q.eq("token", tokenHash)).unique();
+    if (!row) return null;
+    const now = Date.now();
+    if (logout || !isSessionActive(row, now) || !await ctx.db.get(row.userId)) {
+      await ctx.db.delete(row._id);
+      return null;
+    }
+    const lastUsedAt = !idle && now - row.lastUsedAt >= 60_000 ? now : row.lastUsedAt;
+    if (lastUsedAt !== row.lastUsedAt) await ctx.db.patch(row._id, { lastUsedAt });
+    return { sessionId: row._id, userId: row.userId, expiresAt: Math.min(row.expiresAt, lastUsedAt + IDLE_TTL) };
+  },
+});
+
+export const expireSession = internalMutation({
+  args: { sessionId: v.id("userSessions") },
+  handler: async (ctx, { sessionId }) => {
+    const session = await ctx.db.get(sessionId);
+    if (session && session.expiresAt <= Date.now()) await ctx.db.delete(sessionId);
   },
 });
 
@@ -166,7 +169,7 @@ export const resolveUserSession = internalQuery({
   args: sessionArgs,
   handler: async (ctx, { sessionToken }) => {
     const session = await findSession(ctx, sessionToken);
-    if (!session || session.expiresAt <= Date.now()) return null;
+    if (!session || !isSessionActive(session)) return null;
     return (await ctx.db.get(session.userId))?._id ?? null;
   },
 });
@@ -174,9 +177,8 @@ export const resolveUserSession = internalQuery({
 export const getSessionUser = query({
   args: sessionArgs,
   handler: async (ctx, { sessionToken }) => {
-    const session = await findSession(ctx, sessionToken);
-    if (!session || session.expiresAt <= Date.now()) return null;
-    return currentUser(ctx, session.userId);
+    const actor = await requireSessionActor(ctx, sessionToken).catch(() => null);
+    return actor ? currentUser(ctx, actor.userId) : null;
   },
 });
 
@@ -189,48 +191,43 @@ export const revokeSession = mutation({
   },
 });
 
-export const getUserByDiscordId = query({
-  args: { discordId: v.string() },
-  handler: async (ctx, args) => {
-    const user = await ctx.db
-      .query("users")
-      .withIndex("by_discord_id", (q) => q.eq("discordId", args.discordId))
-      .first();
-
-    if (!user) {
-      return null;
-    }
-
-    const role = await ctx.db.get(user.roleId);
-
-    return {
-      ...user,
-      role,
-    };
+export const listSessions = query({
+  args: sessionArgs,
+  handler: async (ctx, { sessionToken }) => {
+    const actor = await requireSessionActor(ctx, sessionToken);
+    const now = Date.now();
+    const current = await findSession(ctx, sessionToken);
+    const sessions = await ctx.db.query("userSessions")
+      .withIndex("by_user", q => q.eq("userId", actor.userId)).collect();
+    return sessions
+      .filter(session => isSessionActive(session, now))
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map(session => ({
+        _id: session._id,
+        createdAt: session.createdAt,
+        lastUsedAt: session.lastUsedAt,
+        expiresAt: Math.min(session.expiresAt, session.lastUsedAt + IDLE_TTL),
+        current: session._id === current?._id,
+      }));
   },
 });
 
-export const getDevUsers = query({
-  args: {},
-  handler: async (ctx) => {
-    const users = await ctx.db.query("users").collect();
+export const revokeAllSessions = mutation({
+  args: sessionArgs,
+  handler: async (ctx, { sessionToken }) => {
+    const actor = await requireSessionActor(ctx, sessionToken);
+    await revokeAllSessionsForUser(ctx, actor.userId);
+  },
+});
 
-    // Filter for demo/dev users (those with discordId starting with "demo-")
-    const devUsers = users.filter((user) =>
-      user.discordId?.startsWith("demo-"),
-    );
-
-    // Get roles for each user
-    const usersWithRoles = await Promise.all(
-      devUsers.map(async (user) => {
-        const role = await ctx.db.get(user.roleId);
-        return {
-          ...user,
-          role,
-        };
-      }),
-    );
-
-    return usersWithRoles;
+export const revokeOtherSession = mutation({
+  args: { ...sessionArgs, sessionId: v.id("userSessions") },
+  handler: async (ctx, { sessionToken, sessionId }) => {
+    const actor = await requireSessionActor(ctx, sessionToken);
+    const target = await ctx.db.get(sessionId);
+    if (!target || target.userId !== actor.userId || target._id === (await findSession(ctx, sessionToken))?._id) {
+      throw new UserFacingError("Select another active session on your account.");
+    }
+    await ctx.db.delete(sessionId);
   },
 });

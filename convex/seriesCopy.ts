@@ -1,4 +1,4 @@
-import { mutation, query } from "./_generated/server";
+import { protectedQuery as query, protectedMutation } from "./lib/protected";
 import { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { requireRole } from "./lib/auth";
@@ -277,7 +277,7 @@ export const preview = query({
   },
 });
 
-export const execute = mutation({
+export const execute = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     sourceSeriesId: v.id("series"),

@@ -1,3 +1,4 @@
+import { withSession, SESSION_TOKEN } from "../tests/session";
 import { describe, expect, it } from "bun:test";
 import { authorizeSimGridImport } from "./actions";
 import { create as createDriver } from "./drivers";
@@ -29,14 +30,14 @@ function fixture(role: string) {
       },
     },
   };
-  return { ctx, writes };
+  return { ctx: withSession(ctx, "actor", role), writes };
 }
 
 function invoke(endpoint: unknown, ctx: ReturnType<typeof fixture>["ctx"], args: Record<string, unknown>) {
   const { _handler } = endpoint as {
     _handler: (context: typeof ctx, args: Record<string, unknown>) => Promise<unknown>;
   };
-  return _handler(ctx, args);
+  return _handler(ctx, { sessionToken: SESSION_TOKEN, ...args });
 }
 
 describe("mutation and import authorization", () => {
@@ -60,9 +61,9 @@ describe("mutation and import authorization", () => {
     });
   }
 
-  it("requires the reporting user to exist", async () => {
+  it("rejects a mismatched reporting user", async () => {
     const { ctx, writes } = fixture("driver");
-    await expect(invoke(create, ctx, { reportingUserId: "missing" })).rejects.toThrow("User not found");
+    await expect(invoke(create, ctx, { reportingUserId: "missing" })).rejects.toThrow("Unauthorized");
     expect(writes).toEqual([]);
   });
 

@@ -7,6 +7,7 @@ import { analyzeMessages, type EventMatchContext } from "./lib/selfReportAnalysi
 import { getById, getPendingForReview, list } from "./reports";
 import { create as createReview, getByUser, update as updateReview, updateWithSecondSteward } from "./reviews";
 import { fetchMessagesInDateRange, type DiscordMessage } from "./selfReportDiscord";
+import { SESSION_TOKEN, withSession } from "../tests/session";
 import {
   analyzeSelfReportMessages, getEventReportsWithDrivers, getLinkedEvidenceForReport, getLinkedEvidenceVerified,
   linkSelfReportToReport, linkSelfReportVerified, processSelfReportsForEvent, unlinkSelfReport, unlinkSelfReportVerified,
@@ -36,7 +37,15 @@ function fixture() {
       unique: async () => null,
     };
     const ordered = { ...rows, order: () => rows };
-    return { ...ordered, withIndex: () => ordered };
+    return {
+      ...ordered,
+      withIndex: () => ({
+        ...ordered,
+        unique: async () => table === "userSessions"
+          ? { _id: "session", userId: "staff", token: "unused", createdAt: Date.now(), expiresAt: Date.now() + 60_000 }
+          : null,
+      }),
+    };
   };
   const ctx = {
     db: {
@@ -56,6 +65,8 @@ const linkArgs = {
   messageId: "123", messageUrl: "https://canary.discordapp.com/channels/0/0/123?test=1",
   candidateId: `123:${"a".repeat(64)}`, reason: "private match reason", snippet: "private Discord excerpt", confidence: 0.9,
 };
+const STAFF_SESSION_TOKEN = SESSION_TOKEN;
+const DRIVER_SESSION_TOKEN = `ss_sess_${"2".repeat(64)}`;
 
 it("requires a verified staff identity and hides evidence in public reports, reviews, and history", async () => {
   const { ctx, history } = fixture();
@@ -65,8 +76,8 @@ it("requires a verified staff identity and hides evidence in public reports, rev
 
   // Historical audit rows stay private as well.
   history.push({ fieldName: "selfReportSnippet", fromValue: "private legacy excerpt" });
-  const historyArgs = { reportId: "report" as Id<"reports">, documentId: "report", tableName: "reports" };
-  const query = ctx as unknown as QueryCtx;
+  const historyArgs = { reportId: "report" as Id<"reports">, documentId: "report", tableName: "reports", sessionToken: STAFF_SESSION_TOKEN };
+  const query = withSession(ctx, "staff", "steward") as unknown as QueryCtx;
   for (const result of [
     await getReportHistory._handler(query, historyArgs),
     await getByEntity._handler(query, historyArgs),
@@ -75,7 +86,7 @@ it("requires a verified staff identity and hides evidence in public reports, rev
   }
   expect(await getByEntityField._handler(query, { ...historyArgs, fieldName: "selfReportSnippet" })).toEqual([]);
   for (const fn of [list, getById, getPendingForReview, getByUser]) {
-    const result = await (fn as any)._handler(ctx, { reportId: "report", userId: "driver" });
+    const result = await (fn as any)._handler(withSession(ctx, "staff", "steward"), { reportId: "report", userId: "driver", sessionToken: STAFF_SESSION_TOKEN });
     expect(JSON.stringify(result)).toContain('"isSelfReport":true');
     expect(JSON.stringify(result)).not.toContain('"selfReport');
   }
@@ -91,45 +102,42 @@ it("requires a verified staff identity and hides evidence in public reports, rev
     selfReportParsedAt: expect.any(Number),
   });
 
-  // The public action derives its actor from Discord and ignores caller-provided IDs.
-  const discord = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ id: "12345" }));
-  const runQuery = async (reference: unknown, args: Record<string, unknown>) =>
-    args["discordId"] ? { _id: "driver" } : evidence(ctx, args);
+  // The public action derives its actor from a verified StewardSync session.
+  const runQuery = async (_reference: unknown, args: Record<string, unknown>) => {
+    if (args["sessionToken"] === DRIVER_SESSION_TOKEN) return "driver";
+    if (args["sessionToken"] === STAFF_SESSION_TOKEN) return "staff";
+    return evidence(ctx, args);
+  };
   try {
     await expect((getLinkedEvidenceForReport as any)._handler({ runQuery }, {
-      ...staffArgs, discordAccessToken: "driver-token",
+      ...staffArgs, sessionToken: DRIVER_SESSION_TOKEN,
     })).rejects.toThrow("Unauthorized");
-  } finally {
-    discord.mockRestore();
-  }
+  } finally { /* no external Discord request is expected */ }
 });
 
 it("rejects driver scans, linking and unlinking through the public actions before accessing evidence", async () => {
   const { ctx, docs, history } = fixture();
   const { currentUserId: _staff, ...evidence } = linkArgs;
-  const publicArgs = { reportId: staffArgs.reportId, eventId: linkArgs.expectedEventId, discordAccessToken: "driver-token" };
+  const publicArgs = { reportId: staffArgs.reportId, eventId: linkArgs.expectedEventId, sessionToken: DRIVER_SESSION_TOKEN };
   const runAction = mock();
   const actionCtx = {
     runQuery: async (_ref: unknown, args: Parameters<typeof getEventReportsWithDrivers._handler>[1] & { discordId?: string }) =>
-      args.discordId ? { _id: "driver" } : getEventReportsWithDrivers._handler(ctx as unknown as QueryCtx, args),
+      args.sessionToken === DRIVER_SESSION_TOKEN ? "driver" :
+        args.sessionToken === STAFF_SESSION_TOKEN ? "staff" :
+        getEventReportsWithDrivers._handler(ctx as unknown as QueryCtx, args),
     runMutation: async (ref: FunctionReference<"mutation", "internal">, args: Parameters<typeof linkSelfReportVerified._handler>[1]) => {
       const mutation = getFunctionName(ref) === "selfReportLinking:unlinkSelfReportVerified" ? unlinkSelfReportVerified : linkSelfReportVerified;
       return mutation._handler(ctx as unknown as MutationCtx, args);
     },
     runAction,
   } as unknown as ActionCtx;
-  const discord = spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "12345" }));
-  try {
-    await expect(processSelfReportsForEvent._handler(actionCtx, publicArgs)).rejects.toThrow("Unauthorized");
-    await expect(analyzeSelfReportMessages._handler(actionCtx, { ...publicArgs, messages: [] })).rejects.toThrow("Unauthorized");
-    await expect(linkSelfReportToReport._handler(actionCtx, { ...publicArgs, ...evidence })).rejects.toThrow("Unauthorized");
-    await expect(unlinkSelfReport._handler(actionCtx, publicArgs)).rejects.toThrow("Unauthorized");
-    expect(runAction).not.toHaveBeenCalled();
-    expect(docs["report"].selfReportMessageId).toBeUndefined();
-    expect(history).toEqual([]);
-  } finally {
-    discord.mockRestore();
-  }
+  await expect(processSelfReportsForEvent._handler(actionCtx, publicArgs)).rejects.toThrow("Unauthorized");
+  await expect(analyzeSelfReportMessages._handler(actionCtx, { ...publicArgs, messages: [] })).rejects.toThrow("Unauthorized");
+  await expect(linkSelfReportToReport._handler(actionCtx, { ...publicArgs, ...evidence })).rejects.toThrow("Unauthorized");
+  await expect(unlinkSelfReport._handler(actionCtx, publicArgs)).rejects.toThrow("Unauthorized");
+  expect(runAction).not.toHaveBeenCalled();
+  expect(docs["report"].selfReportMessageId).toBeUndefined();
+  expect(history).toEqual([]);
 });
 
 it("returns the fetched batch on request and preserves truncation when re-analyzing it", async () => {
@@ -147,11 +155,11 @@ it("returns the fetched batch on request and preserves truncation when re-analyz
   const runAction = mock(async () => ({ messages, truncated: true }));
   const runMutation = mock();
   const actionCtx = {
-    runQuery: async (_reference: unknown, args: { discordId?: string }) => args.discordId ? { _id: "staff" } : context,
+    runQuery: async (_reference: unknown, args: { sessionToken?: string }) =>
+      args.sessionToken === STAFF_SESSION_TOKEN ? "staff" : context,
     runAction, runMutation,
   } as unknown as ActionCtx;
-  const fetchProfile = spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ id: "100001" }));
-  const args = { eventId, discordAccessToken: "staff-token", useAI: false };
+  const args = { eventId, sessionToken: STAFF_SESSION_TOKEN, useAI: false };
   try {
     const withMessages = await processSelfReportsForEvent._handler(actionCtx, { ...args, includeMessages: true });
     expect(withMessages.fetchedChannelBatch).toEqual({ messages, truncated: true, startDate, endDate });
@@ -167,9 +175,7 @@ it("returns the fetched batch on request and preserves truncation when re-analyz
     expect(runMutation).not.toHaveBeenCalled();
     const pasted = await analyzeSelfReportMessages._handler(actionCtx, { ...args, messages });
     expect(pasted.truncated).toBe(false);
-  } finally {
-    fetchProfile.mockRestore();
-  }
+  } finally { /* no external Discord request is expected */ }
 });
 
 it("validates the link destination and rejects selections from before a report correction", async () => {
@@ -280,8 +286,9 @@ it("rejects a review submitted from before an incident correction", async () => 
   docs["report"].incidentChangedAt = 10;
   docs["review"] = { reportId: "report", userId: "staff" };
   for (const review of [createReview, updateReview, updateWithSecondSteward]) {
-    await expect((review as any)._handler(ctx, {
+    await expect((review as any)._handler(withSession(ctx, "staff", "steward"), {
       userId: "staff", reportId: "report", reviewId: "review", expectedIncidentChangedAt: null, isSelfReport: true,
+      sessionToken: STAFF_SESSION_TOKEN,
     })).rejects.toThrow("incident changed");
   }
 });

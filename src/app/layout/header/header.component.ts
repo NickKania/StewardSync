@@ -1,11 +1,12 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { AuthService } from '@core/services/auth.service';
+import { AuthService, type SessionInfo } from '@core/services/auth.service';
 import { ThemeService } from '@core/services/theme.service';
 import { ColorModeService } from '@core/services/color-mode.service';
 import { SidebarStateService } from '@core/services/sidebar-state.service';
 import { LOCAL_TEST_MODE_HEADER_COMPONENT } from '@core/test-mode/test-mode.entry';
+import { ToastService } from '@core/services/toast.service';
 
 @Component({
   selector: 'app-header',
@@ -74,6 +75,8 @@ import { LOCAL_TEST_MODE_HEADER_COMPONENT } from '@core/test-mode/test-mode.entr
               <div class="relative">
                 <button
                   class="flex items-center gap-2 p-1 rounded-full hover:bg-gray-100 transition-colors dark:hover:bg-gray-800"
+                  aria-label="Account menu"
+                  [attr.aria-expanded]="showUserMenu"
                   (click)="toggleUserMenu()"
                 >
                   @if (user.avatarUrl) {
@@ -92,7 +95,7 @@ import { LOCAL_TEST_MODE_HEADER_COMPONENT } from '@core/test-mode/test-mode.entr
                 </button>
 
                 @if (showUserMenu) {
-                  <div class="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 py-1 z-50 dark:bg-gray-800 dark:border-gray-700">
+                  <div class="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white rounded-lg shadow-lg border border-gray-200 py-1 z-50 dark:bg-gray-800 dark:border-gray-700">
                     <div class="px-4 py-2 border-b border-gray-100 md:hidden dark:border-gray-700">
                       <p class="text-sm font-medium text-gray-900 dark:text-gray-100">{{ user.name }}</p>
                       <p class="text-xs text-gray-500 capitalize dark:text-gray-400">{{ user.role?.displayName }}</p>
@@ -103,6 +106,60 @@ import { LOCAL_TEST_MODE_HEADER_COMPONENT } from '@core/test-mode/test-mode.entr
                     >
                       Sign out
                     </button>
+                    <button
+                      class="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+                      [attr.aria-expanded]="showSessions()"
+                      (click)="toggleSessions()"
+                    >
+                      {{ showSessions() ? 'Hide sessions' : 'Manage sessions' }}
+                    </button>
+                    @if (showSessions()) {
+                      <div class="border-t border-gray-100 px-4 py-3 dark:border-gray-700">
+                        @if (sessionsLoading()) {
+                          <p class="text-xs text-gray-500 dark:text-gray-400">Loading sessions...</p>
+                        } @else if (sessionsError()) {
+                          <p class="text-xs text-red-600 dark:text-red-400">{{ sessionsError() }}</p>
+                        } @else {
+                          <p class="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Active sessions</p>
+                          <div class="max-h-48 space-y-2 overflow-y-auto">
+                            @for (session of sessions(); track session._id) {
+                              <div class="rounded-md bg-gray-50 px-2 py-2 text-xs dark:bg-gray-900">
+                                <div class="flex items-center justify-between gap-2">
+                                  <span class="font-medium text-gray-800 dark:text-gray-100">
+                                    {{ session.current ? 'This browser' : 'Other session' }}
+                                  </span>
+                                  @if (session.current) {
+                                    <span class="text-green-600 dark:text-green-400">Current</span>
+                                  } @else {
+                                    <button
+                                      type="button"
+                                      class="text-red-600 hover:underline dark:text-red-400"
+                                      [disabled]="revokingSession() === session._id"
+                                      (click)="revokeSession(session)"
+                                    >
+                                      Revoke
+                                    </button>
+                                  }
+                                </div>
+                                <p class="mt-1 text-gray-500 dark:text-gray-400">
+                                  Created {{ session.createdAt | date:'short' }} · Expires {{ session.expiresAt | date:'short' }}
+                                </p>
+                              </div>
+                            } @empty {
+                              <p class="text-xs text-gray-500 dark:text-gray-400">No active sessions found.</p>
+                            }
+                          </div>
+                          <button
+                            type="button"
+                            class="mt-3 w-full rounded-md border border-red-200 px-2 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950"
+                            [disabled]="sessionsLoading()"
+                            (click)="revokeAllSessions()"
+                          >
+                            Sign out all sessions
+                          </button>
+                        }
+                      </div>
+                    }
                   </div>
                 }
               </div>
@@ -117,13 +174,20 @@ export class HeaderComponent {
   authService = inject(AuthService);
   themeService = inject(ThemeService);
   colorModeService = inject(ColorModeService);
+  private readonly toast = inject(ToastService);
   readonly sidebarStateService = inject(SidebarStateService);
   protected readonly testModeHeaderComponent = LOCAL_TEST_MODE_HEADER_COMPONENT;
 
   showUserMenu = false;
+  readonly showSessions = signal(false);
+  readonly sessions = signal<SessionInfo[]>([]);
+  readonly sessionsLoading = signal(false);
+  readonly sessionsError = signal("");
+  readonly revokingSession = signal<string | null>(null);
 
   toggleUserMenu(): void {
     this.showUserMenu = !this.showUserMenu;
+    if (!this.showUserMenu) this.showSessions.set(false);
   }
 
   toggleMenu(): void {
@@ -137,8 +201,49 @@ export class HeaderComponent {
     }
   }
 
-  logout(): void {
+  async logout(): Promise<void> {
     this.showUserMenu = false;
-    this.authService.logout();
+    const confirmed = await this.authService.logout();
+    if (!confirmed) {
+      this.toast.error("Your session was cleared from this device, but the server could not confirm revocation. Sign in again after checking your connection.");
+    }
+  }
+
+  async toggleSessions(): Promise<void> {
+    const next = !this.showSessions();
+    this.showSessions.set(next);
+    if (!next) return;
+    this.sessionsError.set("");
+    this.sessionsLoading.set(true);
+    try {
+      this.sessions.set(await this.authService.listSessions());
+    } catch {
+      this.sessionsError.set("Unable to load active sessions. Please try again.");
+    } finally {
+      this.sessionsLoading.set(false);
+    }
+  }
+
+  async revokeSession(session: SessionInfo): Promise<void> {
+    this.revokingSession.set(session._id);
+    const revoked = await this.authService.revokeOtherSession(session._id);
+    this.revokingSession.set(null);
+    if (!revoked) {
+      this.toast.error("Unable to revoke that session. Please try again.");
+      return;
+    }
+    this.sessions.update((sessions) => sessions.filter((item) => item._id !== session._id));
+    this.toast.success("Session revoked.");
+  }
+
+  async revokeAllSessions(): Promise<void> {
+    this.sessionsLoading.set(true);
+    const revoked = await this.authService.revokeAllSessions();
+    this.sessionsLoading.set(false);
+    if (!revoked) {
+      this.toast.error("Unable to revoke all sessions. Please try again.");
+      return;
+    }
+    this.showUserMenu = false;
   }
 }

@@ -1,4 +1,5 @@
 import { expect, it, mock } from "bun:test";
+import { asActor } from "../tests/session";
 import { list } from "./events";
 
 it("reads each series once per list query and keeps visible events in date order", async () => {
@@ -20,7 +21,8 @@ it("reads each series once per list query and keeps visible events in date order
   const order = mock((_direction: string) => ({ collect: async () => events }));
   const withIndex = mock((_index: string) => ({ order }));
   const ctx = { db: { query: () => ({ withIndex }), get } };
-  const query = list as unknown as { _handler(context: typeof ctx, args: Record<string, never>): Promise<unknown> };
+  const query = asActor(list);
+  const seriesReads = () => get.mock.calls.filter(([id]) => ids.includes(id));
 
   expect(await query._handler(ctx, {})).toEqual([
     { ...events[0], series: active },
@@ -30,12 +32,13 @@ it("reads each series once per list query and keeps visible events in date order
   ]);
   expect(withIndex).toHaveBeenCalledWith("by_date");
   expect(order).toHaveBeenCalledWith("asc");
-  expect(get).toHaveBeenCalledTimes(4);
+  expect(get).toHaveBeenCalledWith("actor");
+  expect(seriesReads()).toHaveLength(4);
 
   series[0] = { ...active, isActive: false };
   expect(await query._handler(ctx, {})).toEqual([
     { ...events[3], series: legacy },
     { ...events[7], series: legacy },
   ]);
-  expect(get).toHaveBeenCalledTimes(8);
+  expect(seriesReads()).toHaveLength(8);
 });

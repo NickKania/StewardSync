@@ -37,7 +37,7 @@ describe('configuration', () => {
   });
 
   test('rejects malformed or non-HTTP URLs and invalid timeouts', () => {
-    for (const url of ['invalid', 'file:///tmp/mcp', 'https://user:pass@example.org/mcp']) {
+    for (const url of ['invalid', 'file:///tmp/mcp', 'http://example.org/mcp', 'https://user:pass@example.org/mcp']) {
       expect(() => parseStdioConfig(env, ['--url', url])).toThrow('Invalid MCP URL');
     }
     for (const timeout of ['-1', '0', '1.5', 'NaN', '2147483648']) {
