@@ -767,11 +767,13 @@ export const importOrUpdateDriver = internalMutation({
         isActive: true,
       });
 
-      await linkDriverToMatchedUser(ctx, {
-        driverId: driverInThisChampionship._id,
-        username: args.username,
-        fallbackOfficialName: args.driverName,
-      });
+      if (!driverInThisChampionship.userId) {
+        await linkDriverToMatchedUser(ctx, {
+          driverId: driverInThisChampionship._id,
+          username: args.username,
+          fallbackOfficialName: args.driverName,
+        });
+      }
 
       return { action: "updated", driverId: driverInThisChampionship._id };
     }
@@ -792,11 +794,13 @@ export const importOrUpdateDriver = internalMutation({
         isActive: true,
       });
 
-      await linkDriverToMatchedUser(ctx, {
-        driverId: unassignedDriver._id,
-        username: args.username,
-        fallbackOfficialName: args.driverName,
-      });
+      if (!unassignedDriver.userId) {
+        await linkDriverToMatchedUser(ctx, {
+          driverId: unassignedDriver._id,
+          username: args.username,
+          fallbackOfficialName: args.driverName,
+        });
+      }
 
       return { action: "updated", driverId: unassignedDriver._id };
     }
