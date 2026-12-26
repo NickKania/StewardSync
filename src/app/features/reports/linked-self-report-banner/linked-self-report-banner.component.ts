@@ -96,7 +96,7 @@ export class LinkedSelfReportBannerComponent {
   private async loadEvidence(reportId: Doc<"reports">["_id"]) {
     return this.convex.action(this.convex.api.selfReportLinking.getLinkedEvidenceForReport, {
       reportId,
-      discordAccessToken: this.auth.requireDiscordAccessToken(),
+      sessionToken: this.auth.requireSessionToken(),
     });
   }
 
@@ -105,7 +105,7 @@ export class LinkedSelfReportBannerComponent {
     try {
       await this.convex.action(this.convex.api.selfReportLinking.unlinkSelfReport, {
         reportId: report._id,
-        discordAccessToken: this.auth.requireDiscordAccessToken(),
+        sessionToken: this.auth.requireSessionToken(),
       });
       if (this.evidence()?._id === report._id) this.evidence.set(null);
       this.toast.success("Self-report unlinked");

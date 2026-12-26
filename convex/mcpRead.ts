@@ -1,3 +1,4 @@
+import { driverCanViewReport } from "./lib/reportAccess";
 import { v, type Infer } from "convex/values";
 import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import { internalQuery, type QueryCtx } from "./_generated/server";
@@ -53,11 +54,7 @@ async function visibility(ctx: QueryCtx, a: Actor) {
   const series = new Set(own.map((d) => d.championshipId));
   return {
     series: (id: Id<"series">) => staff || series.has(id),
-    report: (r: Report) =>
-      staff ||
-      r.status === "finalized" ||
-      r.reportingUserId === a.userId ||
-      [r.reportingDriverId, r.reportedDriverId, r.atFaultDriverId].some((id) => id && drivers.has(id)),
+    report: (r: Report) => staff || driverCanViewReport(r, a.userId, drivers),
   };
 }
 

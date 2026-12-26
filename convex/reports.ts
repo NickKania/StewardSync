@@ -1,6 +1,8 @@
-import { clearSelfReportEvidence, hasLinkedSelfReport, publicReport, selfReportLinkChanges } from "./lib/selfReportEvidence";
+import { getPenalty, isStaff, publicDriver, publicUser, reportVisibility, requireStaff, visibleReport } from "./lib/reportAccess";
+import { clearSelfReportEvidence, hasLinkedSelfReport, selfReportLinkChanges } from "./lib/selfReportEvidence";
 import { cacheQueryDocuments } from "./lib/queryCache";
-import { internalQuery, action, internalMutation, mutation, query } from "./_generated/server";
+import { internalQuery, action, internalMutation } from "./_generated/server";
+import { protectedQuery as query, protectedMutation } from "./lib/protected";
 import { internal } from "./_generated/api";
 import { requireCorrectionActor } from "./lib/discordAuth";
 import { assertCorrectionActorAndTarget } from "./lib/testMode";
@@ -61,12 +63,13 @@ export const list = query({
           ? table.withIndex("by_status", (q) => q.eq("status", status))
           : table;
     const ordered = source.order("desc");
-    const reports = limit && limit > 0 && Number.isSafeInteger(Math.trunc(limit))
-      ? await ordered.take(Math.trunc(limit))
-      : (await ordered.collect()).slice(0, limit || undefined);
-
+    const canView = await reportVisibility(ctx);
+    const count = limit && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
+    const visibleReports = count && isStaff(ctx)
+      ? await ordered.take(count)
+      : (await ordered.collect()).filter(canView).slice(0, count);
     const populatedReports = await Promise.all(
-      reports.map(async (report) => {
+      visibleReports.map(async (report) => {
         const reportingDriver = report.reportingDriverId
           ? await get(report.reportingDriverId)
           : null;
@@ -83,7 +86,7 @@ export const list = query({
           ? await get(report.atFaultDriverId)
           : null;
 
-        if (!report.isNoDriverAtFault && !atFaultDriver) {
+        if (isStaff(ctx) && !report.isNoDriverAtFault && !atFaultDriver) {
           const reviews = await ctx.db
             .query("reviews")
             .withIndex("by_report", (q) => q.eq("reportId", report._id))
@@ -95,11 +98,11 @@ export const list = query({
         }
 
         return {
-          ...publicReport(report),
-          reportingDriver,
-          reportingUser,
-          reportedDriver,
-          atFaultDriver,
+          ...visibleReport(ctx, report),
+          reportingDriver: publicDriver(reportingDriver, isStaff(ctx)),
+          reportingUser: publicUser(reportingUser),
+          reportedDriver: publicDriver(reportedDriver, isStaff(ctx)),
+          atFaultDriver: publicDriver(atFaultDriver, isStaff(ctx)),
           event,
           race,
         };
@@ -115,6 +118,8 @@ export const getById = query({
   handler: async (ctx, args) => {
     const report = await ctx.db.get(args.reportId);
     if (!report) return null;
+    const canView = await reportVisibility(ctx);
+    if (!canView(report)) return null;
 
     const populateDriverWithClass = async (
       driverId: Id<"drivers"> | null | undefined,
@@ -128,7 +133,7 @@ export const getById = query({
         : null;
 
       return {
-        ...driver,
+        ...publicDriver(driver, isStaff(ctx)),
         driverClass: driverClass?.displayName ?? null,
         driverClassObj: driverClass,
       };
@@ -140,24 +145,24 @@ export const getById = query({
     const reportingUser = report.reportingUserId
       ? await ctx.db.get(report.reportingUserId)
       : null;
-    const finalizedByUser = report.finalizedBy
+    const finalizedByUser = isStaff(ctx) && report.finalizedBy
       ? await ctx.db.get(report.finalizedBy)
       : null;
-    const editedByUser = report.editedBy
+    const editedByUser = isStaff(ctx) && report.editedBy
       ? await ctx.db.get(report.editedBy)
       : null;
     const reportedDriver = await populateDriverWithClass(
       report.reportedDriverId,
     );
 
-    const reportReviews = await ctx.db
+    const reportReviews = isStaff(ctx) ? await ctx.db
       .query("reviews")
       .withIndex("by_report", (q) => q.eq("reportId", args.reportId))
-      .collect();
+      .collect() : [];
 
     let atFaultDriver = await populateDriverWithClass(report.atFaultDriverId);
 
-    if (!report.isNoDriverAtFault && !atFaultDriver) {
+    if (isStaff(ctx) && !report.isNoDriverAtFault && !atFaultDriver) {
       const latestReview = latestReviewForCurrentTarget(
         reportReviews,
         report,
@@ -180,16 +185,13 @@ export const getById = query({
 
     let appliedPenaltyObj = null;
     if (report.appliedPenalty) {
-      appliedPenaltyObj = await ctx.db.get(report.appliedPenalty as any);
+      appliedPenaltyObj = await getPenalty(ctx, report.appliedPenalty);
     }
 
     const reviewsWithUsers = await Promise.all(
       reportReviews.map(async (review) => {
-        const [user, secondSteward, linkedReview] = await Promise.all([
+        const [user, linkedReview] = await Promise.all([
           ctx.db.get(review.userId),
-          (review as any).secondStewardId
-            ? ctx.db.get((review as any).secondStewardId)
-            : null,
           review.linkedReviewId ? ctx.db.get(review.linkedReviewId) : null,
         ]);
 
@@ -197,35 +199,33 @@ export const getById = query({
           ? {
               ...linkedReview,
               reviewer: linkedReview.userId
-                ? await ctx.db.get(linkedReview.userId)
+                ? publicUser(await ctx.db.get(linkedReview.userId))
                 : null,
             }
           : null;
 
         let recommendedPenaltyObj = null;
         if (review.recommendedPenalty) {
-          recommendedPenaltyObj = await ctx.db.get(
-            review.recommendedPenalty as any,
-          );
+          recommendedPenaltyObj = await getPenalty(ctx, review.recommendedPenalty);
         }
 
         return {
           ...review,
-          reviewer: user,
+          reviewer: publicUser(user),
           atFaultDriver: await populateDriverWithClass(review.atFaultDriverId),
           recommendedPenaltyObj,
-          secondSteward,
+          secondSteward: linkedReviewWithReviewer?.reviewer ?? null,
           linkedReview: linkedReviewWithReviewer,
         };
       }),
     );
 
     return {
-      ...publicReport(report),
-      reportingDriver,
-      reportingUser,
-      finalizedByUser,
-      editedByUser,
+      ...visibleReport(ctx, report),
+      reportingDriver: publicDriver(reportingDriver, isStaff(ctx)),
+      reportingUser: publicUser(reportingUser),
+      finalizedByUser: publicUser(finalizedByUser),
+      editedByUser: publicUser(editedByUser),
       reportedDriver,
       atFaultDriver,
       event: eventWithSeries,
@@ -239,6 +239,7 @@ export const getById = query({
 export const getPendingForReview = query({
   args: {},
   handler: async (ctx) => {
+    requireStaff(ctx);
     const get = cacheQueryDocuments(ctx.db);
     const reports = await ctx.db
       .query("reports")
@@ -279,11 +280,11 @@ export const getPendingForReview = query({
         }
 
         return {
-          ...publicReport(report),
-          reportingDriver,
-          reportingUser,
-          reportedDriver,
-          atFaultDriver,
+          ...visibleReport(ctx, report),
+          reportingDriver: publicDriver(reportingDriver, isStaff(ctx)),
+          reportingUser: publicUser(reportingUser),
+          reportedDriver: publicDriver(reportedDriver, true),
+          atFaultDriver: publicDriver(atFaultDriver, true),
           event,
           race,
           reviewCount,
@@ -298,6 +299,7 @@ export const getPendingForReview = query({
 export const getReadyForFinalization = query({
   args: {},
   handler: async (ctx) => {
+    requireStaff(ctx);
     const get = cacheQueryDocuments(ctx.db);
     const populateDriverWithClass = async (
       driverId: Id<"drivers"> | null | undefined,
@@ -311,7 +313,7 @@ export const getReadyForFinalization = query({
         : null;
 
       return {
-        ...driver,
+        ...publicDriver(driver, true),
         driverClass: driverClass?.displayName ?? null,
         driverClassObj: driverClass,
       };
@@ -360,9 +362,9 @@ export const getReadyForFinalization = query({
         const race = report.raceId ? await get(report.raceId) : null;
 
         return {
-          ...publicReport(report),
-          reportingDriver,
-          reportingUser,
+          ...visibleReport(ctx, report),
+          reportingDriver: publicDriver(reportingDriver, isStaff(ctx)),
+          reportingUser: publicUser(reportingUser),
           reportedDriver,
           atFaultDriver,
           event,
@@ -376,7 +378,7 @@ export const getReadyForFinalization = query({
   },
 });
 
-export const create = mutation({
+export const create = protectedMutation("reportingUserId")({
   args: {
     reportingUserId: v.id("users"),
     reportingDriverId: v.optional(v.id("drivers")),
@@ -402,7 +404,9 @@ export const create = mutation({
     // Validate reporting driver exists if provided
     if (args.reportingDriverId) {
       const reportingDriver = await ctx.db.get(args.reportingDriverId);
-      if (!reportingDriver) throw new Error("Reporting driver not found");
+      if (!reportingDriver || reportingDriver.userId !== ctx.actor.userId) {
+        throw new UserFacingError("Reporting driver must be linked to your account");
+      }
     }
 
     // Validate all referenced entities exist
@@ -481,7 +485,7 @@ export const create = mutation({
   },
 });
 
-export const update = mutation({
+export const update = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     reportId: v.id("reports"),
@@ -683,10 +687,10 @@ const finalizedDetailArgs = {
 
 /** Verify the actor before correcting finalized incident details. */
 export const updateFinalizedDetails = action({
-  args: { discordAccessToken: v.string(), ...finalizedDetailArgs },
+  args: { sessionToken: v.string(), ...finalizedDetailArgs },
   handler: async (ctx, args): Promise<Id<"reports">> => {
-    const { discordAccessToken, ...updates } = args;
-    const { userId: currentUserId, testSessionToken } = await requireCorrectionActor(ctx, discordAccessToken);
+    const { sessionToken, ...updates } = args;
+    const { userId: currentUserId, testSessionToken } = await requireCorrectionActor(ctx, sessionToken);
     return await ctx.runMutation(internal.reports.updateFinalizedDetailsVerified, { ...updates, currentUserId, testSessionToken });
   },
 });
@@ -735,7 +739,7 @@ export const updateFinalizedDetailsVerified = internalMutation({
   },
 });
 
-export const markAsReviewed = mutation({
+export const markAsReviewed = protectedMutation("currentUserId")({
   args: { currentUserId: v.id("users"), reportId: v.id("reports") },
   handler: async (ctx, args) => {
     await requireExactRole(ctx, args.currentUserId, ["steward", "head_steward", "league_manager"]);
@@ -765,7 +769,7 @@ export const markAsReviewed = mutation({
   },
 });
 
-export const finalize = mutation({
+export const finalize = protectedMutation("userId")({
   args: {
     reportId: v.id("reports"),
     expectedUpdatedAt: v.optional(v.number()),
@@ -828,7 +832,7 @@ export const finalize = mutation({
 
     let appliedPenaltyDoc: any = null;
     if (args.appliedPenalty) {
-      appliedPenaltyDoc = await ctx.db.get(args.appliedPenalty as any);
+      appliedPenaltyDoc = await getPenalty(ctx, args.appliedPenalty);
     }
 
     await ctx.db.patch(args.reportId, {
@@ -880,7 +884,7 @@ export const finalize = mutation({
   },
 });
 
-export const updateFinalizedDecision = mutation({
+export const updateFinalizedDecision = protectedMutation("userId")({
   args: {
     reportId: v.id("reports"),
     userId: v.id("users"),
@@ -961,7 +965,7 @@ export const updateFinalizedDecision = mutation({
   },
 });
 
-export const createBySteward = mutation({
+export const createBySteward = protectedMutation("reportingUserId")({
   args: {
     reportingUserId: v.id("users"),
     reportedDriverId: v.id("drivers"),
@@ -1115,7 +1119,7 @@ export const createBySteward = mutation({
   },
 });
 
-export const reject = mutation({
+export const reject = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     reportId: v.id("reports"),
@@ -1155,12 +1159,16 @@ function summarizeReports(reports: Iterable<Doc<"reports">>) {
 
 export const getStats = query({
   args: {},
-  handler: async (ctx) => summarizeReports(await ctx.db.query("reports").collect()),
+  handler: async (ctx) => {
+    requireStaff(ctx);
+    return summarizeReports(await ctx.db.query("reports").collect());
+  },
 });
 
 export const getQueueCounts = query({
   args: {},
   handler: async (ctx) => {
+    requireStaff(ctx);
     const [pending, reviewed] = await Promise.all([
       ctx.db.query("reports").withIndex("by_status", (q) => q.eq("status", "pending")).collect(),
       ctx.db.query("reports").withIndex("by_status", (q) => q.eq("status", "reviewed")).collect(),
@@ -1181,6 +1189,7 @@ export const getDashboardStats = query({
     seriesId: v.optional(v.id("series")),
   },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const { seriesId } = args;
     if (!seriesId) {
       return summarizeReports(await ctx.db.query("reports").collect());
@@ -1201,6 +1210,7 @@ export const getDashboardStats = query({
 export const getPreviousWeekEventStatus = query({
   args: {},
   handler: async (ctx) => {
+    requireStaff(ctx);
     const endOfToday = new Date();
     endOfToday.setUTCHours(23, 59, 59, 999);
     const latestAllowedEventDate = endOfToday.getTime();
@@ -1294,6 +1304,7 @@ export const listDashboard = query({
     limit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const reports = await ctx.db
       .query("reports")
       .withIndex("by_date")
@@ -1355,6 +1366,11 @@ export const getDriverFinalizedReports = query({
     skip: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    const actor = ctx.actor;
+    if (!isStaff(ctx)) {
+      const driver = await ctx.db.get(args.driverId);
+      if (!driver || driver.userId !== actor.userId) throw new UserFacingError("Report not found");
+    }
     let reports = await ctx.db
       .query("reports")
       .withIndex("by_reporting_driver", (q) =>
@@ -1386,13 +1402,13 @@ export const getDriverFinalizedReports = query({
 
         let appliedPenaltyObj = null;
         if (report.appliedPenalty) {
-          appliedPenaltyObj = await ctx.db.get(report.appliedPenalty as any);
+          appliedPenaltyObj = await getPenalty(ctx, report.appliedPenalty);
         }
 
         return {
-          ...publicReport(report),
-          reportingDriver,
-          reportedDriver,
+          ...visibleReport(ctx, report),
+          reportingDriver: publicDriver(reportingDriver, isStaff(ctx)),
+          reportedDriver: publicDriver(reportedDriver, isStaff(ctx)),
           event,
           race,
           appliedPenalty: appliedPenaltyObj,
@@ -1407,6 +1423,11 @@ export const getDriverFinalizedReports = query({
 export const getDriverIndividualPenalties = query({
   args: { driverId: v.id("drivers") },
   handler: async (ctx, args) => {
+    const actor = ctx.actor;
+    if (!isStaff(ctx)) {
+      const driver = await ctx.db.get(args.driverId);
+      if (!driver || driver.userId !== actor.userId) throw new UserFacingError("Report not found");
+    }
     const reports = await ctx.db
       .query("reports")
       .withIndex("by_at_fault_driver", (q) =>
@@ -1421,7 +1442,7 @@ export const getDriverIndividualPenalties = query({
           ctx.db.get(report.eventId),
           ctx.db.get(report.raceId),
           report.appliedPenalty
-            ? await ctx.db.get(report.appliedPenalty as any)
+            ? await getPenalty(ctx, report.appliedPenalty)
             : null,
         ]);
 
@@ -1467,6 +1488,7 @@ export const getDriverIndividualPenalties = query({
 export const getEventExportData = query({
   args: { eventId: v.id("events") },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const event = await ctx.db.get(args.eventId);
     if (!event) {
       return [];
@@ -1542,9 +1564,9 @@ export const getEventExportData = query({
 
         let appliedPenalty: any = null;
         if (report.status === "finalized" && report.appliedPenalty) {
-          appliedPenalty = await ctx.db.get(report.appliedPenalty as any);
+          appliedPenalty = await getPenalty(ctx, report.appliedPenalty);
         } else if (report.status === "reviewed" && review?.recommendedPenalty) {
-          appliedPenalty = await ctx.db.get(review.recommendedPenalty as any);
+          appliedPenalty = await getPenalty(ctx, review.recommendedPenalty);
         }
 
         const lapNumber = parseInt(report.lap || "0", 10);
