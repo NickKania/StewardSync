@@ -3,6 +3,8 @@ import type { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { parseSimGridDriversCsv } from "./lib/simgridCsv";
+import { requireSessionActor } from "./lib/userSessions";
+import { UserFacingError } from "./lib/errors";
 import { requireRole } from "./lib/auth";
 
 interface ImportOrUpdateDriverResult {
@@ -32,16 +34,18 @@ const driverImportArgs = {
 };
 
 export const authorizeSimGridImport = internalQuery({
-  args: { currentUserId: v.id("users") },
-  handler: async (ctx, { currentUserId }) => {
+  args: { currentUserId: v.id("users"), sessionToken: v.string() },
+  handler: async (ctx, { currentUserId, sessionToken }) => {
+    const actor = await requireSessionActor(ctx, sessionToken);
+    if (actor.userId !== currentUserId) throw new UserFacingError("Unauthorized");
     await requireRole(ctx, currentUserId, ["event_manager", "league_manager"]);
   },
 });
 
 export const importDriversFromSimGrid = action({
-  args: { currentUserId: v.id("users"), ...driverImportArgs },
-  handler: async (ctx, { currentUserId, ...args }): Promise<DriverImportResult> => {
-    await ctx.runQuery(internal.actions.authorizeSimGridImport, { currentUserId });
+  args: { currentUserId: v.id("users"), sessionToken: v.string(), ...driverImportArgs },
+  handler: async (ctx, { currentUserId, sessionToken, ...args }): Promise<DriverImportResult> => {
+    await ctx.runQuery(internal.actions.authorizeSimGridImport, { currentUserId, sessionToken });
     return ctx.runAction(internal.actions.runDriverImport, args);
   },
 });

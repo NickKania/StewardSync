@@ -4,5 +4,11 @@
   "outputDirectory": "dist/steward-sync/browser",
   "framework": null,
   "installCommand": "bun install",
-  "devCommand": "bun run start"
+  "devCommand": "bun run start",
+  "rewrites": [
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ]
 }
