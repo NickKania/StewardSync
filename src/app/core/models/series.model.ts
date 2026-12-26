@@ -30,6 +30,7 @@ export interface SeriesManagementRow extends Series {
   startDate: number | null;
   endDate: number | null;
   eventCount: number;
+  classCount: number;
   nextEvent: SeriesManagementNextEvent | null;
   signedUpDriverCount: number;
   totalDriverCount: number;

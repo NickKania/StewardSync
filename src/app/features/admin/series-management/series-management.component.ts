@@ -76,8 +76,6 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   availableDriverClasses = signal<DriverClass[]>([]);
   seriesPenaltyThresholds = signal<Map<string, any[]>>(new Map());
   loading = signal(true);
-  expandedSeriesIds = signal<Set<Id<"series">>>(new Set());
-
   showSeriesModal = false;
   showPenaltyModal = false;
   showSeriesPenaltyModal = false;
@@ -134,9 +132,9 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   editingDriverClassId: Id<"driverClasses"> | null = null;
   editingDriverClassName = "";
 
-  // Driver classes by series for main page display
-  driverClassesBySeries = signal<Map<Id<"series">, any[]>>(new Map());
-  private readonly seriesSubscriptions = new Map<Id<"series">, () => void>();
+  readonly seriesDetails = signal(
+    new Map<Id<"series">, ReturnType<SeriesManagementComponent["subscribeToDetails"]>>(),
+  );
 
   thresholds: PenaltyThresholdForm[] = [];
 
@@ -170,7 +168,6 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   readonly copyTargetSeries = signal<Series | null>(null);
   copySourceSeriesId: Id<"series"> | "" = "";
 
-  scheduledImportStatuses = signal<Map<Id<"series">, ScheduledImportStatus>>(new Map());
   showScheduleModal = false;
   scheduleForm = {
     seriesId: null as Id<"series"> | null,
@@ -198,8 +195,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.unsubscribes.forEach((unsub) => unsub());
-    this.seriesSubscriptions.forEach((unsubscribe) => unsubscribe());
-    this.seriesSubscriptions.clear();
+    for (const id of this.seriesDetails().keys()) this.collapseSeries(id);
   }
 
   private loadSeries(): void {
@@ -211,51 +207,24 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
         this.loading.set(false);
 
         const currentIds = new Set(data.map((series) => series._id));
-        for (const [id, unsubscribe] of this.seriesSubscriptions) {
-          if (!currentIds.has(id)) {
-            unsubscribe();
-            this.seriesSubscriptions.delete(id);
-            this.driverClassesBySeries.update((classes) => {
-              const next = new Map(classes);
-              next.delete(id);
-              return next;
-            });
-            this.scheduledImportStatuses.update((statuses) => {
-              const next = new Map(statuses);
-              next.delete(id);
-              return next;
-            });
-            if (this.isSeriesExpanded(id)) this.toggleSeriesExpanded(id);
-          }
-        }
-        for (const id of currentIds) {
-          if (this.seriesSubscriptions.has(id)) continue;
-          const stopClasses = this.subscribeToDriverClassesForSeries(id);
-          const stopSchedule = this.subscribeToScheduledImportStatus(id);
-          this.seriesSubscriptions.set(id, () => {
-            stopClasses();
-            stopSchedule();
-          });
+        for (const id of this.seriesDetails().keys()) {
+          if (!currentIds.has(id)) this.collapseSeries(id);
         }
       }
     );
     this.unsubscribes.push(seriesQuery.unsubscribe);
   }
 
-  private subscribeToScheduledImportStatus(seriesId: Id<"series">): () => void {
-    const query = this.convex.createReactiveQuery(
+  private subscribeToDetails(seriesId: Id<"series">) {
+    const classes = this.convex.createReactiveQuery(
+      this.convex.api.driverClasses.getDriverClassesWithUsage,
+      { seriesId },
+    );
+    const schedule = this.convex.createReactiveQuery(
       this.convex.api.scheduledImports.getScheduleStatus,
       { seriesId },
-      (data) => {
-        this.scheduledImportStatuses.update((map) => {
-          const newMap = new Map(map);
-          if (data) newMap.set(seriesId, data);
-          else newMap.delete(seriesId);
-          return newMap;
-        });
-      }
     );
-    return query.unsubscribe;
+    return { classes, schedule };
   }
 
   private loadPenalties(): void {
@@ -295,19 +264,27 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   }
 
   isSeriesExpanded(seriesId: Id<"series">): boolean {
-    return this.expandedSeriesIds().has(seriesId);
+    return this.seriesDetails().has(seriesId);
   }
 
   toggleSeriesExpanded(seriesId: Id<"series">): void {
-    this.expandedSeriesIds.update((expandedSeriesIds) => {
-      const next = new Set(expandedSeriesIds);
-      if (next.has(seriesId)) {
-        next.delete(seriesId);
-      } else {
-        next.add(seriesId);
-      }
-      return next;
-    });
+    if (this.isSeriesExpanded(seriesId)) {
+      this.collapseSeries(seriesId);
+      return;
+    }
+    const details = this.subscribeToDetails(seriesId);
+    this.seriesDetails.update(current => new Map(current).set(seriesId, details));
+  }
+
+  private collapseSeries(seriesId: Id<"series">): void {
+    const next = new Map(this.seriesDetails());
+    const details = next.get(seriesId);
+    if (!details) return;
+    details.classes.unsubscribe();
+    details.schedule.unsubscribe();
+    next.delete(seriesId);
+    this.seriesDetails.set(next);
+    if (this.scheduleForm.seriesId === seriesId) this.closeScheduleModal();
   }
 
   editSeries(series: Series): void {
@@ -869,7 +846,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   }
 
   getScheduledImportStatus(seriesId: Id<"series">): ScheduledImportStatus | undefined {
-    return this.scheduledImportStatuses().get(seriesId);
+    return this.seriesDetails().get(seriesId)?.schedule.data() ?? undefined;
   }
 
   readonly formatSeriesDateRange = formatSeriesDateRange;
@@ -889,16 +866,25 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     }
   }
 
+  editableSchedule(seriesId: Id<"series"> | null): ScheduledImportStatus | undefined {
+    if (!seriesId) return undefined;
+    const query = this.seriesDetails().get(seriesId)?.schedule;
+    const status = query?.data();
+    return status?.hasEvents && !status.isScheduledImportActive && !query?.error()
+      ? status
+      : undefined;
+  }
+
   openScheduleModal(seriesId: Id<"series">): void {
-    const status = this.getScheduledImportStatus(seriesId);
-    const series = this.series().find((s) => s._id === seriesId);
-    
+    const status = this.editableSchedule(seriesId);
+    if (!status) return;
+
     this.scheduleForm = {
       seriesId,
-      scheduledImportTime: status?.scheduledImportTime
+      scheduledImportTime: status.scheduledImportTime
         ? this.utcToLocalTime(status.scheduledImportTime)
         : "09:00",
-      scheduledImportDays: status?.scheduledImportDays ?? [],
+      scheduledImportDays: [...status.scheduledImportDays],
     };
     this.showScheduleModal = true;
   }
@@ -913,24 +899,25 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   }
 
   async saveScheduledImport(): Promise<void> {
-    if (!this.scheduleForm.seriesId) return;
+    const form = this.scheduleForm;
+    if (!form.seriesId || !this.editableSchedule(form.seriesId)) return;
     
     this.scheduleSaving.set(true);
     
     try {
-      const utcTime = this.localToUtcTime(this.scheduleForm.scheduledImportTime);
+      const utcTime = this.localToUtcTime(form.scheduledImportTime);
       
       await this.convex.mutation(
         (this.convex.api as any).scheduledImports.scheduleImport,
         {
           currentUserId: this.authService.requireUserId(),
-          seriesId: this.scheduleForm.seriesId,
+          seriesId: form.seriesId,
           scheduledImportTime: utcTime,
-          scheduledImportDays: this.scheduleForm.scheduledImportDays,
+          scheduledImportDays: form.scheduledImportDays,
         },
       );
       
-      this.closeScheduleModal();
+      if (this.scheduleForm === form) this.closeScheduleModal();
     } catch (error: any) {
       alert(`Failed to schedule import: ${error.message}`);
     } finally {
@@ -971,26 +958,6 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     } finally {
       this.loadingDriverClasses = false;
     }
-  }
-
-  getDriverClassesBySeries(seriesId: Id<"series">): any[] {
-    return this.driverClassesBySeries().get(seriesId) || [];
-  }
-
-  private subscribeToDriverClassesForSeries(seriesId: Id<"series">): () => void {
-    const query = this.convex.createReactiveQuery(
-      this.convex.api.driverClasses.getDriverClassesWithUsage,
-      { seriesId },
-      (data) => {
-        this.driverClassesBySeries.update((map) => {
-          const newMap = new Map(map);
-          newMap.set(seriesId, data);
-          return newMap;
-        });
-      }
-    );
-
-    return query.unsubscribe;
   }
 
   editDriverClass(driverClass: any): void {

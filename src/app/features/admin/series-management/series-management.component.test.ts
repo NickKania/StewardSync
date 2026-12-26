@@ -1,5 +1,5 @@
 import { parseTemplate, TmplAstElement, TmplAstText } from "@angular/compiler";
-import { Injector, runInInjectionContext } from "@angular/core";
+import { Injector, runInInjectionContext, signal } from "@angular/core";
 import { describe, expect, it, mock } from "bun:test";
 
 import type { Id } from "@convex/_generated/dataModel";
@@ -29,6 +29,7 @@ const row: SeriesManagementRow = {
   startDate: start,
   endDate: end,
   eventCount: 2,
+  classCount: 3,
   nextEvent: {
     _id: "final" as Id<"events">,
     eventNumber: 2,
@@ -97,8 +98,13 @@ function createComponent() {
   }[] = [];
   const convex = {
     api,
-    createReactiveQuery(name: string, args: { seriesId?: string }, emit: (value: unknown) => void) {
-      const subscription = { name, id: args.seriesId, emit, unsubscribe: mock(() => {}) };
+    createReactiveQuery(name: string, args: { seriesId?: string }, onData?: (value: unknown) => void) {
+      const data = signal<unknown>(undefined);
+      const emit = (value: unknown) => {
+        data.set(value);
+        onData?.(value);
+      };
+      const subscription = { name, id: args.seriesId, data, error: signal(null), emit, unsubscribe: mock(() => {}) };
       subscriptions.push(subscription);
       return subscription;
     },
@@ -151,22 +157,55 @@ describe("SeriesManagementComponent", () => {
     expect(component.series()).toEqual([updated]);
   });
 
-  it("subscribes once per series for both classes and schedules and releases each once", () => {
+  it("subscribes once per expanded series for both classes and schedules and releases each once", () => {
     const { component, query, emitSeries, subscriptions } = createComponent();
     emitSeries([row]);
     emitSeries([{ ...row, _id: otherId }, { ...row, name: "New name" }]);
+    component.toggleSeriesExpanded(seriesId);
+    component.toggleSeriesExpanded(otherId);
+    emitSeries([row, { ...row, _id: otherId }]);
     for (const id of [seriesId, otherId]) {
       query("classes", id).emit([{ displayName: id }]);
       query("schedule", id).emit({ nextRun: id === seriesId ? start : end });
-      expect(component.getDriverClassesBySeries(id)).toEqual([{ displayName: id }]);
+      expect(component.seriesDetails().get(id)?.classes.data()).toEqual([{ displayName: id }]);
       expect(component.getScheduledImportStatus(id)?.nextRun).toBe(id === seriesId ? start : end);
     }
     emitSeries([row]);
     for (const sub of subscriptions) {
       expect(sub.unsubscribe).toHaveBeenCalledTimes(sub.id === otherId ? 1 : 0);
     }
-    expect(component.getDriverClassesBySeries(otherId)).toEqual([]);
+    expect(component.seriesDetails().has(otherId)).toBe(false);
     expect(component.getScheduledImportStatus(otherId)).toBeUndefined();
+    component.ngOnDestroy();
+    for (const sub of subscriptions) expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for fresh schedule data and discards details and edits on collapse", () => {
+    const { component, query, emitSeries, subscriptions } = createComponent();
+    emitSeries([row]);
+    component.toggleSeriesExpanded(seriesId);
+    component.openScheduleModal(seriesId);
+    expect(component.showScheduleModal).toBe(false);
+
+    const schedule = query("schedule", seriesId);
+    const classes = query("classes", seriesId);
+    const status = { hasEvents: true, scheduledImportDays: [1, 3], scheduledImportTime: "15:30" };
+    schedule.emit(status);
+    component.openScheduleModal(seriesId);
+    expect(component.showScheduleModal).toBe(true);
+    expect(component.scheduleForm.scheduledImportDays).toEqual([1, 3]);
+    component.toggleDay(3);
+    expect(status.scheduledImportDays).toEqual([1, 3]);
+    schedule.emit({ ...status, isScheduledImportActive: true });
+    expect(component.editableSchedule(seriesId)).toBeUndefined();
+
+    component.toggleSeriesExpanded(seriesId);
+    expect(component.showScheduleModal).toBe(false);
+    component.toggleSeriesExpanded(seriesId);
+    schedule.emit(status);
+    classes.emit([{ displayName: "Stale" }]);
+    expect(component.getScheduledImportStatus(seriesId)).toBeUndefined();
+    expect(component.seriesDetails().get(seriesId)?.classes.data()).toBeUndefined();
     component.ngOnDestroy();
     for (const sub of subscriptions) expect(sub.unsubscribe).toHaveBeenCalledTimes(1);
   });
@@ -210,4 +249,18 @@ describe("SeriesManagementComponent", () => {
     component.openCopySeriesModal(source);
     expect(component.copySourceSeriesOptions()).toEqual([row]);
   });
+});
+
+it("measures detail subscriptions across eleven series", () => {
+  const { component, emitSeries, subscriptions } = createComponent();
+  const rows = Array.from({ length: 11 }, (_, i) => ({ ...row, _id: String(i) as Id<"series"> }));
+  const counts = () => ["classes", "schedule"].map(name =>
+    subscriptions.filter(sub => sub.name === name && !sub.unsubscribe.mock.calls.length).length);
+  emitSeries(rows);
+  const stages = [counts()];
+  component.toggleSeriesExpanded(rows[0]._id);
+  stages.push(counts());
+  component.toggleSeriesExpanded(rows[0]._id);
+  stages.push(counts());
+  expect(stages).toEqual([[0, 0], [1, 1], [0, 0]]);
 });
