@@ -1,4 +1,6 @@
-import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
+import { protectedMutation, protectedQuery } from "./lib/protected";
+import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { MutationCtx } from "./_generated/server";
@@ -13,10 +15,24 @@ const STAFF_ROLES = new Set([
 const REVIEW_MANAGER_ROLES = new Set(["head_steward", "league_manager"]);
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const IMMEDIATE_REMINDER_DELAY_MS = 60 * 1000;
-const SEND_MEETING_REMINDER_FN = "raceBanReviewDiscord:sendMeetingReminder" as any;
-const CREATE_MEETING_THREAD_POST_FN =
-  "raceBanReviewDiscord:createOrUpdateMeetingThreadPost" as any;
-const CLOSE_MEETING_THREAD_FN = "raceBanReviewDiscord:closeMeetingThread" as any;
+
+const publicUser = (user: Doc<"users"> | null) => user ? {
+  _id: user._id,
+  name: user.name,
+  officialName: user.officialName,
+} : null;
+
+const publicDriver = (driver: Doc<"drivers"> | null) => driver ? {
+  _id: driver._id,
+  driverNumber: driver.driverNumber,
+  driverName: driver.driverName,
+  officialName: driver.officialName,
+  username: driver.username,
+  driverClassId: driver.driverClassId,
+  championshipId: driver.championshipId,
+  userId: driver.userId,
+  isActive: driver.isActive,
+} : null;
 
 const normalizeAvailabilityWindows = (
   availabilityWindows: Array<{ startAt: number; endAt: number }>,
@@ -83,7 +99,7 @@ const completeExistingReview = async (
   }
 
   if (request.meetingThreadId) {
-    await ctx.scheduler.runAfter(0, CLOSE_MEETING_THREAD_FN, { id: request._id });
+    await ctx.scheduler.runAfter(0, internal.raceBanReviewDiscord.closeMeetingThread, { id: request._id });
   }
 
   return request._id;
@@ -105,12 +121,13 @@ const formatMeetingWindow = (startAt: number, endAt?: number) => {
   return `${meetingStartLabel} - ${meetingEndLabel}`;
 };
 
-export const getDriverRequirement = query({
+export const getDriverRequirement = protectedQuery({
   args: {
     driverSeriesPenaltyId: v.id("driverSeriesPenalties"),
     userId: v.id("users"),
   },
   handler: async (ctx, args) => {
+    if (args.userId !== ctx.actor.userId) throw new UserFacingError("Unauthorized");
     const penalty = await ctx.db.get(args.driverSeriesPenaltyId);
     if (!penalty) {
       return null;
@@ -170,7 +187,7 @@ export const getDriverRequirement = query({
   },
 });
 
-export const createOrUpdateRequest = mutation({
+export const createOrUpdateRequest = protectedMutation("userId")({
   args: {
     driverSeriesPenaltyId: v.id("driverSeriesPenalties"),
     userId: v.id("users"),
@@ -266,13 +283,14 @@ export const createOrUpdateRequest = mutation({
   },
 });
 
-export const listPendingRequests = query({
+export const listPendingRequests = protectedQuery({
   args: {
     seriesId: v.optional(v.id("series")),
     userId: v.id("users"),
   },
   handler: async (ctx, args) => {
-    const role = await getCurrentUserRole(ctx, args.userId);
+    if (args.userId !== ctx.actor.userId) throw new UserFacingError("Unauthorized");
+    const role = ctx.actor.role;
     if (!STAFF_ROLES.has(role)) {
       throw new UserFacingError("You do not have access to race review requests.");
     }
@@ -327,13 +345,14 @@ export const listPendingRequests = query({
   },
 });
 
-export const listOutstandingRequirements = query({
+export const listOutstandingRequirements = protectedQuery({
   args: {
     seriesId: v.optional(v.id("series")),
     userId: v.id("users"),
   },
   handler: async (ctx, args) => {
-    const role = await getCurrentUserRole(ctx, args.userId);
+    if (args.userId !== ctx.actor.userId) throw new UserFacingError("Unauthorized");
+    const role = ctx.actor.role;
     if (!STAFF_ROLES.has(role)) {
       throw new UserFacingError("You do not have access to race review requirements.");
     }
@@ -410,13 +429,14 @@ export const listOutstandingRequirements = query({
   },
 });
 
-export const getById = query({
+export const getById = protectedQuery({
   args: {
     id: v.id("raceBanReviews"),
     userId: v.id("users"),
   },
   handler: async (ctx, args) => {
-    const role = await getCurrentUserRole(ctx, args.userId);
+    if (args.userId !== ctx.actor.userId) throw new UserFacingError("Unauthorized");
+    const role = ctx.actor.role;
     if (!STAFF_ROLES.has(role)) {
       throw new UserFacingError("You do not have access to this race review.");
     }
@@ -498,15 +518,15 @@ export const getById = query({
 
     return {
       ...request,
-      driver,
-      requester,
+      driver: publicDriver(driver),
+      requester: publicUser(requester),
       series,
       seriesPenalty,
       threshold,
       driverPenalty,
-      scheduledBy,
-      completedBy,
-      notesUpdatedBy,
+      scheduledBy: publicUser(scheduledBy),
+      completedBy: publicUser(completedBy),
+      notesUpdatedBy: publicUser(notesUpdatedBy),
       reports: atFaultReports
         .filter((report) => report !== null)
         .sort((a, b) => (b?.finalizedAt ?? 0) - (a?.finalizedAt ?? 0)),
@@ -567,7 +587,7 @@ export const getMeetingNotificationContext = internalQuery({
   },
 });
 
-export const scheduleMeeting = mutation({
+export const scheduleMeeting = protectedMutation("scheduledBy")({
   args: {
     id: v.id("raceBanReviews"),
     scheduledBy: v.id("users"),
@@ -629,7 +649,7 @@ export const scheduleMeeting = mutation({
       });
     }
 
-    await ctx.scheduler.runAfter(0, CREATE_MEETING_THREAD_POST_FN, {
+    await ctx.scheduler.runAfter(0, internal.raceBanReviewDiscord.createOrUpdateMeetingThreadPost, {
       id: args.id,
       expectedMeetingStartAt: args.selectedMeetingStartAt,
     });
@@ -637,11 +657,11 @@ export const scheduleMeeting = mutation({
     const reminderAt = args.selectedMeetingStartAt - ONE_HOUR_MS;
     const reminderJobId =
       reminderAt <= now
-        ? await ctx.scheduler.runAfter(IMMEDIATE_REMINDER_DELAY_MS, SEND_MEETING_REMINDER_FN, {
+        ? await ctx.scheduler.runAfter(IMMEDIATE_REMINDER_DELAY_MS, internal.raceBanReviewDiscord.sendMeetingReminder, {
             id: args.id,
             expectedMeetingStartAt: args.selectedMeetingStartAt,
           })
-        : await ctx.scheduler.runAt(reminderAt, SEND_MEETING_REMINDER_FN, {
+        : await ctx.scheduler.runAt(reminderAt, internal.raceBanReviewDiscord.sendMeetingReminder, {
             id: args.id,
             expectedMeetingStartAt: args.selectedMeetingStartAt,
           });
@@ -673,7 +693,7 @@ export const getMeetingThreadCloseContext = internalQuery({
   },
 });
 
-export const markCompleted = mutation({
+export const markCompleted = protectedMutation("completedBy")({
   args: {
     id: v.id("raceBanReviews"),
     completedBy: v.id("users"),
@@ -695,7 +715,7 @@ export const markCompleted = mutation({
   },
 });
 
-export const forceCompleteForPenalty = mutation({
+export const forceCompleteForPenalty = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     driverSeriesPenaltyId: v.id("driverSeriesPenalties"),
@@ -755,7 +775,7 @@ export const forceCompleteForPenalty = mutation({
   },
 });
 
-export const recordNotificationResult = mutation({
+export const recordNotificationResult = internalMutation({
   args: {
     id: v.id("raceBanReviews"),
     sent: v.boolean(),
@@ -840,7 +860,7 @@ export const recordMeetingReminderResult = internalMutation({
   },
 });
 
-export const updateNotes = mutation({
+export const updateNotes = protectedMutation("userId")({
   args: {
     id: v.id("raceBanReviews"),
     userId: v.id("users"),

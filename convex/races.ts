@@ -1,4 +1,4 @@
-import { mutation, query } from "./_generated/server";
+import { protectedQuery as query, protectedMutation } from "./lib/protected";
 import { v } from "convex/values";
 import { Id } from "./_generated/dataModel";
 import { requireRole } from "./lib/auth";
@@ -38,6 +38,25 @@ export const list = query({
   },
 });
 
+export const reportFilterOptions = query({
+  args: { eventId: v.string() },
+  handler: async (ctx, { eventId: raw }) => {
+    // Deep links can reference inactive events omitted from the filter menu.
+    const eventId = ctx.db.normalizeId("events", raw);
+    if (!eventId) return [];
+
+    const races = await ctx.db
+      .query("races")
+      .withIndex("by_event", (q) => q.eq("eventId", eventId))
+      .collect();
+
+    // Stable sort keeps creation order for ties, unlike getByEvent's name tie-breaker.
+    return races
+      .sort((a, b) => a.raceNumber - b.raceNumber)
+      .map((race) => ({ value: race._id, label: buildSessionName(race) }));
+  },
+});
+
 export const getByEvent = query({
   args: { eventId: v.id("events") },
   handler: async (ctx, args) => {
@@ -68,7 +87,7 @@ export const getById = query({
   },
 });
 
-export const create = mutation({
+export const create = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     eventId: v.id("events"),
@@ -144,14 +163,14 @@ export const create = mutation({
   },
 });
 
-export const remove = mutation({
+export const remove = protectedMutation("currentUserId")({
   args: { raceId: v.id("races"), currentUserId: v.id("users") },
   handler: async (ctx, args) => {
     await requireRole(ctx, args.currentUserId as Id<"users">, ["event_manager", "league_manager"]);
 
     const reports = await ctx.db
       .query("reports")
-      .filter((q) => q.eq(q.field("raceId"), args.raceId))
+      .withIndex("by_race", (q) => q.eq("raceId", args.raceId))
       .first();
 
     if (reports) {

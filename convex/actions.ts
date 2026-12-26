@@ -1,10 +1,12 @@
-import { action, internalAction, type ActionCtx } from "./_generated/server";
+import { action, internalAction, internalQuery, type ActionCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { requireDiscordImportManager } from "./lib/discordAuth";
 import type { NicknameSyncResult } from "./lib/discordNicknames";
 import { parseSimGridDriversCsv } from "./lib/simgridCsv";
+import { requireSessionActor } from "./lib/userSessions";
+import { UserFacingError } from "./lib/errors";
+import { requireRole } from "./lib/auth";
 
 interface ImportOrUpdateDriverResult {
   action: "created" | "updated";
@@ -28,66 +30,36 @@ async function runImportOrUpdateDriver(
     driverName: string;
     username?: string;
     steamId?: string;
-    driverClassId?: Id<"driverClasses">;
+    driverClassName?: string;
   },
 ): Promise<ImportOrUpdateDriverResult> {
   return ctx.runMutation(internal.drivers.importOrUpdateDriver, args);
 }
 
+const driverImportArgs = {
+  championshipId: v.id("series"),
+  simgridChampionshipId: v.string(),
+};
+
+export const authorizeSimGridImport = internalQuery({
+  args: { currentUserId: v.id("users"), sessionToken: v.string() },
+  handler: async (ctx, { currentUserId, sessionToken }) => {
+    const actor = await requireSessionActor(ctx, sessionToken);
+    if (actor.userId !== currentUserId) throw new UserFacingError("Unauthorized");
+    await requireRole(ctx, currentUserId, ["event_manager", "league_manager"]);
+  },
+});
+
 export const importDriversFromSimGrid = action({
-  args: {
-    currentUserId: v.id("users"),
-    discordAccessToken: v.string(),
-    championshipId: v.id("series"),
-    simgridChampionshipId: v.string(),
-  },
-  handler: async (ctx, args): Promise<DriverImportResult> => {
-    await requireDiscordImportManager(ctx, args);
-    return ctx.runAction(internal.actions.importDriversFromSimGridInternal, {
-      championshipId: args.championshipId,
-      simgridChampionshipId: args.simgridChampionshipId,
-      changedByUserId: args.currentUserId,
-    });
+  args: { currentUserId: v.id("users"), sessionToken: v.string(), ...driverImportArgs },
+  handler: async (ctx, { currentUserId, sessionToken, ...args }): Promise<DriverImportResult> => {
+    await ctx.runQuery(internal.actions.authorizeSimGridImport, { currentUserId, sessionToken });
+    return ctx.runAction(internal.actions.runDriverImport, { ...args, changedByUserId: currentUserId });
   },
 });
 
-export const scheduleDriverImport = action({
-  args: {
-    currentUserId: v.id("users"),
-    discordAccessToken: v.string(),
-    seriesId: v.id("series"),
-    scheduledImportTime: v.string(),
-    scheduledImportDays: v.array(v.number()),
-  },
-  handler: async (ctx, args): Promise<{ success: boolean; nextRun: number | null }> => {
-    await requireDiscordImportManager(ctx, args);
-    const { discordAccessToken, ...scheduleArgs } = args;
-    return ctx.runMutation(internal.scheduledImports.scheduleImport, scheduleArgs);
-  },
-});
-
-export const cancelScheduledDriverImport = action({
-  args: {
-    currentUserId: v.id("users"),
-    discordAccessToken: v.string(),
-    seriesId: v.id("series"),
-  },
-  handler: async (ctx, args): Promise<{ success: boolean }> => {
-    await requireDiscordImportManager(ctx, args);
-    return ctx.runMutation(internal.scheduledImports.cancelScheduledImport, {
-      currentUserId: args.currentUserId,
-      seriesId: args.seriesId,
-    });
-  },
-});
-
-// Only verified event/league managers and backend scheduled jobs reach this path.
-export const importDriversFromSimGridInternal = internalAction({
-  args: {
-    championshipId: v.id("series"),
-    simgridChampionshipId: v.string(),
-    changedByUserId: v.optional(v.id("users")),
-  },
+export const runDriverImport = internalAction({
+  args: { ...driverImportArgs, changedByUserId: v.optional(v.id("users")) },
   handler: async (ctx, args): Promise<DriverImportResult> => {
     const apiKey = process.env["SIMGRID_API_KEY"];
     if (!apiKey) {
@@ -110,26 +82,12 @@ export const importDriversFromSimGridInternal = internalAction({
       const csvText = await response.text();
       const simgridDrivers = parseSimGridDriversCsv(csvText);
 
-      const results: Array<{
-        action: "created" | "updated";
-        driverId: Id<"drivers">;
-        name: string;
-      }> = [];
+      const results: Array<ImportOrUpdateDriverResult & { name: string }> = [];
 
       for (const simgridDriver of simgridDrivers) {
         const carNumber = simgridDriver.carNumber?.trim()
           ? Number(simgridDriver.carNumber)
           : undefined;
-
-        // Get or create driver class based on carClass from SimGrid
-        let driverClassId: Id<"driverClasses"> | undefined;
-        if (simgridDriver.carClass) {
-          const classResult = await ctx.runMutation(internal.driverClasses.getOrCreate, {
-            seriesId: args.championshipId,
-            className: simgridDriver.carClass,
-          });
-          driverClassId = classResult.driverClassId;
-        }
 
         const result = await runImportOrUpdateDriver(ctx, {
           championshipId: args.championshipId,
@@ -137,7 +95,7 @@ export const importDriversFromSimGridInternal = internalAction({
           driverName: simgridDriver.realName,
           username: simgridDriver.username,
           steamId: simgridDriver.steam64Id || undefined,
-          driverClassId,
+          driverClassName: simgridDriver.carClass || undefined,
         });
         
         results.push({

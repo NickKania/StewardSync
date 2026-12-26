@@ -1,4 +1,5 @@
-import { query, mutation } from "./_generated/server";
+import { protectedQuery as query, protectedMutation } from "./lib/protected";
+import { cacheQueryDocuments } from "./lib/queryCache";
 import { v } from "convex/values";
 import { requireRole } from "./lib/auth";
 import { Id } from "./_generated/dataModel";
@@ -8,11 +9,12 @@ import { UserFacingError } from "./lib/errors";
 export const list = query({
   handler: async (ctx) => {
     const penalties = await ctx.db.query("penalties").collect();
+    const get = cacheQueryDocuments(ctx.db);
 
     // Populate series information
     return await Promise.all(
       penalties.map(async (penalty) => {
-        const series = await ctx.db.get(penalty.seriesId);
+        const series = await get(penalty.seriesId);
         return { ...penalty, series };
       })
     );
@@ -40,7 +42,7 @@ export const getById = query({
   },
 });
 
-export const create = mutation({
+export const create = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     seriesId: v.id("series"),
@@ -77,7 +79,7 @@ export const create = mutation({
   },
 });
 
-export const update = mutation({
+export const update = protectedMutation("currentUserId")({
   args: {
     id: v.id("penalties"),
     currentUserId: v.id("users"),
@@ -123,7 +125,7 @@ export const update = mutation({
   },
 });
 
-export const remove = mutation({
+export const remove = protectedMutation("currentUserId")({
   args: { id: v.id("penalties"), currentUserId: v.id("users") },
   handler: async (ctx, args) => {
     await requireRole(ctx, args.currentUserId as Id<"users">, ["event_manager", "league_manager"]);

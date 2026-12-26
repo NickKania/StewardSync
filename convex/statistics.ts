@@ -1,7 +1,12 @@
-import { query } from "./_generated/server";
+import { requireStaff } from "./lib/reportAccess";
+import { cacheQueryDocuments } from "./lib/queryCache";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalQuery, type QueryCtx } from "./_generated/server";
+import { protectedQuery as query } from "./lib/protected";
 import { v } from "convex/values";
 import { getDriverDisplayName } from "./lib/formatting";
 import { getEffectiveLicensePoints } from "./lib/penalties";
+import { latestReviewForCurrentTarget } from "./lib/reports";
 
 interface EventRundownRow {
   reportId: number | null;
@@ -52,10 +57,59 @@ function raceSortValue(race: { raceNumber?: number; sessionName?: string }): num
   return Number.MAX_SAFE_INTEGER;
 }
 
-export const getEventRundown = query({
-  args: { eventId: v.id("events") },
-  handler: async (ctx, args) => {
-    const event = await ctx.db.get(args.eventId);
+async function getEventReportsByRace(
+  ctx: QueryCtx,
+  eventId: Id<"events">,
+  status?: Doc<"reports">["status"],
+) {
+  const table = ctx.db.query("reports");
+  const query = status
+    ? table.withIndex("by_event_and_status", (q) =>
+        q.eq("eventId", eventId).eq("status", status))
+    : table.withIndex("by_event", (q) => q.eq("eventId", eventId));
+  const reports = await query.collect();
+  const byRace = new Map<Id<"races">, Doc<"reports">[]>();
+  for (const report of reports) {
+    const raceReports = byRace.get(report.raceId);
+    if (raceReports) raceReports.push(report);
+    else byRace.set(report.raceId, [report]);
+  }
+  return byRace;
+}
+
+async function getSeriesPoints(
+  ctx: QueryCtx,
+  seriesId: Id<"series">,
+  drivers: Doc<"drivers">[],
+  get: ReturnType<typeof cacheQueryDocuments>,
+) {
+  const driverIds = new Set(drivers.map((driver) => driver._id));
+  const events = await ctx.db.query("events")
+    .withIndex("by_series", (q) => q.eq("seriesId", seriesId))
+    .collect();
+  const reportsByEvent = await Promise.all(events.map((event) =>
+    ctx.db.query("reports")
+      .withIndex("by_event_and_status", (q) =>
+        q.eq("eventId", event._id).eq("status", "finalized"))
+      .collect(),
+  ));
+
+  const points = new Map<Id<"drivers">, number>();
+  for (const report of reportsByEvent.flat()) {
+    const driverId = report.atFaultDriverId;
+    if (report.isNoDriverAtFault || !driverId || !driverIds.has(driverId)) continue;
+    const penalty = report.appliedPenalty
+      ? await get(report.appliedPenalty as Id<"penalties">)
+      : null;
+    const earned = getEffectiveLicensePoints(penalty, report.isSelfReport);
+    points.set(driverId, (points.get(driverId) ?? 0) + earned);
+  }
+  return points;
+}
+
+const getEventRundownHandler = async (ctx: QueryCtx, args: { eventId: Id<"events"> }) => {
+    const get = cacheQueryDocuments(ctx.db);
+    const event = await get(args.eventId);
     if (!event) {
       return [];
     }
@@ -67,14 +121,10 @@ export const getEventRundown = query({
 
     races.sort((a, b) => raceSortValue(a) - raceSortValue(b));
 
+    const reportsByRace = await getEventReportsByRace(ctx, args.eventId);
     const rundown = await Promise.all(
       races.map(async (race) => {
-        const reports = await ctx.db
-          .query("reports")
-          .withIndex("by_event", (q) => q.eq("eventId", args.eventId))
-          .collect();
-
-        const raceReports = reports.filter((r) => r.raceId === race._id);
+        const raceReports = reportsByRace.get(race._id) ?? [];
 
         const eventRundownRows = await Promise.all(
           raceReports.map(async (report) => {
@@ -82,20 +132,14 @@ export const getEventRundown = query({
               return null;
             }
 
-            let review: any = null;
+            let review: Doc<"reviews"> | null | undefined = null;
             if (report.status === "reviewed") {
               const reviews = await ctx.db
                 .query("reviews")
                 .withIndex("by_report", (q) => q.eq("reportId", report._id))
                 .collect();
 
-              if (reviews.length > 0) {
-                review = reviews.reduce((latest, current) => {
-                  const latestDate = latest.reviewDate || latest.createdAt || 0;
-                  const currentDate = current.reviewDate || current.createdAt || 0;
-                  return currentDate > latestDate ? current : latest;
-                });
-              }
+              review = latestReviewForCurrentTarget(reviews, report);
 
               if (!review?.recommendedPenalty) {
                 return null;
@@ -111,7 +155,7 @@ export const getEventRundown = query({
               ? null
               : report.atFaultDriverId;
             const reportedDriver = atFaultDriverId
-              ? await ctx.db.get(atFaultDriverId)
+              ? await get(atFaultDriverId)
               : null;
 
             // Skip reports where the driver doesn't belong to this event's series
@@ -130,7 +174,7 @@ export const getEventRundown = query({
             // Get display name with priority: user.officialName > driver.officialName > driver.driverName
             let userOfficialName: string | undefined;
             if (reportedDriver?.userId) {
-              const user = await ctx.db.get(reportedDriver.userId);
+              const user = await get(reportedDriver.userId);
               userOfficialName = user?.officialName;
             }
             const displayName = reportedDriver
@@ -140,16 +184,16 @@ export const getEventRundown = query({
                 )
               : null;
 
-            let appliedPenalty: any = null;
-            let recommendedPenaltyObj: any = null;
+            let appliedPenalty: Doc<"penalties"> | null = null;
+            let recommendedPenaltyObj: Doc<"penalties"> | null = null;
 
             if (report.status === "finalized" && report.appliedPenalty) {
-              appliedPenalty = await ctx.db.get(report.appliedPenalty as any);
+              appliedPenalty = await get(report.appliedPenalty as Id<"penalties">);
             }
 
             if (report.status === "reviewed" && review?.recommendedPenalty) {
-              recommendedPenaltyObj = await ctx.db.get(
-                review.recommendedPenalty as any,
+              recommendedPenaltyObj = await get(
+                review.recommendedPenalty as Id<"penalties">,
               );
             }
 
@@ -219,7 +263,7 @@ export const getEventRundown = query({
             // Get driver class display name
             let driverClassDisplayName: string | null = null;
             if (reportedDriver?.driverClassId) {
-              const driverClass = await ctx.db.get(reportedDriver.driverClassId);
+              const driverClass = await get(reportedDriver.driverClassId);
               driverClassDisplayName = driverClass?.displayName ?? null;
             }
 
@@ -260,7 +304,19 @@ export const getEventRundown = query({
     );
 
     return rundown;
+};
+
+export const getEventRundown = query({
+  args: { eventId: v.id("events") },
+  handler: async (ctx, args) => {
+    requireStaff(ctx);
+    return getEventRundownHandler(ctx, args);
   },
+});
+
+export const getEventRundownInternal = internalQuery({
+  args: { eventId: v.id("events") },
+  handler: getEventRundownHandler,
 });
 
 /**
@@ -272,7 +328,9 @@ export const getEventRundown = query({
 export const debugEventRundownDriverMismatches = query({
   args: { eventId: v.id("events") },
   handler: async (ctx, args) => {
-    const event = await ctx.db.get(args.eventId);
+    requireStaff(ctx);
+    const get = cacheQueryDocuments(ctx.db);
+    const event = await get(args.eventId);
     if (!event) {
       return { error: "Event not found" };
     }
@@ -291,13 +349,9 @@ export const debugEventRundownDriverMismatches = query({
     const mismatches: any[] = [];
     const correct: any[] = [];
 
+    const reportsByRace = await getEventReportsByRace(ctx, args.eventId);
     for (const race of races) {
-      const reports = await ctx.db
-        .query("reports")
-        .withIndex("by_event", (q) => q.eq("eventId", args.eventId))
-        .collect();
-
-      const raceReports = reports.filter((r) => r.raceId === race._id);
+      const raceReports = reportsByRace.get(race._id) ?? [];
 
       for (const report of raceReports) {
         if (report.status !== "finalized" && report.status !== "reviewed") {
@@ -308,7 +362,7 @@ export const debugEventRundownDriverMismatches = query({
         if (!atFaultDriverId) {
           continue;
         }
-        const driver = await ctx.db.get(atFaultDriverId);
+        const driver = await get(atFaultDriverId);
 
         if (!driver) {
           continue;
@@ -319,7 +373,7 @@ export const debugEventRundownDriverMismatches = query({
         // Get driver class display name for debug
         let driverClassDisplayName = "N/A";
         if (driver.driverClassId) {
-          const driverClass = await ctx.db.get(driver.driverClassId);
+          const driverClass = await get(driver.driverClassId);
           driverClassDisplayName = driverClass?.displayName || "N/A";
         }
 
@@ -332,9 +386,7 @@ export const debugEventRundownDriverMismatches = query({
           driverChampionshipId: driver.championshipId?.toString() || "None",
           eventSeriesId: eventSeriesId.toString(),
           eventId: args.eventId.toString(),
-          eventSeriesName: (await ctx.db.get(eventSeriesId))
-            ? (await ctx.db.get(eventSeriesId))?.name
-            : "Unknown",
+          eventSeriesName: (await get(eventSeriesId))?.name ?? "Unknown",
           raceNumber: race.raceNumber,
           reason: isMismatch
             ? "Driver belongs to different series than event"
@@ -352,7 +404,7 @@ export const debugEventRundownDriverMismatches = query({
     // Build drivers in series with class display names
     const driversInSeriesWithClass = await Promise.all(
       driversInSeries.map(async (d) => {
-        const driverClass = d.driverClassId ? await ctx.db.get(d.driverClassId) : null;
+        const driverClass = d.driverClassId ? await get(d.driverClassId) : null;
         return {
           driverId: d._id.toString(),
           driverName: d.driverName,
@@ -379,6 +431,8 @@ export const debugEventRundownDriverMismatches = query({
 export const getSeriesLicensePoints = query({
   args: { seriesId: v.id("series") },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
+    const get = cacheQueryDocuments(ctx.db);
     const drivers = await ctx.db
       .query("drivers")
       .withIndex("by_championship", (q) =>
@@ -386,58 +440,14 @@ export const getSeriesLicensePoints = query({
       )
       .collect();
 
-    const events = await ctx.db
-      .query("events")
-      .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
-      .collect();
-
-    const penaltyAccumulator: Record<string, number> = {};
-
-    for (const event of events) {
-      const reports = await ctx.db
-        .query("reports")
-        .withIndex("by_event", (q) => q.eq("eventId", event._id))
-        .collect();
-
-      const finalizedReports = reports.filter((r) => r.status === "finalized");
-
-      for (const report of finalizedReports) {
-        if (report.isNoDriverAtFault) {
-          continue;
-        }
-
-        let penalty: any = null;
-        if (report.appliedPenalty) {
-          penalty = await ctx.db.get(report.appliedPenalty as any);
-        }
-
-        const points = getEffectiveLicensePoints(penalty, report.isSelfReport);
-        const atFaultDriverId = report.atFaultDriverId;
-        if (!atFaultDriverId) {
-          continue;
-        }
-        const driverId = atFaultDriverId.toString();
-
-        // Verify the driver belongs to this series before accumulating points
-        const driver = await ctx.db.get(atFaultDriverId);
-
-        // Only accumulate points if the driver's championship matches the current series
-        if (driver && driver.championshipId === args.seriesId) {
-          if (penaltyAccumulator[driverId]) {
-            penaltyAccumulator[driverId] += points;
-          } else {
-            penaltyAccumulator[driverId] = points;
-          }
-        }
-      }
-    }
+    const pointsByDriver = await getSeriesPoints(ctx, args.seriesId, drivers, get);
 
     const driverPoints = await Promise.all(
       drivers.map(async (driver) => {
         // Get display name with priority: user.officialName > driver.officialName > driver.driverName
         let userOfficialName: string | undefined;
         if (driver.userId) {
-          const user = await ctx.db.get(driver.userId);
+          const user = await get(driver.userId);
           userOfficialName = user?.officialName;
         }
         const displayName = getDriverDisplayName(
@@ -449,7 +459,7 @@ export const getSeriesLicensePoints = query({
           driverId: driver._id,
           driverNumber: driver.driverNumber,
           driverName: displayName,
-          totalLicensePoints: penaltyAccumulator[driver._id.toString()] ?? 0,
+          totalLicensePoints: pointsByDriver.get(driver._id) ?? 0,
         };
       })
     );
@@ -460,206 +470,172 @@ export const getSeriesLicensePoints = query({
   },
 });
 
-export const getSeriesLicensePointsWithPenalties = query({
-  args: { seriesId: v.id("series") },
-  handler: async (ctx, args) => {
-    const drivers = await ctx.db
-      .query("drivers")
-      .withIndex("by_championship", (q) =>
-        q.eq("championshipId", args.seriesId),
-      )
-      .collect();
+async function loadSeriesStatistics(ctx: QueryCtx, args: { seriesId: Id<"series"> }) {
+  const get = cacheQueryDocuments(ctx.db);
+  const drivers = await ctx.db
+    .query("drivers")
+    .withIndex("by_championship", (q) =>
+      q.eq("championshipId", args.seriesId),
+    )
+    .collect();
 
-    const events = await ctx.db
-      .query("events")
-      .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
-      .collect();
+  const pointsByDriver = await getSeriesPoints(ctx, args.seriesId, drivers, get);
 
-    const penaltyAccumulator: Record<string, number> = {};
+  const allSeriesPenalties = await ctx.db
+    .query("seriesPenalties")
+    .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
+    .collect();
 
-    for (const event of events) {
-      const reports = await ctx.db
-        .query("reports")
-        .withIndex("by_event", (q) => q.eq("eventId", event._id))
+  const seriesPenaltiesWithThresholds = await Promise.all(
+    allSeriesPenalties.map(async (sp) => {
+      const thresholds = await ctx.db
+        .query("seriesPenaltyThresholds")
+        .withIndex("by_series_penalty", (q) =>
+          q.eq("seriesPenaltyId", sp._id),
+        )
         .collect();
 
-      const finalizedReports = reports.filter((r) => r.status === "finalized");
+      return {
+        ...sp,
+        thresholds,
+      };
+    }),
+  );
 
-      for (const report of finalizedReports) {
-        if (report.isNoDriverAtFault) {
-          continue;
-        }
+  const assignedPenalties = await ctx.db.query("driverSeriesPenalties")
+    .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
+    .collect();
+  const penaltiesByDriver = new Map<Id<"drivers">, Doc<"driverSeriesPenalties">[]>();
+  for (const penalty of assignedPenalties) {
+    const assigned = penaltiesByDriver.get(penalty.driverId);
+    if (assigned) assigned.push(penalty);
+    else penaltiesByDriver.set(penalty.driverId, [penalty]);
+  }
 
-        let penalty: any = null;
-        if (report.appliedPenalty) {
-          penalty = await ctx.db.get(report.appliedPenalty as any);
-        }
+  const seriesPenaltiesById = new Map(allSeriesPenalties.map((penalty) => [penalty._id, penalty]));
+  const thresholdsById = new Map(seriesPenaltiesWithThresholds
+    .flatMap(({ thresholds }) => thresholds.map((threshold) => [threshold._id, threshold] as const)));
 
-        const points = getEffectiveLicensePoints(penalty, report.isSelfReport);
-        const atFaultDriverId = report.atFaultDriverId;
-        if (!atFaultDriverId) {
-          continue;
-        }
-        const driverId = atFaultDriverId.toString();
+  const driverPointsWithPenalties = await Promise.all(
+    drivers.map(async (driver) => {
+      const totalPoints = pointsByDriver.get(driver._id) ?? 0;
 
-        // Verify the driver belongs to this series before accumulating points
-        const driver = await ctx.db.get(atFaultDriverId);
-
-        // Only accumulate points if the driver's championship matches the current series
-        if (driver && driver.championshipId === args.seriesId) {
-          if (penaltyAccumulator[driverId]) {
-            penaltyAccumulator[driverId] += points;
-          } else {
-            penaltyAccumulator[driverId] = points;
-          }
-        }
+      // Get display name with priority: user.officialName > driver.officialName > driver.driverName
+      let userOfficialName: string | undefined;
+      if (driver.userId) {
+        const user = await get(driver.userId);
+        userOfficialName = user?.officialName;
       }
-    }
+      const displayName = getDriverDisplayName(
+        { driverName: driver.driverName, officialName: driver.officialName },
+        userOfficialName ? { officialName: userOfficialName } : undefined
+      );
 
-    const allSeriesPenalties = await ctx.db
-      .query("seriesPenalties")
-      .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
-      .collect();
+      const allDriverSeriesPenalties = penaltiesByDriver.get(driver._id) ?? [];
 
-    const seriesPenaltiesWithThresholds = await Promise.all(
-      allSeriesPenalties.map(async (sp) => {
-        const thresholds = await ctx.db
-          .query("seriesPenaltyThresholds")
-          .withIndex("by_series_penalty", (q) =>
-            q.eq("seriesPenaltyId", sp._id),
-          )
-          .collect();
+      const driverSeriesPenaltiesWithDetails = await Promise.all(
+        allDriverSeriesPenalties.map(async (dsp) => {
+          const seriesPenalty = seriesPenaltiesById.get(dsp.seriesPenaltyId) ?? await get(dsp.seriesPenaltyId);
+          const seriesPenaltyThreshold = thresholdsById.get(dsp.seriesPenaltyThresholdId) ??
+            await get(dsp.seriesPenaltyThresholdId);
+          const servedByUser = dsp.servedBy
+            ? await get(dsp.servedBy)
+            : null;
 
-        return {
-          ...sp,
-          thresholds,
-        };
-      }),
-    );
+          return {
+            ...dsp,
+            seriesPenalty,
+            seriesPenaltyThreshold,
+            servedByUser,
+          };
+        }),
+      );
 
-    const driverPointsWithPenalties = await Promise.all(
-      drivers.map(async (driver) => {
-        const driverId = driver._id.toString();
-        const totalPoints = penaltyAccumulator[driverId] ?? 0;
+      const eligibleSeriesPenalties: any[] = [];
 
-        // Get display name with priority: user.officialName > driver.officialName > driver.driverName
-        let userOfficialName: string | undefined;
-        if (driver.userId) {
-          const user = await ctx.db.get(driver.userId);
-          userOfficialName = user?.officialName;
-        }
-        const displayName = getDriverDisplayName(
-          { driverName: driver.driverName, officialName: driver.officialName },
-          userOfficialName ? { officialName: userOfficialName } : undefined
-        );
+      for (const sp of seriesPenaltiesWithThresholds) {
+        for (const threshold of sp.thresholds) {
+          const appliesToDriver = driver.driverClassId && threshold.driverClassIds.includes(driver.driverClassId);
 
-        const allDriverSeriesPenalties = await ctx.db
-          .query("driverSeriesPenalties")
-          .withIndex("by_driver_and_series", (q) =>
-            q.eq("driverId", driver._id).eq("seriesId", args.seriesId),
-          )
-          .collect();
-
-        // DEBUG: Log mismatch if found
-        if (allDriverSeriesPenalties.length > 0) {
-          const mismatchedPenalties = allDriverSeriesPenalties.filter(
-            (dsp) => {
-              const driverInDb = drivers.find((d) => d._id === dsp.driverId);
-              return !driverInDb || driverInDb.championshipId !== args.seriesId;
-            },
-          );
-
-          if (mismatchedPenalties.length > 0) {
-            const driverClassDebug = driver.driverClassId ? await ctx.db.get(driver.driverClassId) : null;
-            console.error("Mismatched driverSeriesPenalties found:", {
-              querySeriesId: args.seriesId.toString(),
-              driverId: driver._id.toString(),
-              driverName: driver.driverName,
-              driverClass: driverClassDebug?.displayName || "N/A",
-              driverChampionshipId: driver.championshipId?.toString() || "none",
-              mismatchedPenalties: mismatchedPenalties.map((dsp) => ({
-                driverSeriesPenaltyId: dsp._id.toString(),
-                seriesId: dsp.seriesId.toString(),
-                isServed: dsp.isServed,
-              })),
-            });
-          }
-        }
-
-        const driverSeriesPenaltiesWithDetails = await Promise.all(
-          allDriverSeriesPenalties.map(async (dsp) => {
-            const seriesPenalty = await ctx.db.get(dsp.seriesPenaltyId);
-            const seriesPenaltyThreshold = await ctx.db.get(
-              dsp.seriesPenaltyThresholdId,
+          if (appliesToDriver && totalPoints >= threshold.threshold) {
+            const alreadyAssigned = allDriverSeriesPenalties.some(
+              (dsp) =>
+                dsp.seriesPenaltyId === sp._id &&
+                dsp.seriesPenaltyThresholdId === threshold._id,
             );
-            const servedByUser = dsp.servedBy
-              ? await ctx.db.get(dsp.servedBy)
-              : null;
 
-            return {
-              ...dsp,
-              seriesPenalty,
-              seriesPenaltyThreshold,
-              servedByUser,
-            };
-          }),
-        );
-
-        const eligibleSeriesPenalties: any[] = [];
-
-        for (const sp of seriesPenaltiesWithThresholds) {
-          for (const threshold of sp.thresholds) {
-            const appliesToDriver = driver.driverClassId && threshold.driverClassIds.includes(driver.driverClassId);
-
-            if (appliesToDriver && totalPoints >= threshold.threshold) {
-              const alreadyAssigned = allDriverSeriesPenalties.some(
-                (dsp) =>
-                  dsp.seriesPenaltyId === sp._id &&
-                  dsp.seriesPenaltyThresholdId === threshold._id,
+            if (!alreadyAssigned) {
+              // Look up driver class display names for the threshold
+              const driverClassDisplayNames = await Promise.all(
+                threshold.driverClassIds.map(async (id) => {
+                  const dc = await get(id);
+                  return dc?.displayName || "Unknown";
+                })
               );
-
-              if (!alreadyAssigned) {
-                // Look up driver class display names for the threshold
-                const driverClassDisplayNames = await Promise.all(
-                  threshold.driverClassIds.map(async (id) => {
-                    const dc = await ctx.db.get(id);
-                    return dc?.displayName || "Unknown";
-                  })
-                );
-                eligibleSeriesPenalties.push({
-                  seriesPenaltyId: sp._id,
-                  penaltyName: sp.penaltyName,
-                  penaltyDescription: sp.penaltyDescription,
-                  driverClasses: driverClassDisplayNames,
-                  threshold: threshold.threshold,
-                  seriesPenaltyThresholdId: threshold._id,
-                  isAssigned: false,
-                });
-              }
+              eligibleSeriesPenalties.push({
+                seriesPenaltyId: sp._id,
+                penaltyName: sp.penaltyName,
+                penaltyDescription: sp.penaltyDescription,
+                driverClasses: driverClassDisplayNames,
+                threshold: threshold.threshold,
+                seriesPenaltyThresholdId: threshold._id,
+                isAssigned: false,
+              });
             }
           }
         }
+      }
 
-        // Get driver class display name for the result
-        const driverClassResult = driver.driverClassId ? await ctx.db.get(driver.driverClassId) : null;
+      // Get driver class display name for the result
+      const driverClassResult = driver.driverClassId ? await get(driver.driverClassId) : null;
 
-        return {
-          driverId: driver._id,
-          driverNumber: driver.driverNumber,
-          driverName: displayName,
-          driverClass: driverClassResult?.displayName || "",
-          totalLicensePoints: totalPoints,
-          seriesPenalties: driverSeriesPenaltiesWithDetails,
-          eligibleSeriesPenalties,
-        };
-      }),
+      return {
+        driverId: driver._id,
+        driverNumber: driver.driverNumber,
+        driverName: displayName,
+        driverClass: driverClassResult?.displayName || "",
+        totalLicensePoints: totalPoints,
+        seriesPenalties: driverSeriesPenaltiesWithDetails,
+        eligibleSeriesPenalties,
+      };
+    }),
+  );
+
+  driverPointsWithPenalties.sort(
+    (a, b) => b.totalLicensePoints - a.totalLicensePoints,
+  );
+
+  return { points: driverPointsWithPenalties, definitions: seriesPenaltiesWithThresholds, get };
+}
+
+export const getSeriesLicensePointsWithPenalties = query({
+  args: { seriesId: v.id("series") },
+  handler: async (ctx, args) => {
+    requireStaff(ctx);
+    return (await loadSeriesStatistics(ctx, args)).points;
+  },
+});
+
+export const getSeriesOverview = query({
+  args: { seriesId: v.id("series") },
+  handler: async (ctx, args) => {
+    requireStaff(ctx);
+    const { points, definitions, get } = await loadSeriesStatistics(ctx, args);
+    const legend = await Promise.all(
+      definitions.map(async ({ penaltyName, thresholds }) => ({
+        penaltyName,
+        thresholds: await Promise.all(
+          thresholds.map(async ({ threshold, driverClassIds }) => {
+            const classes = await Promise.all(driverClassIds.map((id) => get(id)));
+            return {
+              threshold,
+              classNames: classes.flatMap((dc) => dc?.displayName ? [dc.displayName] : []),
+            };
+          }),
+        ),
+      })),
     );
-
-    driverPointsWithPenalties.sort(
-      (a, b) => b.totalLicensePoints - a.totalLicensePoints,
-    );
-
-    return driverPointsWithPenalties;
+    return { points, legend };
   },
 });
 
@@ -672,6 +648,8 @@ export const getSeriesLicensePointsWithPenalties = query({
 export const debugSeriesDriverMismatches = query({
   args: { seriesId: v.id("series") },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
+    const get = cacheQueryDocuments(ctx.db);
     const drivers = await ctx.db
       .query("drivers")
       .withIndex("by_championship", (q) =>
@@ -688,13 +666,13 @@ export const debugSeriesDriverMismatches = query({
     const correct: any[] = [];
 
     for (const dsp of allDriverSeriesPenalties) {
-      const driver = await ctx.db.get(dsp.driverId);
-      const seriesPenalty = await ctx.db.get(dsp.seriesPenaltyId);
+      const driver = await get(dsp.driverId);
+      const seriesPenalty = await get(dsp.seriesPenaltyId);
 
       const isMismatch = !driver || driver.championshipId !== args.seriesId;
 
       // Get driver class display name
-      const driverClassDbg = driver?.driverClassId ? await ctx.db.get(driver.driverClassId) : null;
+      const driverClassDbg = driver?.driverClassId ? await get(driver.driverClassId) : null;
 
       const entry = {
         driverSeriesPenaltyId: dsp._id.toString(),
@@ -722,7 +700,7 @@ export const debugSeriesDriverMismatches = query({
     // Build drivers in series with class display names
     const driversInSeriesWithClass = await Promise.all(
       drivers.map(async (d) => {
-        const driverClass = d.driverClassId ? await ctx.db.get(d.driverClassId) : null;
+        const driverClass = d.driverClassId ? await get(d.driverClassId) : null;
         return {
           driverId: d._id.toString(),
           driverName: d.driverName,
@@ -744,10 +722,9 @@ export const debugSeriesDriverMismatches = query({
   },
 });
 
-export const getEventTimePenaltySummary = query({
-  args: { eventId: v.id("events") },
-  handler: async (ctx, args) => {
-    const event = await ctx.db.get(args.eventId);
+const getEventTimePenaltySummaryHandler = async (ctx: QueryCtx, args: { eventId: Id<"events"> }) => {
+    const get = cacheQueryDocuments(ctx.db);
+    const event = await get(args.eventId);
     if (!event) {
       return [];
     }
@@ -759,16 +736,10 @@ export const getEventTimePenaltySummary = query({
 
     races.sort((a, b) => raceSortValue(a) - raceSortValue(b));
 
+    const reportsByRace = await getEventReportsByRace(ctx, args.eventId, "finalized");
     const timePenaltySummary = await Promise.all(
       races.map(async (race) => {
-        const reports = await ctx.db
-          .query("reports")
-          .withIndex("by_event", (q) => q.eq("eventId", args.eventId))
-          .collect();
-
-        const raceReports = reports.filter((r) => r.raceId === race._id);
-
-        const finalizedReports = raceReports.filter((r) => r.status === "finalized");
+        const finalizedReports = reportsByRace.get(race._id) ?? [];
 
         const driverPenaltyMap = new Map<string, {
           driverId: string;
@@ -787,7 +758,7 @@ export const getEventTimePenaltySummary = query({
           if (!atFaultDriverId) {
             continue;
           }
-          const reportedDriver = await ctx.db.get(atFaultDriverId);
+          const reportedDriver = await get(atFaultDriverId);
 
           if (
             reportedDriver &&
@@ -797,9 +768,9 @@ export const getEventTimePenaltySummary = query({
             continue;
           }
 
-          let appliedPenalty: any = null;
+          let appliedPenalty: Doc<"penalties"> | null = null;
           if (report.appliedPenalty) {
-            appliedPenalty = await ctx.db.get(report.appliedPenalty as any);
+            appliedPenalty = await get(report.appliedPenalty as Id<"penalties">);
           }
 
           if (!appliedPenalty) {
@@ -820,7 +791,7 @@ export const getEventTimePenaltySummary = query({
 
           let userOfficialName: string | undefined;
           if (reportedDriver?.userId) {
-            const user = await ctx.db.get(reportedDriver.userId);
+            const user = await get(reportedDriver.userId);
             userOfficialName = user?.officialName;
           }
           const displayName = reportedDriver
@@ -832,7 +803,7 @@ export const getEventTimePenaltySummary = query({
 
           let driverClassDisplayName: string | null = null;
           if (reportedDriver?.driverClassId) {
-            const driverClass = await ctx.db.get(reportedDriver.driverClassId);
+            const driverClass = await get(reportedDriver.driverClassId);
             driverClassDisplayName = driverClass?.displayName ?? null;
           }
 
@@ -868,5 +839,17 @@ export const getEventTimePenaltySummary = query({
     );
 
     return timePenaltySummary;
+};
+
+export const getEventTimePenaltySummary = query({
+  args: { eventId: v.id("events") },
+  handler: async (ctx, args) => {
+    requireStaff(ctx);
+    return getEventTimePenaltySummaryHandler(ctx, args);
   },
+});
+
+export const getEventTimePenaltySummaryInternal = internalQuery({
+  args: { eventId: v.id("events") },
+  handler: getEventTimePenaltySummaryHandler,
 });

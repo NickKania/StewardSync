@@ -28,6 +28,7 @@ import { SearchSelectComponent } from "@shared/components/search-select/search-s
 import { ToggleComponent } from "@shared/components/toggle/toggle.component";
 import { SelectOption } from "@shared/components/select/select.component";
 import { Penalty } from "@core/models/series.model";
+import { LinkedSelfReportBannerComponent } from "../linked-self-report-banner/linked-self-report-banner.component";
 
 @Component({
   selector: "app-edit-decision",
@@ -40,6 +41,7 @@ import { Penalty } from "@core/models/series.model";
     LoadingComponent,
     SearchSelectComponent,
     ToggleComponent,
+    LinkedSelfReportBannerComponent,
   ],
   template: `
     <div class="space-y-6 text-gray-900 dark:text-gray-100">
@@ -116,6 +118,7 @@ import { Penalty } from "@core/models/series.model";
               label="Self Report"
               hint="Driver self reported?"
             />
+            <app-linked-self-report-banner [report]="report" [inline]="true" />
           </div>
 
           <!-- Official notes -->

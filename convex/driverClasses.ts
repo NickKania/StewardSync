@@ -1,4 +1,5 @@
-import { internalMutation, mutation, query } from "./_generated/server";
+import { type MutationCtx, internalMutation } from "./_generated/server";
+import { protectedQuery as query, protectedMutation } from "./lib/protected";
 import { v } from "convex/values";
 import { UserFacingError } from "./lib/errors";
 import { requireRole } from "./lib/auth";
@@ -43,32 +44,37 @@ export const getOrCreate = internalMutation({
     seriesId: v.id("series"),
     className: v.string(),
   },
-  handler: async (ctx, args) => {
-    // First, try to find existing driver class
-    const existing = await ctx.db
-      .query("driverClasses")
-      .withIndex("by_series_class", (q) =>
-        q.eq("seriesId", args.seriesId).eq("className", args.className)
-      )
-      .first();
-
-    if (existing) {
-      return { action: "existing" as const, driverClassId: existing._id };
-    }
-
-    // Create new driver class
-    const driverClassId = await ctx.db.insert("driverClasses", {
-      seriesId: args.seriesId,
-      className: args.className,
-      displayName: args.className, // Initially same as className
-      createdAt: Date.now(),
-    });
-
-    return { action: "created" as const, driverClassId };
-  },
+  handler: getOrCreateDriverClass,
 });
 
-export const create = mutation({
+export async function getOrCreateDriverClass(
+  ctx: MutationCtx,
+  args: { seriesId: Id<"series">; className: string },
+) {
+  // First, try to find existing driver class
+  const existing = await ctx.db
+    .query("driverClasses")
+    .withIndex("by_series_class", (q) =>
+      q.eq("seriesId", args.seriesId).eq("className", args.className)
+    )
+    .first();
+
+  if (existing) {
+    return { action: "existing" as const, driverClassId: existing._id };
+  }
+
+  // Create new driver class
+  const driverClassId = await ctx.db.insert("driverClasses", {
+    seriesId: args.seriesId,
+    className: args.className,
+    displayName: args.className, // Initially same as className
+    createdAt: Date.now(),
+  });
+
+  return { action: "created" as const, driverClassId };
+}
+
+export const create = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     seriesId: v.id("series"),
@@ -103,7 +109,7 @@ export const create = mutation({
   },
 });
 
-export const updateDisplayName = mutation({
+export const updateDisplayName = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     id: v.id("driverClasses"),
@@ -125,7 +131,7 @@ export const updateDisplayName = mutation({
   },
 });
 
-export const remove = mutation({
+export const remove = protectedMutation("currentUserId")({
   args: { id: v.id("driverClasses"), currentUserId: v.id("users") },
   handler: async (ctx, args) => {
     await requireRole(ctx, args.currentUserId as Id<"users">, ["event_manager", "league_manager"]);

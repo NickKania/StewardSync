@@ -1,9 +1,11 @@
-import { internalMutation, mutation, query, action, internalAction } from "./_generated/server";
+import { internalMutation, action, internalQuery } from "./_generated/server";
+import { protectedQuery as query, protectedMutation } from "./lib/protected";
 import { internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { requireRole } from "./lib/auth";
-import { requireDiscordImportManager } from "./lib/discordAuth";
+import { cacheQueryDocuments } from "./lib/queryCache";
+import { getSelfReportDateRange } from "./lib/selfReportWindow";
 import { fetchSimGridRaces } from "./lib/simgridRaces";
 
 interface ImportOrUpdateEventResult {
@@ -21,6 +23,7 @@ async function runImportOrUpdateEvent(
     eventDate: number;
   },
 ): Promise<ImportOrUpdateEventResult> {
+  // @ts-ignore - Circular type inference in Convex API
   return ctx.runMutation(internal.events.importOrUpdateEvent, args);
 }
 
@@ -34,9 +37,10 @@ export const list = query({
       .collect();
 
     // Filter out events from inactive series and populate series information
+    const get = cacheQueryDocuments(ctx.db);
     const filteredEvents: any[] = [];
     for (const event of events) {
-      const series = await ctx.db.get(event.seriesId);
+      const series = await get(event.seriesId);
       if (series && series.isActive !== false) {
         filteredEvents.push({ ...event, series });
       }
@@ -57,6 +61,12 @@ export const getById = query({
   },
 });
 
+export const getForImport = internalQuery({
+  args: { seriesId: v.id("series") },
+  handler: (ctx, { seriesId }) => ctx.db.query("events")
+    .withIndex("by_series", q => q.eq("seriesId", seriesId)).collect(),
+});
+
 export const getBySeriesId = query({
   args: { seriesId: v.id("series") },
   handler: async (ctx, args) => {
@@ -74,12 +84,11 @@ export const getWithRaces = query({
     const event = await ctx.db.get(args.eventId);
     if (!event) return null;
 
-    const series = await ctx.db.get(event.seriesId);
-
-    const races = await ctx.db
-      .query("races")
-      .withIndex("by_event", (q) => q.eq("eventId", args.eventId))
-      .collect();
+    const [series, races, seriesEvents] = await Promise.all([
+      ctx.db.get(event.seriesId),
+      ctx.db.query("races").withIndex("by_event", (q) => q.eq("eventId", args.eventId)).collect(),
+      ctx.db.query("events").withIndex("by_series", (q) => q.eq("seriesId", event.seriesId)).collect(),
+    ]);
 
     const racesWithSessionNames = races
       .map((race) => ({
@@ -97,11 +106,14 @@ export const getWithRaces = query({
         return a.sessionName.localeCompare(b.sessionName);
       });
 
-    return { ...event, series, races: racesWithSessionNames };
+    return {
+      ...event, series, races: racesWithSessionNames,
+      selfReportDateRange: getSelfReportDateRange(event.eventDate, seriesEvents),
+    };
   },
 });
 
-export const create = mutation({
+export const create = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     seriesId: v.id("series"),
@@ -127,7 +139,7 @@ export const create = mutation({
   },
 });
 
-export const update = mutation({
+export const update = protectedMutation("currentUserId")({
   args: {
     eventId: v.id("events"),
     currentUserId: v.id("users"),
@@ -262,37 +274,16 @@ export const importOrUpdateEvent = internalMutation({
   },
 });
 
-// Helper function to avoid circular type inference in Convex
-async function runGetSeriesByIdWithSimgridLink(
-  ctx: any,
-  args: { id: Id<"series"> },
-) {
-  return ctx.runQuery("series:getByIdWithSimgridLink", args);
-}
-
 export const importFromSimGrid = action({
-  args: {
-    currentUserId: v.id("users"),
-    discordAccessToken: v.string(),
-    seriesId: v.id("series"),
-  },
+  args: { currentUserId: v.id("users"), sessionToken: v.string(), seriesId: v.id("series") },
   handler: async (ctx, args): Promise<{ created: number; skipped: number }> => {
-    await requireDiscordImportManager(ctx, args);
-    return ctx.runAction(internal.events.importFromSimGridInternal, {
-      seriesId: args.seriesId,
-    });
-  },
-});
-
-export const importFromSimGridInternal = internalAction({
-  args: { seriesId: v.id("series") },
-  handler: async (ctx, args) => {
+    await ctx.runQuery(internal.actions.authorizeSimGridImport, { currentUserId: args.currentUserId, sessionToken: args.sessionToken });
     const apiKey = process.env["SIMGRID_API_KEY"];
     if (!apiKey) {
       throw new Error("SIMGRID_API_KEY environment variable not configured");
     }
 
-    const series = await runGetSeriesByIdWithSimgridLink(ctx, {
+    const series = await ctx.runQuery(internal.series.getForImport, {
       id: args.seriesId,
     });
     if (!series || !series.simgridLink) {

@@ -32,17 +32,14 @@ cp .env.example .env
 
 Edit `.env` and set:
 - `PUBLIC_CONVEX_URL` — Your Convex deployment URL (cloud or self-hosted)
-- `PUBLIC_ENABLE_DEV_LOGIN` — Set to `true` for development, `false` for production
-- `DISCORD_CLIENT_ID` — Discord application client ID
-- `DISCORD_CLIENT_SECRET` — Discord application client secret
+- `DISCORD_CLIENT_ID` — Set the same Discord application ID in the frontend configuration and the Convex deployment environment. Use a separate Discord application for each environment.
 
 Manual driver/event imports and schedule management require an event manager or
-league manager signed in through Discord. The backend verifies their Discord
-OAuth token against their StewardSync account before checking the role. The
-token is kept per browser tab, so a login restored in a new tab must use the
-**Reconnect Discord** prompt on the Series Management page before import
-controls enable. Scheduled imports use an internal backend entry point and do
-not require an interactive login.
+league manager with a valid StewardSync session. StewardSync verifies the
+Discord identity at sign-in, then checks the session, account and current role
+for each request. If an import fails because the session expired, use
+**Reconnect Discord** on the Series Management page to sign in again.
+Scheduled imports run internally without an interactive login.
 
 Driver imports also check linked users' Discord server nicknames after updating
 the roster. Nicknames use the StewardSync official name and unique car numbers
@@ -88,13 +85,17 @@ This starts both the Convex dev server and Angular dev server concurrently.
 - App: `http://localhost:4200`
 - Convex Dashboard: Available via `bun x convex dashboard`
 
+## Local Test Mode
+
+On Linux, macOS, or WSL, run `bun run test-mode:local` to start a local Convex backend and Angular. Open the loopback URL printed by the launcher to switch test identities and stage racing scenarios. Use `bun run test-mode:backend` for CLI automation. [Local Test Mode guide](docs/LOCAL_TEST_MODE.md)
+
 ## Useful Commands
 
 ```bash
 bun run dev              # Start Convex + Angular dev servers
 bun run start            # Start Angular only
 bun run start:local      # Start Angular with local Convex config
-bun run build            # Production build
+bun run build:prod       # Production build (generates runtime-config.js)
 bun run test             # Run unit tests
 bun run convex:deploy    # Deploy Convex functions
 ```
@@ -108,6 +109,32 @@ bun run convex:deploy    # Deploy Convex functions
 | **Head Steward** | All steward actions + finalize reports |
 | **Event Manager** | All head steward actions + manage series/events |
 | **League Manager** | Full administrative access + user/role management |
+
+### Authentication and rollout
+
+Discord login uses PKCE with the `identify` scope. Convex verifies the issuing application,
+scope, expiry and Discord user before issuing a StewardSync session. Every protected
+request checks the session. Role changes revoke all browser sessions for the affected user.
+A manager must verify and link new driver accounts explicitly.
+
+Deploy the frontend and Convex changes together after configuring `DISCORD_CLIENT_ID`
+on both sides. Older clients and previously issued 30-day credentials stop working.
+Set a separate random `SESSION_SIGNING_KEY` in each Convex deployment and configure the
+[same-origin session endpoint](docs/ENVIRONMENT_VARIABLES.md#browser-sessions).
+A Secure, HttpOnly cookie keeps users signed in across reloads and tabs for up to
+30 days, with a seven-day inactivity limit and at most five browser sessions per account.
+The app renews short-lived access tokens in memory. Sign out on shared devices.
+
+The account menu supports individual and all-session sign-out. League managers can
+use **User Management → Edit User → Sign out all devices** to revoke another user's
+StewardSync sessions. The audit history records the manager, target user and time.
+This permits a fresh Discord login and leaves existing Discord grants and agent tokens
+unchanged. [Agent credentials](docs/MCP_SERVER.md)
+have separate expiration and revocation controls.
+
+For a development copy, follow [safe data sync](docs/SAFE_DATA_SYNC.md). Review
+and securely remove old unsanitized copies separately. Existing archives, historical
+logs, and previously issued Discord grants are unaffected by this code update.
 
 ## Project Structure
 
@@ -133,7 +160,7 @@ StewardSync/
 
 ### Vercel (Frontend)
 
-See [docs/VERCEL_DEPLOYMENT.md](docs/VERCEL_DEPLOYMENT.md) for deploying the Angular frontend to Vercel.
+See [docs/vercel-deployment.md](docs/vercel-deployment.md) for deploying the Angular frontend to Vercel.
 
 ### Convex (Backend)
 

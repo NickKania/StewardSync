@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { forceCompleteForPenalty, markCompleted } from "./raceBanReviews";
+import { getFunctionName, type FunctionReference } from "convex/server";
+import { forceCompleteForPenalty, getDriverRequirement, markCompleted } from "./raceBanReviews";
 import type { MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
+import { asActor } from "../tests/session";
 
 const managerId = "manager" as Id<"users">;
 const penaltyId = "penalty" as Id<"driverSeriesPenalties">;
@@ -64,23 +66,23 @@ function fixture(options: {
     },
     scheduler: {
       cancel: async (id: string) => { canceled.push(id); },
-      runAfter: async (_delay: number, name: string, args: Record<string, unknown>) => {
-        scheduled.push({ name, args });
+      runAfter: async (_delay: number, fn: string | FunctionReference<any, any>, args: Record<string, unknown>) => {
+        scheduled.push({ name: typeof fn === "string" ? fn : getFunctionName(fn), args });
       },
     },
   } as unknown as MutationCtx;
 
-  const complete = () => forceCompleteForPenalty._handler(ctx, {
+  const complete = () => asActor(forceCompleteForPenalty, managerId, options.role ?? "league_manager")._handler(ctx, {
     currentUserId: managerId,
     driverSeriesPenaltyId: penaltyId,
   });
 
-  const completeNormally = () => markCompleted._handler(ctx, {
+  const completeNormally = () => asActor(markCompleted, managerId, options.role ?? "league_manager")._handler(ctx, {
     id: reviewId,
     completedBy: managerId,
   });
 
-  return { complete, completeNormally, documents, canceled, scheduled, get inserts() { return inserts; } };
+  return { ctx, complete, completeNormally, documents, canceled, scheduled, get inserts() { return inserts; } };
 }
 
 describe("forceCompleteForPenalty", () => {
@@ -153,5 +155,15 @@ describe("forceCompleteForPenalty", () => {
 
     const completed = fixture({ existingReview: true, reviewStatus: "completed" });
     await expect(completed.complete()).rejects.toThrow("already completed");
+  });
+});
+
+describe("race review access boundaries", () => {
+  it("rejects a signed-in manager when the requested user ID is not the actor", async () => {
+    const state = fixture();
+    await expect(asActor(getDriverRequirement, "other", "league_manager")._handler(state.ctx, {
+      driverSeriesPenaltyId: penaltyId,
+      userId: managerId,
+    })).rejects.toThrow("Unauthorized");
   });
 });

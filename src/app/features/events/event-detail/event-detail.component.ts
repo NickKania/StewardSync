@@ -20,6 +20,7 @@ import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { DateFormatPipe } from "@shared/pipes/date-format.pipe";
 import { HasRoleDirective } from "@shared/directives/has-role.directive";
 import { Id } from "@convex/_generated/dataModel";
+import { SelfReportAutoDetectPanelComponent } from "../self-report-auto-detect-panel/self-report-auto-detect-panel.component";
 
 @Component({
   selector: "app-event-detail",
@@ -34,6 +35,7 @@ import { Id } from "@convex/_generated/dataModel";
     LoadingComponent,
     DateFormatPipe,
     HasRoleDirective,
+    SelfReportAutoDetectPanelComponent,
   ],
   template: `
     <div class="space-y-6">
@@ -284,6 +286,12 @@ import { Id } from "@convex/_generated/dataModel";
             </app-card>
           </div>
         </div>
+        <app-self-report-auto-detect-panel
+          *appHasRole="['steward', 'head_steward', 'event_manager', 'league_manager']"
+          [eventId]="event()._id"
+          [eventDate]="event().eventDate"
+          [dateRange]="event().selfReportDateRange"
+        />
       } @else {
         <app-card>
           <div class="text-center py-12">
@@ -424,9 +432,7 @@ export class EventDetailComponent implements OnInit, OnDestroy {
         eventDate: parsedDate,
       });
 
-      this.event.update((existing) =>
-        existing ? { ...existing, eventDate: parsedDate } : existing,
-      );
+      await this.loadEvent();
       this.dateDraft.set(this.toDateInputValue(parsedDate));
       this.toast.success("Event date updated successfully");
     } catch (error: any) {
@@ -519,10 +525,8 @@ export class EventDetailComponent implements OnInit, OnDestroy {
   }
 
   private extractUserFacingError(errorMessage: string): string {
-    // Convex wraps errors with a prefix like:
-    // "[CONVEX M(races:remove)] [Request ID: xxx] Server Error Uncaught UserFacingError: ..."
-    // We want to extract just the part after "Uncaught UserFacingError: " or "Error: "
     if (!errorMessage) return "";
+    if (!errorMessage.includes("[CONVEX ")) return errorMessage;
 
     // Try to extract UserFacingError message
     const userFacingMatch = errorMessage.match(

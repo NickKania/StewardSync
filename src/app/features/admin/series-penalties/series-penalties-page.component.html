@@ -1,0 +1,168 @@
+<div class="space-y-6 text-gray-900 dark:text-gray-100">
+  <a
+    routerLink="/admin/series"
+    class="text-sm font-medium text-primary-700 hover:underline dark:text-primary-300"
+    >← Back to Series Management</a
+  >
+
+  @if (series(); as championship) {
+    <header class="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <div class="flex flex-wrap items-center gap-3">
+          <h1 class="text-2xl font-bold">{{ championship.name }}</h1>
+          @if (championship.isActive === false) {
+            <app-badge>Inactive</app-badge>
+          }
+        </div>
+        @if (championship.description) {
+          <p class="mt-1 text-gray-600 dark:text-gray-300">{{ championship.description }}</p>
+        }
+      </div>
+      <nav
+        aria-label="Series links"
+        class="flex gap-4 text-sm font-medium text-primary-700 dark:text-primary-300"
+      >
+        <a
+          class="hover:underline"
+          [routerLink]="['/statistics', 'series-overview']"
+          [queryParams]="{ series: championship._id }"
+          >Statistics</a
+        >
+        <a class="hover:underline" [routerLink]="['/drivers']" [queryParams]="{ series: championship._id }"
+          >Drivers</a
+        >
+      </nav>
+    </header>
+
+    <app-dashboard-series-penalty-list
+      [seriesId]="championship._id"
+      title="Active Driver Series Penalties"
+      subtitle="Drivers with active or review-pending series penalties in this championship"
+    />
+
+    @if (lists(); as data) {
+      <app-card>
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-4">
+          <h2 class="text-lg font-semibold">Series Penalty Rules &amp; Thresholds</h2>
+          <app-button size="sm" [disabled]="saving()" (onClick)="openRule()">Add Series Penalty</app-button>
+        </div>
+        @if (data.rules.error()) {
+          <p role="alert">Unable to load series penalties.</p>
+        } @else if (data.rules.loading()) {
+          <app-loading text="Loading rules..." />
+        } @else {
+          @for (p of data.rules.data(); track p._id) {
+            <article
+              class="flex flex-wrap justify-between gap-4 border-t border-gray-200 py-4 dark:border-gray-700"
+            >
+              <div class="space-y-2">
+                <h3 class="font-semibold">{{ p.penaltyName }}</h3>
+                @if (p.penaltyDescription) {
+                  <p class="text-sm text-gray-600 dark:text-gray-300">{{ p.penaltyDescription }}</p>
+                }
+                @for (row of p.thresholds; track row._id) {
+                  <div class="flex flex-wrap gap-2">
+                    <app-badge variant="primary">{{ row.threshold }} pts</app-badge>
+                    @if (row.requiresReview) {
+                      <app-badge variant="warning">Review Required</app-badge>
+                    }
+                    @for (dc of row.driverClassObjects; track dc?._id) {
+                      @if (dc) {
+                        <app-badge>{{ dc.displayName || dc.className }}</app-badge>
+                      }
+                    }
+                  </div>
+                } @empty {
+                  <p class="text-sm">No thresholds configured.</p>
+                }
+              </div>
+              <div class="flex gap-2">
+                <app-button size="sm" variant="secondary" [disabled]="saving()" (onClick)="openRule(p)"
+                  >Edit</app-button
+                >
+                <app-button size="sm" variant="danger" [disabled]="saving()" (onClick)="remove(p)"
+                  >Delete</app-button
+                >
+              </div>
+            </article>
+          } @empty {
+            <p class="text-sm text-gray-600 dark:text-gray-300">No series penalty rules configured.</p>
+          }
+        }
+      </app-card>
+
+      <app-card>
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-4">
+          <h2 class="text-lg font-semibold">Incident Penalties</h2>
+          <app-button size="sm" [disabled]="saving()" (onClick)="openIncident()">Add Penalty</app-button>
+        </div>
+        @if (data.incidents.error()) {
+          <p role="alert">Unable to load incident penalties.</p>
+        } @else if (data.incidents.loading()) {
+          <app-loading text="Loading incident penalties..." />
+        } @else {
+          @for (p of data.incidents.data(); track p._id) {
+            <article
+              class="flex flex-wrap justify-between gap-4 border-t border-gray-200 py-4 dark:border-gray-700"
+            >
+              <div class="space-y-2">
+                <h3 class="font-semibold">{{ p.name }}</h3>
+                <div class="flex flex-wrap gap-2">
+                  <app-badge variant="primary">{{ p.timePenalty }}s</app-badge>
+                  <app-badge>Lap 1: {{ p.timePenaltyLap1 }}s</app-badge>
+                  <app-badge>{{ p.licensePoints }} license pts</app-badge>
+                  @if (p.allowNoDriverAtFault) {
+                    <app-badge variant="info">Allows no driver at fault</app-badge>
+                  }
+                </div>
+                <p class="text-sm text-gray-600 dark:text-gray-300">
+                  Self-report reductions: {{ p.selfReportReduction ?? 0 }}s and
+                  {{ p.selfReportLicensePointReduction ?? 0 }} license pts
+                </p>
+              </div>
+              <div class="flex gap-2">
+                <app-button size="sm" variant="secondary" [disabled]="saving()" (onClick)="openIncident(p)"
+                  >Edit</app-button
+                >
+                <app-button size="sm" variant="danger" [disabled]="saving()" (onClick)="remove(p)"
+                  >Delete</app-button
+                >
+              </div>
+            </article>
+          } @empty {
+            <p class="text-sm text-gray-600 dark:text-gray-300">No incident penalties configured.</p>
+          }
+        }
+      </app-card>
+    }
+  } @else if (series() === undefined) {
+    <app-loading text="Loading series..." />
+  } @else {
+    <app-card title="Series not found">
+      <p>This series may have been removed or the link may be invalid.</p>
+    </app-card>
+  }
+</div>
+
+@if (incident(); as editor) {
+  <app-penalty-form-modal
+    [editingPenaltyId]="editor.id"
+    [penaltyForm]="editor.form"
+    (save)="saveIncident()"
+    (close)="close()"
+  />
+}
+@if (rule(); as editor) {
+  <app-series-penalty-form-modal
+    [editingSeriesPenaltyId]="editor.original?._id ?? null"
+    [seriesPenaltyForm]="editor.form"
+    [loadingDriverClasses]="classes() === null"
+    [availableDriverClasses]="classes() ?? []"
+    [thresholds]="thresholds()"
+    (thresholdAdd)="addThreshold()"
+    (thresholdRemove)="removeThreshold($event)"
+    (thresholdClassesChange)="changeClasses($event)"
+    (save)="saveRule()"
+    (close)="close()"
+  />
+}

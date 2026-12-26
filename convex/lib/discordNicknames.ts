@@ -36,8 +36,8 @@ interface NicknameMember {
   setNickname(nickname: string, reason: string): Promise<unknown>;
 }
 
-interface NicknameGuild {
-  members: { fetch(discordId: string): Promise<NicknameMember> };
+export interface NicknameGuild {
+  members: { fetch(discordId: string): Promise<NicknameMember | null> };
 }
 
 // Fold accents, curly apostrophes, and hyphen/space variants so equivalent
@@ -102,11 +102,14 @@ export async function syncDriverNicknames(
     changes: [],
   };
 
-  // Sequential requests let discord.js handle rate limits for the import batch.
+  // Keep requests sequential so a rate limit pauses the batch.
   for (const target of targets) {
     try {
       const member = await guild.members.fetch(target.discordId);
-      // Capture before renaming: discord.js patches the member in place.
+      if (!member) {
+        result.skipped++;
+        continue;
+      }
       const previousNickname = member.nickname;
       if (matchesDriverNickname(previousNickname, target)) {
         result.unchanged++;
@@ -134,8 +137,7 @@ export async function syncDriverNicknames(
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
       // Linked users who are not in the Discord server are skipped, not failed.
-      const code = (error as { code?: unknown } | null)?.code;
-      if (code === 10007 || message.includes("Unknown Member")) {
+      if (message.includes("Unknown Member")) {
         result.skipped++;
         continue;
       }

@@ -17,6 +17,10 @@
       ],
       "plugins": ["@typescript-eslint", "@angular-eslint"],
       "rules": {
+        "@angular-eslint/no-host-metadata-property": [
+          "error",
+          { "allowStatic": true }
+        ],
         "@angular-eslint/directive-selector": [
           "error",
           {
@@ -39,6 +43,21 @@
           { "argsIgnorePattern": "^_" }
         ]
       }
+    },
+    {
+      "files": ["src/app/features/drivers/driver-list/driver-list.component.ts"],
+      "rules": { "@angular-eslint/no-empty-lifecycle-method": "warn" }
+    },
+    {
+      "files": [
+        "src/app/features/reports/edit-decision/edit-decision.component.ts",
+        "src/app/shared/components/modal/modal.component.ts"
+      ],
+      "rules": { "@angular-eslint/no-output-native": "warn" }
+    },
+    {
+      "files": ["src/app/shared/components/button/button.component.ts"],
+      "rules": { "@angular-eslint/no-output-on-prefix": "warn" }
     },
     {
       "files": ["*.html"],

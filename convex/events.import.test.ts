@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { getFunctionName } from "convex/server";
 import before from "../docs/sample_requests/before.json";
 import current from "../docs/sample_requests/current.json";
-import { requireImportPermission } from "./auth";
-import { importFromSimGrid, importFromSimGridInternal, importOrUpdateEvent } from "./events";
+import { getFunctionName } from "convex/server";
+import { SESSION_TOKEN, withSession } from "../tests/session";
+import { authorizeSimGridImport } from "./actions";
+import { importOrUpdateEvent, importFromSimGrid } from "./events";
 
 interface ImportedEvent {
   seriesId: string;
@@ -20,7 +21,7 @@ afterEach(() => {
   else process.env['SIMGRID_API_KEY'] = originalApiKey;
 });
 
-async function runImport(pages: unknown[]) {
+async function runImport(pages: unknown[], role = "event_manager", sessionToken = SESSION_TOKEN) {
   process.env['SIMGRID_API_KEY'] = 'test-key';
   const requests: string[] = [];
   const events: ImportedEvent[] = [];
@@ -30,53 +31,31 @@ async function runImport(pages: unknown[]) {
     return Response.json(pages[requests.length - 1]);
   }) as typeof fetch;
   const ctx = {
-    runQuery: async () => ({ simgridLink: 'https://www.thesimgrid.com/championship/26032' }),
+    runQuery: async (reference: Parameters<typeof getFunctionName>[0], args: { currentUserId?: string }) => {
+      if (getFunctionName(reference) === "actions:authorizeSimGridImport") {
+        return authorizeSimGridImport._handler(withSession({ db: {} }, "manager-1", role) as never, args as never);
+      }
+      return { simgridLink: 'https://www.thesimgrid.com/championship/26032' };
+    },
     runMutation: async (_reference: unknown, args: ImportedEvent) => {
       events.push(args);
       return { action: events.length === 1 ? 'created' : 'updated', eventId: 'event-id' };
     },
   };
-  const action = importFromSimGridInternal as unknown as {
-    _handler: (context: typeof ctx, args: { seriesId: string }) => Promise<unknown>;
+  const action = importFromSimGrid as unknown as {
+    _handler: (context: typeof ctx, args: { seriesId: string; currentUserId: string; sessionToken: string }) => Promise<unknown>;
   };
-  const result = await action._handler(ctx, { seriesId: 'series-1' });
+  const result = await action._handler(ctx, { seriesId: 'series-1', currentUserId: 'manager-1', sessionToken });
   return { events, requests, result };
 }
 
-function createEventImportAction(role = 'league_manager', discordAccessToken = 'oauth-token') {
-  const actionCalls: Array<{ name: string; args: unknown }> = [];
-  globalThis.fetch = (async () => Response.json({ id: 'discord-manager' })) as typeof fetch;
-  const db = {
-    get: async (id: string) => id === 'manager'
-      ? { discordId: 'discord-manager', roleId: 'role' }
-      : { name: role },
-  };
-  const ctx = {
-    runQuery: async (_reference: unknown, args: unknown) => {
-      const query = requireImportPermission as unknown as {
-        _handler: (context: { db: typeof db }, args: unknown) => Promise<null>;
-      };
-      return query._handler({ db }, args);
-    },
-    runAction: async (reference: Parameters<typeof getFunctionName>[0], args: unknown) => {
-      actionCalls.push({ name: getFunctionName(reference), args });
-      return { created: 1, skipped: 0 };
-    },
-  };
-  return {
-    actionCalls,
-    run: () => {
-      const action = importFromSimGrid as unknown as {
-        _handler: (context: typeof ctx, args: unknown) => Promise<unknown>;
-      };
-      return action._handler(ctx, {
-        currentUserId: 'manager', discordAccessToken, seriesId: 'series-1',
-      });
-    },
-  };
-}
-
 describe('SimGrid event imports', () => {
+  it('checks the session and manager role before reading SimGrid', async () => {
+    await expect(runImport([], 'league_manager', '')).rejects.toThrow(/sign in with Discord/i);
+    await expect(runImport([], 'head_steward')).rejects.toThrow('Unauthorized');
+    expect(importOrUpdateEvent.isInternal).toBe(true);
+  });
+
   for (const [name, fixture] of [['legacy', before], ['current', current]] as const) {
     it(`imports the ${name} sample in chronological order`, async () => {
       const { events, requests, result } = await runImport([fixture]);
@@ -126,34 +105,6 @@ describe('SimGrid event imports', () => {
       { data: current.data.slice(0, 2), pagination: { limit: 2, offset: 0, total_count: 6 } },
       { data: current.data.slice(0, 2), pagination: { limit: 2, offset: 0, total_count: 6 } },
     ])).rejects.toThrow('SimGrid returned invalid pagination');
-  });
-
-  it('rejects event imports without a Discord credential before delegating', async () => {
-    const test = createEventImportAction('league_manager', '');
-    await expect(test.run()).rejects.toThrow('sign in with Discord');
-    expect(test.actionCalls).toEqual([]);
-  });
-
-  it('rejects event imports from head stewards before delegating', async () => {
-    const test = createEventImportAction('head_steward');
-    await expect(test.run()).rejects.toThrow('Unauthorized');
-    expect(test.actionCalls).toEqual([]);
-  });
-
-  it('delegates verified event-manager imports to the internal action', async () => {
-    const test = createEventImportAction('event_manager');
-    const result = await test.run();
-    expect(result).toEqual({ created: 1, skipped: 0 });
-    expect(test.actionCalls).toEqual([{
-      name: 'events:importFromSimGridInternal',
-      args: { seriesId: 'series-1' },
-    }]);
-  });
-
-  it('keeps event roster writes and imports inaccessible to clients', () => {
-    for (const registeredFunction of [importOrUpdateEvent, importFromSimGridInternal]) {
-      expect((registeredFunction as unknown as { isInternal: boolean }).isInternal).toBe(true);
-    }
   });
 
 });

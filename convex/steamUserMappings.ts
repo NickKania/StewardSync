@@ -1,30 +1,47 @@
-import { mutation, query } from "./_generated/server";
+import { internalMutation } from "./_generated/server";
+import { protectedMutation, protectedQuery } from "./lib/protected";
 import { Id } from "./_generated/dataModel";
 import { v } from "convex/values";
-import { requireRole } from "./lib/auth";
+import { hasMinimumRole, requireRole } from "./lib/auth";
 import { UserFacingError } from "./lib/errors";
 
-export const getBySteamId = query({
+export const getBySteamId = protectedQuery({
   args: { steamId: v.string() },
   handler: async (ctx, args) => {
-    return await ctx.db
+    if (!hasMinimumRole(ctx.actor.role, "steward")) throw new UserFacingError("Unauthorized");
+    const mapping = await ctx.db
       .query("steamUserMappings")
       .withIndex("by_steam_id", (q) => q.eq("steamId", args.steamId))
       .first();
+    return mapping ? {
+      _id: mapping._id,
+      steamId: mapping.steamId,
+      userId: mapping.userId,
+      isBanned: mapping.isBanned,
+    } : null;
   },
 });
 
-export const getByUserId = query({
+export const getByUserId = protectedQuery({
   args: { userId: v.id("users") },
   handler: async (ctx, args) => {
-    return await ctx.db
+    if (args.userId !== ctx.actor.userId && !hasMinimumRole(ctx.actor.role, "steward")) {
+      throw new UserFacingError("Unauthorized");
+    }
+    const mappings = await ctx.db
       .query("steamUserMappings")
       .withIndex("by_user_id", (q) => q.eq("userId", args.userId))
       .collect();
+    return mappings.map((mapping) => ({
+      _id: mapping._id,
+      steamId: mapping.steamId,
+      userId: mapping.userId,
+      isBanned: mapping.isBanned,
+    }));
   },
 });
 
-export const create = mutation({
+export const create = internalMutation({
   args: {
     steamId: v.string(),
     userId: v.id("users"),
@@ -50,7 +67,7 @@ export const create = mutation({
   },
 });
 
-export const deleteBySteamId = mutation({
+export const deleteBySteamId = internalMutation({
   args: { steamId: v.string() },
   handler: async (ctx, args) => {
     const existing = await ctx.db
@@ -64,7 +81,7 @@ export const deleteBySteamId = mutation({
   },
 });
 
-export const updateNote = mutation({
+export const updateNote = internalMutation({
   args: {
     steamId: v.string(),
     note: v.string(),
@@ -83,7 +100,7 @@ export const updateNote = mutation({
   },
 });
 
-export const toggleBan = mutation({
+export const toggleBan = internalMutation({
   args: {
     steamId: v.string(),
   },
@@ -101,7 +118,7 @@ export const toggleBan = mutation({
   },
 });
 
-export const updateUserAssociation = mutation({
+export const updateUserAssociation = protectedMutation("currentUserId")({
   args: {
     steamId: v.string(),
     oldUserId: v.id("users"),

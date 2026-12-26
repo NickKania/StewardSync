@@ -1,7 +1,14 @@
 {
+  "ignoreCommand": "[ \"$VERCEL_GIT_COMMIT_REF\" != \"staging\" ] && [ \"$VERCEL_ENV\" != \"production\" ]",
   "buildCommand": "./scripts/vercel-build.sh",
   "outputDirectory": "dist/steward-sync/browser",
   "framework": null,
   "installCommand": "bun install",
-  "devCommand": "bun run start"
+  "devCommand": "bun run start",
+  "rewrites": [
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ]
 }

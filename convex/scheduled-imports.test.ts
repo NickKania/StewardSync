@@ -1,110 +1,56 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { getFunctionName } from "convex/server";
-import { cancelScheduledDriverImport, scheduleDriverImport, importDriversFromSimGridInternal } from "./actions";
-import { requireImportPermission } from "./auth";
+import { SESSION_TOKEN, withSession } from "../tests/session";
+import { runDriverImport } from "./actions";
 import { getOrCreate } from "./driverClasses";
 import { importOrUpdateDriver, markInactiveDrivers } from "./drivers";
 import {
   cancelScheduledImport, runScheduledImport, scheduleImport, updateScheduleWithNewDates,
 } from "./scheduledImports";
 
-const originalFetch = globalThis.fetch;
-afterEach(() => { globalThis.fetch = originalFetch; });
-
-function createScheduleAction(role = "league_manager", discordAccessToken = "oauth-token") {
-  const writes: Array<{ name: string; args: unknown }> = [];
-  globalThis.fetch = (async () => Response.json({ id: "discord-manager" })) as typeof fetch;
-  const db = {
-    get: async (id: string) => id === "manager"
-      ? { discordId: "discord-manager", roleId: "role" }
-      : { name: role },
-  };
-  const ctx = {
-    runQuery: async (_reference: unknown, args: unknown) => {
-      const query = requireImportPermission as unknown as {
-        _handler: (context: { db: typeof db }, args: unknown) => Promise<null>;
-      };
-      return query._handler({ db }, args);
-    },
-    runMutation: async (reference: Parameters<typeof getFunctionName>[0], args: unknown) => {
-      writes.push({ name: getFunctionName(reference), args });
-      return { success: true, nextRun: 123 };
-    },
-  };
-  return {
-    writes,
-    run: (registeredAction: unknown, scheduleArgs: Record<string, unknown>) => {
-      const action = registeredAction as {
-        _handler: (context: typeof ctx, args: unknown) => Promise<unknown>;
-      };
-      return action._handler(ctx, { currentUserId: "manager", discordAccessToken, ...scheduleArgs });
-    },
-  };
-}
-
 describe("Driver import scheduling authorization", () => {
-  const scheduleArgs = { seriesId: "series-1", scheduledImportTime: "09:00", scheduledImportDays: [1] };
-
-  for (const [name, action, args] of [
-    ["create", scheduleDriverImport, scheduleArgs],
-    ["cancel", cancelScheduledDriverImport, { seriesId: "series-1" }],
-  ] as const) {
-    it(`rejects unauthenticated schedule ${name} requests`, async () => {
-      const test = createScheduleAction("league_manager", "");
-      await expect(test.run(action, args)).rejects.toThrow("sign in with Discord");
-      expect(test.writes).toEqual([]);
-    });
-
-    it(`rejects schedule ${name} requests from non-managers`, async () => {
-      const test = createScheduleAction("head_steward");
-      await expect(test.run(action, args)).rejects.toThrow("Unauthorized");
-      expect(test.writes).toEqual([]);
+  for (const [name, endpoint] of Object.entries({
+    scheduleImport, cancelScheduledImport, updateScheduleWithNewDates,
+  })) {
+    it(`rejects unauthenticated, mismatched and non-manager ${name} requests`, async () => {
+      const args = { currentUserId: "manager", sessionToken: SESSION_TOKEN };
+      const invoke = (role: string, input = args) =>
+        endpoint._handler(withSession({ db: {} }, "manager", role) as never, input as never);
+      await expect(invoke("league_manager", { ...args, sessionToken: "" })).rejects.toThrow(/sign in with Discord/i);
+      await expect(invoke("league_manager", { ...args, currentUserId: "other" })).rejects.toThrow("Unauthorized");
+      await expect(invoke("head_steward")).rejects.toThrow("Unauthorized");
     });
   }
 
-  it("allows verified league managers to schedule without forwarding the OAuth credential", async () => {
-    const test = createScheduleAction();
-    await test.run(scheduleDriverImport, scheduleArgs);
-    expect(test.writes).toEqual([{
-      name: "scheduledImports:scheduleImport",
-      args: { currentUserId: "manager", ...scheduleArgs },
-    }]);
-  });
+  for (const role of ["league_manager", "event_manager"]) {
+    it(`allows a verified ${role} to schedule and cancel without persisting a credential`, async () => {
+      const writes: unknown[] = [];
+      const ctx = withSession({
+        db: {
+          get: async () => ({ simgridLink: "https://www.thesimgrid.com/championship/123" }),
+          query: () => ({ withIndex: () => ({ collect: async () => [{ eventDate: Date.now() + 14 * 86400000 }] }) }),
+          patch: async (_id: string, fields: unknown) => { writes.push(fields); },
+        },
+        scheduler: { runAt: async (_time: number, _ref: unknown, args: unknown) => {
+          writes.push(args);
+          return "job";
+        } },
+      }, "manager", role);
+      const args = { currentUserId: "manager", sessionToken: SESSION_TOKEN, seriesId: "series-1" };
+      await scheduleImport._handler(ctx as never, {
+        ...args, scheduledImportTime: "09:00", scheduledImportDays: [1],
+      } as never);
+      await cancelScheduledImport._handler(ctx as never, args as never);
+      expect(writes).toHaveLength(3);
+      expect(writes[1]).toMatchObject({ isScheduledImportActive: true });
+      expect(writes[2]).toMatchObject({ isScheduledImportActive: false });
+      expect(JSON.stringify(writes)).not.toContain(SESSION_TOKEN);
+    });
+  }
 
-  it("allows verified league managers to cancel schedules", async () => {
-    const test = createScheduleAction();
-    await test.run(cancelScheduledDriverImport, { seriesId: "series-1" });
-    expect(test.writes).toEqual([{
-      name: "scheduledImports:cancelScheduledImport",
-      args: { currentUserId: "manager", seriesId: "series-1" },
-    }]);
-  });
-
-  it("allows verified event managers to schedule without forwarding the OAuth credential", async () => {
-    const test = createScheduleAction("event_manager");
-    await test.run(scheduleDriverImport, scheduleArgs);
-    expect(test.writes).toEqual([{
-      name: "scheduledImports:scheduleImport",
-      args: { currentUserId: "manager", ...scheduleArgs },
-    }]);
-  });
-
-  it("allows verified event managers to cancel schedules", async () => {
-    const test = createScheduleAction("event_manager");
-    await test.run(cancelScheduledDriverImport, { seriesId: "series-1" });
-    expect(test.writes).toEqual([{
-      name: "scheduledImports:cancelScheduledImport",
-      args: { currentUserId: "manager", seriesId: "series-1" },
-    }]);
-  });
-
-  it("keeps roster writes, schedule writes, and automated imports inaccessible to clients", () => {
-    for (const registeredFunction of [
-      importOrUpdateDriver, markInactiveDrivers, getOrCreate,
-      scheduleImport, cancelScheduledImport, updateScheduleWithNewDates,
-      runScheduledImport, importDriversFromSimGridInternal,
-    ]) {
-      expect((registeredFunction as unknown as { isInternal: boolean }).isInternal).toBe(true);
+  it("keeps roster writes and automated imports inaccessible to clients", () => {
+    for (const fn of [importOrUpdateDriver, markInactiveDrivers, getOrCreate, runScheduledImport, runDriverImport]) {
+      expect(fn.isInternal).toBe(true);
     }
   });
 
@@ -124,7 +70,7 @@ describe("Driver import scheduling authorization", () => {
     };
     await job._handler(ctx, { seriesId: "series-1", expectedRunTime: Date.now() });
     expect(actions).toEqual([{
-      name: "actions:importDriversFromSimGridInternal",
+      name: "actions:runDriverImport",
       args: { championshipId: "series-1", simgridChampionshipId: "123" },
     }]);
   });

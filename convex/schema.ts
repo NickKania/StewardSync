@@ -19,6 +19,78 @@ export default defineSchema({
   })
     .index("by_discord_id", ["discordId"]),
 
+  userSessions: defineTable({
+    lastUsedAt: v.number(),
+    token: v.string(),
+    userId: v.id("users"),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_token", ["token"])
+    .index("by_user", ["userId"])
+    .index("by_expires_at", ["expiresAt"]),
+
+  agentTokens: defineTable({
+    name: v.string(),
+    tokenHash: v.string(),
+    tokenPrefix: v.string(),
+    createdByUserId: v.id("users"),
+    mode: v.literal("read_only"),
+    roleScope: v.union(
+      v.literal("driver"),
+      v.literal("steward"),
+      v.literal("head_steward"),
+      v.literal("event_manager"),
+      v.literal("league_manager"),
+    ),
+    scopes: v.array(v.string()),
+    expiresAt: v.optional(v.number()),
+    lastUsedAt: v.optional(v.number()),
+    revokedAt: v.optional(v.number()),
+    revokedByUserId: v.optional(v.id("users")),
+    createdAt: v.number(),
+  })
+    .index("by_token_hash", ["tokenHash"])
+    .index("by_created_by", ["createdByUserId"]),
+
+  agentAccessSettings: defineTable({
+    key: v.literal("default"),
+    allowedRoles: v.array(
+      v.union(
+        v.literal("driver"),
+        v.literal("steward"),
+        v.literal("head_steward"),
+        v.literal("event_manager"),
+        v.literal("league_manager"),
+      ),
+    ),
+    allowedUserIds: v.array(v.id("users")),
+    updatedAt: v.number(),
+    updatedByUserId: v.id("users"),
+  }).index("by_key", ["key"]),
+
+  testModeSessions: defineTable({
+    token: v.string(),
+    userId: v.id("users"),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_token", ["token"])
+    .index("by_user", ["userId"])
+    .index("by_expires_at", ["expiresAt"]),
+
+  testModeOwnership: defineTable({
+    scenarioId: v.string(),
+    entityTable: v.string(),
+    entityId: v.string(),
+    fixtureKey: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_scenario", ["scenarioId"])
+    .index("by_table_and_entity", ["entityTable", "entityId"])
+    .index("by_entity", ["entityId"])
+    .index("by_scenario_and_key", ["scenarioId", "fixtureKey"]),
+
   steamUserMappings: defineTable({
     steamId: v.string(),
     userId: v.id("users"),
@@ -74,6 +146,7 @@ export default defineSchema({
     scheduledImportTime: v.optional(v.string()),
     scheduledImportDays: v.optional(v.array(v.number())),
     scheduledImportJobId: v.optional(v.id("_scheduled_functions")),
+    scheduledImportVersion: v.optional(v.number()),
     isScheduledImportActive: v.optional(v.boolean()),
     createdAt: v.number(),
   }).index("by_name", ["name"]),
@@ -119,6 +192,7 @@ export default defineSchema({
     changedAt: v.number(),
   })
     .index("by_entity", ["tableName", "documentId"])
+    .index("by_changed_by", ["changedByUserId"])
     .index("by_entity_field", ["tableName", "documentId", "fieldName"])
     .index("by_entity_field_source", ["tableName", "documentId", "fieldName", "source"]),
 
@@ -228,11 +302,23 @@ export default defineSchema({
     videoLink: v.optional(v.string()),
     videoTimestamp: v.optional(v.string()),
     reportId: v.optional(v.number()),
+    selfReportMessageId: v.optional(v.string()),
+    selfReportMessageUrl: v.optional(v.string()),
+    selfReportParsedAt: v.optional(v.number()),
+    selfReportMatchConfidence: v.optional(v.number()),
+    selfReportMatchReason: v.optional(v.string()),
+    selfReportSnippet: v.optional(v.string()),
+    selfReportCandidateId: v.optional(v.string()),
+    selfReportPriorIsSelfReport: v.optional(v.boolean()),
+    incidentChangedAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_status", ["status"])
     .index("by_event", ["eventId"])
+    .index("by_event_and_status", ["eventId", "status"])
+    .index("by_event_and_self_report_candidate", ["eventId", "selfReportCandidateId"])
+    .index("by_race", ["raceId"])
     .index("by_reporting_driver", ["reportingDriverId"])
     .index("by_reporting_user", ["reportingUserId"])
     .index("by_reported_driver", ["reportedDriverId"])
@@ -249,10 +335,12 @@ export default defineSchema({
     candidateForStandardization: v.optional(v.boolean()),
     recommendedPenalty: v.optional(v.string()),
     atFaultDriverId: v.optional(v.id("drivers")),
+    assessedReportedDriverId: v.optional(v.id("drivers")),
     isNoDriverAtFault: v.optional(v.boolean()),
     videoTimestamp: v.optional(v.string()),
     linkedReviewId: v.optional(v.id("reviews")),
     isSelfReport: v.optional(v.boolean()),
+    selfReportAssessedAt: v.optional(v.number()),
     isAdjusted: v.optional(v.boolean()),
     adjustedReason: v.optional(v.string()),
     createdAt: v.number(),

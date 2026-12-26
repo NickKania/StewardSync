@@ -1,22 +1,48 @@
-import { Injectable, signal, OnDestroy } from '@angular/core';
+import { assertInInjectionContext, DestroyRef, inject, Injectable, OnDestroy, signal } from '@angular/core';
 import { ConvexClient } from 'convex/browser';
-import { environment } from '../../../environments/environment';
-import { ConvexCustomLogger } from './convex-logger';
-import { FunctionReference, FunctionArgs, FunctionReturnType } from 'convex/server';
+import { ConvexError } from 'convex/values';
+import { FunctionReference, FunctionReturnType } from 'convex/server';
 import { appRuntimeConfig } from '@core/config/runtime-config';
-import { RuntimeConfigService } from './runtime-config.service';
+import { api } from '@convex/_generated/api';
+import { environment } from '../../../environments/environment';
+import { sessionArguments, type ClientArgs } from './session-arguments';
+import { ConvexCustomLogger } from './convex-logger';
 
-// Import API to avoid circular inference issues
-import * as ConvexApi from '@convex/_generated/api';
+function normalizeConvexError(error: unknown): unknown {
+  if (error instanceof ConvexError && typeof error.data === 'string') {
+    error.message = error.data;
+  }
+  return error;
+}
+
+function rethrowWithApplicationMessage(error: unknown): never {
+  throw normalizeConvexError(error);
+}
 
 @Injectable({
   providedIn: 'root'
 })
 export class ConvexService implements OnDestroy {
   private client: ConvexClient;
-  private subscriptions: Map<string, () => void> = new Map();
+  private sessionToken: string | null = null;
+  private readonly subscriptions = new Map<() => void, () => void>();
 
-  constructor(private configService: RuntimeConfigService) {
+  setSessionToken(token: string | null): void {
+    if (this.sessionToken === token) return;
+    this.sessionToken = token;
+    // A subscription captures credentials and data for a single identity.
+    // New session views establish fresh subscriptions after this reset.
+    for (const clear of this.subscriptions.keys()) clear();
+  }
+
+  /** Rebind live queries without resetting the page or discarding form state. */
+  refreshSessionToken(token: string): void {
+    if (this.sessionToken === token) return;
+    this.sessionToken = token;
+    for (const restart of [...this.subscriptions.values()]) restart();
+  }
+
+  constructor() {
     const convexUrl = appRuntimeConfig.convexUrl;
 
     if (!environment.production) {
@@ -29,85 +55,107 @@ export class ConvexService implements OnDestroy {
     });
   }
 
-  get api() {
-    // Type assertion to avoid circular type inference
-    return (ConvexApi as any).api;
+  get api(): typeof api {
+    return api;
   }
 
   async query<T extends FunctionReference<'query'>>(
     func: T,
-    args: FunctionArgs<T>
+    args: ClientArgs<T>
   ): Promise<FunctionReturnType<T>> {
-    return this.client.query(func, args);
+    return this.client.query(func, sessionArguments(func, args, this.sessionToken)).catch(rethrowWithApplicationMessage);
   }
 
   async mutation<T extends FunctionReference<'mutation'>>(
     func: T,
-    args: FunctionArgs<T>
+    args: ClientArgs<T>
   ): Promise<FunctionReturnType<T>> {
-    return this.client.mutation(func, args);
+    return this.client.mutation(func, sessionArguments(func, args, this.sessionToken)).catch(rethrowWithApplicationMessage);
   }
 
   async action<T extends FunctionReference<'action'>>(
     func: T,
-    args: FunctionArgs<T>
+    args: ClientArgs<T>
   ): Promise<FunctionReturnType<T>> {
-    return (this.client as any).action(func, args);
-  }
-
-  subscribe<T extends FunctionReference<'query'>>(
-    func: T,
-    args: FunctionArgs<T>,
-    callback: (result: FunctionReturnType<T>) => void
-  ): () => void {
-    const key = `${func.toString()}-${JSON.stringify(args)}`;
-
-    // Unsubscribe from existing subscription with same key
-    if (this.subscriptions.has(key)) {
-      this.subscriptions.get(key)!();
-    }
-
-    const unsubscribe = this.client.onUpdate(func, args, callback);
-    this.subscriptions.set(key, unsubscribe);
-
-    return () => {
-      unsubscribe();
-      this.subscriptions.delete(key);
-    };
+    return this.client.action(func, sessionArguments(func, args, this.sessionToken)).catch(rethrowWithApplicationMessage);
   }
 
   createReactiveQuery<T extends FunctionReference<'query'>>(
     func: T,
-    args: FunctionArgs<T>,
-    onData?: (data: FunctionReturnType<T>) => void
+    args: ClientArgs<T>,
+    onData?: (data: FunctionReturnType<T>) => void,
+    destroyRef = this.getCurrentDestroyRef()
   ) {
     const data = signal<FunctionReturnType<T> | undefined>(undefined);
     const loading = signal(true);
     const error = signal<Error | null>(null);
 
-    const unsubscribe = this.client.onUpdate(
-      func,
-      args,
-      (result) => {
-        data.set(result);
-        loading.set(false);
-        error.set(null);
-        onData?.(result);
-      }
-    );
+    let active = true;
+    let revision = 0;
+    let stop: (() => void) | undefined;
+    const subscribe = () => {
+      if (!active) return;
+      const current = ++revision;
+      stop?.();
+      const input = sessionArguments(func, args, this.sessionToken);
+      stop = this.client.onUpdate(
+        func,
+        'sessionToken' in input ? { ...input, sessionToken: this.sessionToken } : input,
+        (result) => {
+          if (!active || current !== revision) return;
+          data.set(result);
+          loading.set(false);
+          error.set(null);
+          onData?.(result);
+        },
+        (queryError) => {
+          if (!active || current !== revision) return;
+          data.set(undefined);
+          const normalized = normalizeConvexError(queryError);
+          error.set(normalized instanceof Error ? normalized : new Error(String(normalized)));
+          loading.set(false);
+        }
+      );
+    };
+    subscribe();
+
+    const unsubscribe = () => {
+      if (!active) return;
+      active = false;
+      this.subscriptions.delete(clear);
+      stop?.();
+    };
+    const clear = () => {
+      unsubscribe();
+      data.set(undefined);
+      error.set(null);
+      loading.set(false);
+    };
+    this.subscriptions.set(clear, subscribe);
+    const unregister = destroyRef?.onDestroy(unsubscribe);
 
     return {
       data: data.asReadonly(),
       loading: loading.asReadonly(),
       error: error.asReadonly(),
-      unsubscribe
+      unsubscribe: () => {
+        if (!active) return;
+        unregister?.();
+        unsubscribe();
+      }
     };
   }
 
+  private getCurrentDestroyRef(): DestroyRef | undefined {
+    try {
+      assertInInjectionContext(this.createReactiveQuery);
+    } catch {
+      return undefined;
+    }
+    return inject(DestroyRef);
+  }
+
   ngOnDestroy(): void {
-    // Clean up all subscriptions
-    this.subscriptions.forEach((unsubscribe) => unsubscribe());
-    this.subscriptions.clear();
     this.client.close();
   }
 }
