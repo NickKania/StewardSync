@@ -53,6 +53,8 @@ const api = {
   },
 };
 
+const editorApi = { ...api, driverClasses: { ...api.driverClasses, listBySeries: "classOptions" } };
+
 let injector: EnvironmentInjector;
 afterEach(() => injector.destroy());
 
@@ -61,6 +63,7 @@ function setup(id = "s1") {
   const queryParams = new BehaviorSubject({ series: id });
   const navigate = mock();
   const query = mock(async (name: string, args: { id?: string }): Promise<unknown> => {
+    if (name === "classOptions") return [{ _id: "class", className: "Pro" }];
     if (name === "series") return args.id === "missing" ? null : { ...series, _id: args.id };
     if (name === "classes") return [{ _id: "class" }];
     return [];
@@ -80,7 +83,7 @@ function setup(id = "s1") {
       },
       { provide: Router, useValue: { navigate } },
       { provide: SidebarStateService, useValue: { setExportMode: mock() } },
-      { provide: ConvexService, useValue: { api, query, mutation, createReactiveQuery } },
+      { provide: ConvexService, useValue: { api: editorApi, query, mutation, createReactiveQuery } },
       { provide: AuthService, useValue: { getUserId: () => currentUserId } },
       { provide: ToastService, useValue: { success: mock(), error: mock() } },
     ],
@@ -155,7 +158,9 @@ describe("SeriesPenaltiesPageComponent", () => {
   it("cancels and creates a rule only with a complete threshold", async () => {
     const { page, mutation, query } = await load();
     await page.openRule();
-    expect(query).toHaveBeenCalledWith("classes", { seriesId: "s1" });
+    expect(query).toHaveBeenCalledWith("classOptions", { seriesId: "s1" });
+    expect(query).not.toHaveBeenCalledWith("classes", { seriesId: "s1" });
+    expect(page.classes()).toEqual([{ _id: "class", className: "Pro" }]);
     page.close();
     expect(page.rule()).toBeNull();
     await page.openRule();
