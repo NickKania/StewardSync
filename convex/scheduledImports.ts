@@ -1,7 +1,8 @@
-import { internalMutation, internalAction, mutation, query, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalAction, type QueryCtx } from "./_generated/server";
+import { protectedQuery as query, protectedMutation } from "./lib/protected";
 import { v } from "convex/values";
 import { Id } from "./_generated/dataModel";
-import { api, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
 import { requireRole } from "./lib/auth";
 
 function getNextOccurrence(dayOfWeek: number, timeStr: string, fromDate: Date): Date {
@@ -68,6 +69,7 @@ async function getSeriesDateRange(ctx: QueryCtx, seriesId: Id<"series">): Promis
 export const getScheduleStatus = query({
   args: { seriesId: v.id("series") },
   handler: async (ctx, args) => {
+    await requireRole(ctx, ctx.actor.userId, ["event_manager"]);
     const series = await ctx.db.get(args.seriesId);
     if (!series) return null;
     
@@ -96,7 +98,7 @@ export const getScheduleStatus = query({
   },
 });
 
-export const scheduleImport = mutation({
+export const scheduleImport = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     seriesId: v.id("series"),
@@ -176,7 +178,7 @@ export const scheduleImport = mutation({
   },
 });
 
-export const cancelScheduledImport = mutation({
+export const cancelScheduledImport = protectedMutation("currentUserId")({
   args: { currentUserId: v.id("users"), seriesId: v.id("series") },
   handler: async (ctx, args) => {
     await requireRole(ctx, args.currentUserId, ["event_manager", "league_manager"]);
@@ -204,7 +206,7 @@ export const cancelScheduledImport = mutation({
   },
 });
 
-export const updateScheduleWithNewDates = mutation({
+export const updateScheduleWithNewDates = protectedMutation("currentUserId")({
   args: { currentUserId: v.id("users"), seriesId: v.id("series") },
   handler: async (ctx, args) => {
     await requireRole(ctx, args.currentUserId, ["event_manager", "league_manager"]);
@@ -256,7 +258,7 @@ export const runScheduledImport = internalAction({
     scheduleVersion: v.optional(v.number()),
   },
   handler: async (ctx, args): Promise<void> => {
-    const series = await ctx.runQuery(api.series.getById, { id: args.seriesId });
+    const series = await ctx.runQuery(internal.series.getForImport, { id: args.seriesId });
     
     if (!series || !series.isScheduledImportActive) {
       console.log(`Skipping import for series ${args.seriesId}: schedule inactive or series not found`);
@@ -303,7 +305,7 @@ export const runScheduledImport = internalAction({
     }
     
     if (series.scheduledImportTime && series.scheduledImportDays?.length) {
-      const events = await ctx.runQuery(api.events.getBySeriesId, { seriesId: args.seriesId });
+      const events = await ctx.runQuery(internal.events.getForImport, { seriesId: args.seriesId });
       let seriesEndDate: number | null = null;
       
       if (events && events.length > 0) {

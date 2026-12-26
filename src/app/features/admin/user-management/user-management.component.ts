@@ -1,6 +1,9 @@
 import { Component, inject, OnInit, OnDestroy, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import type { FunctionReturnType } from "convex/server";
+import type { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import { ConvexService } from '@core/services/convex.service';
 import { ToastService } from '@core/services/toast.service';
 import { AuthService } from '@core/services/auth.service';
@@ -10,6 +13,8 @@ import { BadgeComponent } from '@shared/components/badge/badge.component';
 import { LoadingComponent } from '@shared/components/loading/loading.component';
 import { ModalComponent } from '@shared/components/modal/modal.component';
 import { DateFormatPipe } from '@shared/pipes/date-format.pipe';
+
+type ManagedUser = FunctionReturnType<typeof api.users.list>[number];
 
 @Component({
   selector: 'app-user-management',
@@ -191,6 +196,23 @@ import { DateFormatPipe } from '@shared/pipes/date-format.pipe';
               [(ngModel)]="selectedOfficialName"
             />
           </div>
+          @if (canRevokeSessions()) {
+            <section class="border-t border-gray-200 pt-4 dark:border-gray-700">
+              <h3 class="font-medium text-gray-900 dark:text-gray-100">Account security</h3>
+              @if (confirmRevocation()) {
+                <p class="my-2 text-sm text-gray-600 dark:text-gray-300" role="alert">
+                  Sign {{ selectedUser.name }} out of StewardSync on every device?
+                  They can sign in again through Discord. Agent tokens remain active.
+                </p>
+                <div class="flex flex-wrap gap-2">
+                  <app-button variant="danger" size="sm" [loading]="revoking()" (onClick)="revokeSessions()">Confirm sign out</app-button>
+                  <app-button variant="secondary" size="sm" [disabled]="revoking()" (onClick)="confirmRevocation.set(false)">Keep signed in</app-button>
+                </div>
+              } @else {
+                <app-button variant="danger" size="sm" [disabled]="saving()" (onClick)="confirmRevocation.set(true)">Sign out all devices</app-button>
+              }
+            </section>
+          }
         </div>
       }
 
@@ -202,6 +224,7 @@ import { DateFormatPipe } from '@shared/pipes/date-format.pipe';
           <app-button
             variant="primary"
             [loading]="saving()"
+            [disabled]="revoking() || confirmRevocation()"
             (onClick)="saveChanges()"
           >
             Save Changes
@@ -216,14 +239,38 @@ export class UserManagementComponent implements OnInit, OnDestroy {
   private toast = inject(ToastService);
   private authService = inject(AuthService);
 
-  users = signal<any[]>([]);
-  roles = signal<any[]>([]);
+  users = signal<ManagedUser[]>([]);
+  roles = signal<FunctionReturnType<typeof api.users.listRoles>>([]);
   loading = signal(true);
   saving = signal(false);
+  readonly revoking = signal(false);
+  readonly confirmRevocation = signal(false);
+
+  canRevokeSessions(): boolean {
+    return this.authService.hasRole('league_manager') && !!this.selectedUser &&
+      this.selectedUser._id !== this.authService.getUserId();
+  }
+
+  async revokeSessions(): Promise<void> {
+    if (!this.selectedUser || !this.canRevokeSessions() || !this.confirmRevocation() || this.revoking() || this.saving()) return;
+    const user = this.selectedUser;
+    this.revoking.set(true);
+    try {
+      await this.convex.mutation(this.convex.api.users.revokeUserSessions, {
+        currentUserId: this.authService.requireUserId(), userId: user._id,
+      });
+      this.toast.success(`Signed ${user.name} out of all StewardSync sessions.`);
+      this.confirmRevocation.set(false);
+    } catch {
+      this.toast.error('Could not revoke sessions. Please try again.');
+    } finally {
+      this.revoking.set(false);
+    }
+  }
 
   showEditModal = false;
-  selectedUser: any = null;
-  selectedRoleId = '';
+  selectedUser: ManagedUser | null = null;
+  selectedRoleId: Id<'roles'> | '' = '';
   selectedOfficialName = '';
 
   private unsubscribes: (() => void)[] = [];
@@ -267,7 +314,8 @@ export class UserManagementComponent implements OnInit, OnDestroy {
     }
   }
 
-  openEditModal(user: any): void {
+  openEditModal(user: ManagedUser): void {
+    this.confirmRevocation.set(false);
     this.selectedUser = user;
     this.selectedRoleId = user.roleId;
     this.selectedOfficialName = user.officialName ?? '';
@@ -282,7 +330,7 @@ export class UserManagementComponent implements OnInit, OnDestroy {
   }
 
   async saveChanges(): Promise<void> {
-    if (!this.selectedUser || !this.selectedRoleId) return;
+    if (!this.selectedUser || !this.selectedRoleId || this.revoking()) return;
 
     const currentUserId = this.authService.getUserId();
     if (!currentUserId) {
@@ -309,7 +357,7 @@ export class UserManagementComponent implements OnInit, OnDestroy {
           this.convex.api.users.updateRole,
           {
             userId: this.selectedUser._id,
-            roleId: this.selectedRoleId as any,
+            roleId: this.selectedRoleId,
             currentUserId: currentUserId
           }
         );
@@ -328,8 +376,8 @@ export class UserManagementComponent implements OnInit, OnDestroy {
 
       this.toast.success('User updated successfully');
       this.closeEditModal();
-    } catch (error: any) {
-      const errorMessage = this.extractUserFacingError(error.message);
+    } catch (error) {
+      const errorMessage = this.extractUserFacingError(error instanceof Error ? error.message : "");
       this.toast.error(errorMessage || 'Failed to update user');
     } finally {
       this.saving.set(false);

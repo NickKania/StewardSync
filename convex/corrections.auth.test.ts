@@ -46,12 +46,12 @@ function fixture() {
     },
   } as unknown as MutationCtx;
   const runQuery = spyOn({
-    query: async (ref: FunctionReference<"query">, args: { discordId?: string; token?: string }) => {
+    query: async (ref: FunctionReference<"query">, args: { sessionToken?: string; token?: string }) => {
       if (getFunctionName(ref) === "testMode:resolveTestSession") {
         return resolveTestSession._handler(ctx, { token: args.token! });
       }
-      if (args.discordId === "111") return documents.get("manager");
-      if (args.discordId === "222") return documents.get("attacker");
+      if (args.sessionToken === managerSession) return "manager";
+      if (args.sessionToken === driverSession) return "attacker";
       return null;
     },
   }, "query");
@@ -73,16 +73,22 @@ function fixture() {
 
 const fetchMock = () => spyOn(globalThis, "fetch");
 const originalTestMode = process.env["STEWARDSYNC_TEST_MODE"];
+const originalConvexCloudUrl = process.env["CONVEX_CLOUD_URL"];
 afterEach(() => {
   fetchMock().mockRestore();
   if (originalTestMode === undefined) delete process.env["STEWARDSYNC_TEST_MODE"];
   else process.env["STEWARDSYNC_TEST_MODE"] = originalTestMode;
+  if (originalConvexCloudUrl === undefined) delete process.env["CONVEX_CLOUD_URL"];
+  else process.env["CONVEX_CLOUD_URL"] = originalConvexCloudUrl;
 });
 
+const managerSession = "ss_sess_" + "ab".repeat(32);
+const driverSession = "ss_sess_" + "cd".repeat(32);
 const testSessionToken = "test-mode-session:00000000-0000-4000-8000-00000000000100000000-0000-4000-8000-000000000002";
 
 function testFixture() {
   process.env["STEWARDSYNC_TEST_MODE"] = "true";
+  process.env["CONVEX_CLOUD_URL"] = "http://127.0.0.1:3210";
   const state = fixture();
   state.owned.set("users:manager", { scenarioId: "__users__" });
   state.owned.set("series:series", { scenarioId: "demo" });
@@ -102,86 +108,48 @@ it("exposes credential-verifying actions while keeping correction writes interna
 
 for (const kind of ["review", "report"] as const) {
   describe(`${kind} correction authentication`, () => {
-    const submit = (state: ReturnType<typeof fixture>, discordAccessToken: string, suppliedUserId?: string) => {
+    const submit = (state: ReturnType<typeof fixture>, sessionToken: string, suppliedUserId?: string) => {
       // Extra IDs model an attempted caller override; the public validators also reject these fields.
       const extra = suppliedUserId ? { currentUserId: suppliedUserId } : {};
       return kind === "review"
-        ? correct._handler(state.actionCtx, { ...reviewArgs, discordAccessToken, ...extra })
-        : updateFinalizedDetails._handler(state.actionCtx, { ...reportArgs, discordAccessToken, ...extra });
+        ? correct._handler(state.actionCtx, { ...reviewArgs, sessionToken, ...extra })
+        : updateFinalizedDetails._handler(state.actionCtx, { ...reportArgs, sessionToken, ...extra });
     };
 
-    it("rejects a manager ID without a Discord credential before any lookup or write", async () => {
+    it("rejects missing credentials and raw OAuth tokens without contacting Discord", async () => {
       const state = fixture();
       const fetch = fetchMock();
-      await expect(submit(state, "", "manager")).rejects.toThrow("Sign in with Discord again");
+      for (const credential of ["", "discord-bearer"]) {
+        await expect(submit(state, credential, "manager")).rejects.toThrow("verified StewardSync session");
+      }
       expect(fetch).not.toHaveBeenCalled();
       expect(state.runQuery).not.toHaveBeenCalled();
       expect(state.writes).toHaveLength(0);
     });
 
-    it("rejects expired or revoked tokens even when a manager ID is supplied", async () => {
+    it("rejects expired or revoked sessions even when a manager ID is supplied", async () => {
       const state = fixture();
-      fetchMock().mockResolvedValue(new Response(null, { status: 401 }));
-      await expect(submit(state, "revoked-token", "manager")).rejects.toThrow("Sign in with Discord again");
-      expect(state.runQuery).not.toHaveBeenCalled();
+      await expect(submit(state, "ss_sess_" + "01".repeat(32), "manager")).rejects.toThrow("session has expired");
       expect(state.audit).toHaveLength(0);
       expect(state.writes).toHaveLength(0);
     });
 
-    it("checks the verified Discord user's role rather than a spoofed manager ID", async () => {
+    it("checks the session owner's role when given a different actor ID", async () => {
       const state = fixture();
-      fetchMock().mockResolvedValue(Response.json({ id: "222" }));
-      await expect(submit(state, "attacker-token", "manager")).rejects.toThrow("Unauthorized");
+      await expect(submit(state, driverSession, "manager")).rejects.toThrow("Unauthorized");
       expect(state.audit).toHaveLength(0);
       expect(state.writes).toHaveLength(0);
     });
 
     it("audits the verified manager and ignores a supplied actor override", async () => {
       const state = fixture();
-      const fetch = fetchMock().mockResolvedValue(Response.json({ id: "111" }));
-      await submit(state, "manager-token", "attacker");
-      expect(fetch).toHaveBeenCalledWith("https://discord.com/api/users/@me", {
-        headers: { Authorization: "Bearer manager-token" },
-        signal: expect.any(AbortSignal),
-      });
+      const fetch = fetchMock();
+      await submit(state, managerSession, "attacker");
+      expect(fetch).not.toHaveBeenCalled();
       expect(state.audit.length).toBeGreaterThan(0);
       expect(state.audit.every(change => change.changedByUserId === "manager")).toBe(true);
       expect(state.documents.get("report")?.finalDecision).toBe("Original ruling");
       expect(state.writes).toEqual([kind]);
-    });
-
-    it("fails closed when Discord is unavailable", async () => {
-      const state = fixture();
-      fetchMock().mockRejectedValue(new Error("Connection failed"));
-      await expect(submit(state, "token")).rejects.toThrow("Unable to verify Discord sign-in");
-      expect(state.writes).toHaveLength(0);
-    });
-
-    it("aborts stalled Discord requests after ten seconds without writing", async () => {
-      const state = fixture();
-      const timer = spyOn(globalThis, "setTimeout");
-      try {
-        fetchMock().mockImplementation((_url, init) => new Promise((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => reject(new Error("Request aborted")));
-        }));
-        const pending = submit(state, "token");
-        const [abort, delay] = timer.mock.calls[0];
-        expect(delay).toBe(10_000);
-        if (typeof abort === "function") abort();
-        await expect(pending).rejects.toThrow("Unable to verify Discord sign-in");
-        expect(state.writes).toHaveLength(0);
-      } finally {
-        timer.mockRestore();
-      }
-    });
-
-    it("fails closed on rate limits, malformed identities, and unregistered users", async () => {
-      for (const response of [new Response(null, { status: 429 }), new Response("not-json"), Response.json({ id: "" }), Response.json({ id: "333" })]) {
-        const state = fixture();
-        fetchMock().mockResolvedValue(response);
-        await expect(submit(state, "token")).rejects.toThrow();
-        expect(state.writes).toHaveLength(0);
-      }
     });
 
     it("accepts a valid fixture session on an owned target without a Discord call", async () => {
@@ -258,7 +226,7 @@ it("requires fixture ownership for both reviews when correcting a directly owned
   state.owned.set("reviews:review", { scenarioId: "demo" });
   state.documents.get("review")!.linkedReviewId = "joint";
   state.documents.set("joint", { _id: "joint", reportId: "report", linkedReviewId: "review" });
-  const perform = () => correct._handler(state.actionCtx, { ...reviewArgs, discordAccessToken: testSessionToken });
+  const perform = () => correct._handler(state.actionCtx, { ...reviewArgs, sessionToken: testSessionToken });
   await expect(perform()).rejects.toThrow("only correct fixture reviews");
   expect(state.writes).toHaveLength(0);
   state.owned.set("reviews:joint", { scenarioId: "demo" });
