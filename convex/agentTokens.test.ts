@@ -3,9 +3,8 @@ import { getFunctionName } from "convex/server";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
 import {
   authenticateToken, create, getAccessPolicy, getMyAccess, insertToken, list, markRevoked,
-  revoke, saveAccessPolicy, touchLastUsed, updateAccessPolicy,
+  revoke, revokeAll, revokeAllTokens, saveAccessPolicy, touchLastUsed, updateAccessPolicy,
 } from "./agentTokens";
-import { resolveUserSession } from "./auth";
 import { hasScopeAndRole, hashAgentToken, isValidAgentTokenFormat, type AgentRole } from "./lib/agentTokens";
 import { generateSessionToken, hashToken } from "./lib/userSessions";
 
@@ -38,11 +37,11 @@ function fixture() {
   };
   const ctx = { db } as unknown as MutationCtx;
   const action = {
-    runQuery: (_ref: unknown, args: { sessionToken: string }) => resolveUserSession._handler(ctx, args),
     runMutation: (ref: Parameters<typeof getFunctionName>[0], args: never) => {
       switch (getFunctionName(ref)) {
         case "agentTokens:insertToken": return insertToken._handler(ctx, args);
         case "agentTokens:markRevoked": return markRevoked._handler(ctx, args);
+        case "agentTokens:revokeAllTokens": return revokeAllTokens._handler(ctx, args);
         case "agentTokens:saveAccessPolicy": return saveAccessPolicy._handler(ctx, args);
         default: throw new Error("Unexpected mutation");
       }
@@ -54,7 +53,7 @@ function fixture() {
     const userId = await db.insert("users", { name: role, roleId });
     const sessionToken = generateSessionToken();
     const sessionId = await db.insert("userSessions", {
-      userId, token: await hashToken(sessionToken), expiresAt: Date.now() + 60_000,
+      userId, token: await hashToken(sessionToken), createdAt: Date.now(), expiresAt: Date.now() + 60_000,
     });
     return {
       roleId, userId, sessionId,
@@ -63,7 +62,8 @@ function fixture() {
       list: (includeAllForAdmin = false) => list._handler(ctx, { sessionToken, includeAllForAdmin }),
       revoke: (tokenId: Parameters<typeof revoke._handler>[1]["tokenId"]) =>
         revoke._handler(action, { sessionToken, tokenId }),
-      access: () => getMyAccess._handler(ctx, { userId: userId as never }),
+      revokeAll: () => revokeAll._handler(action, { sessionToken }),
+      access: () => getMyAccess._handler(ctx, { sessionToken }),
       policy: () => getAccessPolicy._handler(ctx, { sessionToken }),
       setPolicy: (allowedRoles: AgentRole[], allowedUserIds: string[] = []) =>
         updateAccessPolicy._handler(action, { sessionToken, allowedRoles, allowedUserIds: allowedUserIds as never }),
@@ -220,7 +220,8 @@ it("lists newest first without hashes and limits global access to opted-in leagu
   const owner = await login("event_manager");
   const admin = await login("league_manager");
   const first = await owner.mint();
-  rows.get(first.tokenId)!.createdAt = 1;
+  // Keep the token within the compatibility lifetime while making it older for sorting.
+  rows.get(first.tokenId)!.createdAt = Date.now() - 1_000;
   const second = await admin.mint();
   expect(await owner.list(true)).toHaveLength(1);
   expect(await admin.list()).toHaveLength(1);
@@ -260,4 +261,39 @@ it("updates usage on first use and at the 60-second boundary", async () => {
   expect(rows.get(tokenId)?.lastUsedAt).toBe(1000);
   await touch(61_000);
   expect(rows.get(tokenId)?.lastUsedAt).toBe(61_000);
+});
+
+it("bounds legacy tokens without expiresAt from their creation time", async () => {
+  const { ctx, rows, login } = fixture();
+  const owner = await login("head_steward");
+  const created = await owner.mint();
+  const row = rows.get(created.tokenId)!;
+  delete row.expiresAt;
+  expect(await authenticateToken._handler(ctx, { tokenHash: await hashAgentToken(created.token), now: Number(row.createdAt) + 365 * 86_400_000 - 1 })).not.toBeNull();
+  expect(await authenticateToken._handler(ctx, { tokenHash: await hashAgentToken(created.token), now: Number(row.createdAt) + 365 * 86_400_000 })).toBeNull();
+});
+
+it("supports emergency revocation of every token owned by the signed-in account", async () => {
+  const { ctx, rows, login } = fixture();
+  const owner = await login("head_steward");
+  const first = await owner.mint();
+  const second = await owner.mint();
+  const result = await owner.revokeAll();
+  expect(result.count).toBe(2);
+  expect(rows.get(first.tokenId)?.revokedByUserId).toBe(owner.userId);
+  expect(rows.get(second.tokenId)?.revokedByUserId).toBe(owner.userId);
+  expect(await authenticateToken._handler(ctx, { tokenHash: await hashAgentToken(first.token) })).toBeNull();
+});
+
+
+it("checks session revocation in the same transaction as each agent credential change", async () => {
+  const { rows, login } = fixture();
+  const admin = await login("league_manager");
+  const { tokenId } = await admin.mint();
+  rows.delete(admin.sessionId);
+  await expect(admin.mint()).rejects.toThrow("session has expired");
+  await expect(admin.setPolicy(["driver"])).rejects.toThrow("session has expired");
+  await expect(admin.revoke(tokenId)).rejects.toThrow("session has expired");
+  await expect(admin.revokeAll()).rejects.toThrow("session has expired");
+  expect(rows.get(tokenId)?.revokedAt).toBeUndefined();
 });

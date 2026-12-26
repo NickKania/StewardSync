@@ -1,40 +1,49 @@
-import { Injectable, signal, computed, inject } from "@angular/core";
+import { Injectable, signal, computed, inject, type OnDestroy } from "@angular/core";
 import { Router } from "@angular/router";
+import { requestSession, type BrowserSession } from "./browser-session";
+import { IS_LOCAL_TEST_MODE } from "@core/test-mode/test-mode.entry";
 import { ConvexService } from "./convex.service";
+import { ToastService } from "./toast.service";
 import { User, RoleName } from "@core/models";
 import { Id } from "@convex/_generated/dataModel";
 import { environment } from "../../../environments/environment";
 import { appRuntimeConfig } from '@core/config/runtime-config';
-import {
-  getDiscordSessionKey,
-  migrateLegacyDiscordSession,
-  normalizeDeploymentScope,
-  readDiscordAccessToken,
-  storeDiscordSession,
-  readUserSession,
-  storeUserSession,
-} from '@core/utils/discord-session';
-
-const STORAGE_KEY = "steward_sync_user";
+import { getDiscordSessionKey, normalizeDeploymentScope, readDiscordAccessToken, storeDiscordSession } from '@core/utils/discord-session';
 const DISCORD_STATE_KEY = "steward_sync_discord_state";
 const DISCORD_VERIFIER_KEY = "steward_sync_discord_verifier";
 const DISCORD_AUTH_SUCCESS = "discord-auth-success";
 const DISCORD_AUTH_ERROR = "discord-auth-error";
-const DISCORD_AUTH_RESULT_KEY = "steward_sync_discord_auth_result";
-const AUTH_DEBUG = !environment.production;
+const SIGN_OUT_EVENT_KEY = "steward_sync_sign_out";
+const LEGACY_STORAGE_PREFIXES = [
+  "steward_sync_user",
+  "steward_sync_discord_session",
+  "steward_sync_discord_auth_result",
+  DISCORD_STATE_KEY,
+  DISCORD_VERIFIER_KEY,
+];
 
+const PENDING_LOGOUT = "steward_sync_pending_logout";
+const REFRESH_EARLY_MS = 3 * 60_000;
+
+/** Only loopback test fixtures use a stored identity. */
 export function getUserStorageKey(convexUrl: string | undefined = appRuntimeConfig.convexUrl): string {
   const scope = normalizeDeploymentScope(convexUrl);
-  return scope ? `${STORAGE_KEY}:${scope}` : STORAGE_KEY;
+  return scope ? `steward_sync_user:${scope}` : "steward_sync_user";
 }
 
 interface SessionSnapshot {
   user: User | null;
   userId: Id<"users"> | null;
-  userStorageKey: string;
-  discordSessionKey: string;
-  storedUserId: string | null;
-  discordSession: string | null;
+  sessionToken: string | null;
+  expiresAt: number | null;
+}
+
+export interface SessionInfo {
+  _id: Id<"userSessions">;
+  createdAt: number;
+  lastUsedAt: number;
+  expiresAt: number;
+  current: boolean;
 }
 
 interface DiscordTokenResponse {
@@ -47,9 +56,10 @@ interface DiscordTokenResponse {
 @Injectable({
   providedIn: "root",
 })
-export class AuthService {
+export class AuthService implements OnDestroy {
   private convex = inject(ConvexService);
   private router = inject(Router);
+  private readonly toast = inject(ToastService);
 
   private initialization?: Promise<void>;
 
@@ -68,10 +78,58 @@ export class AuthService {
     () => this._user()?.role?.name as RoleName | undefined,
   );
 
-  private logAuth(step: string, details?: Record<string, unknown>): void {
-    if (!AUTH_DEBUG) return;
-    console.log("[DiscordAuth]", step, details ?? {});
+  private activeSession: { token: string; expiresAt: number; deviceId?: string } | null = null;
+  private refreshing = false;
+  private lastInteraction = Date.now();
+  private readonly resume = () => {
+    this.lastInteraction = Date.now();
+    const session = this.activeSession;
+    if (session?.deviceId && session.expiresAt - Date.now() <= REFRESH_EARLY_MS) {
+      void this.renew(session.deviceId);
+    }
+  };
+  private sessionWarningTimer: ReturnType<typeof setTimeout> | undefined;
+  private sessionExpiryTimer: ReturnType<typeof setTimeout> | undefined;
+  private sessionSubscription?: { unsubscribe: () => void };
+
+  constructor() {
+    if (typeof window !== "undefined") {
+      window.addEventListener("storage", this.handleStorageEvent);
+      window.addEventListener("focus", this.resume);
+      window.addEventListener("pointerdown", this.resume);
+      window.addEventListener("keydown", this.resume);
+      window.addEventListener("online", this.resume);
+    }
   }
+
+  ngOnDestroy(): void {
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", this.handleStorageEvent);
+      window.removeEventListener("focus", this.resume);
+      window.removeEventListener("pointerdown", this.resume);
+      window.removeEventListener("keydown", this.resume);
+      window.removeEventListener("online", this.resume);
+    }
+    if (this.sessionExpiryTimer) clearTimeout(this.sessionExpiryTimer);
+    if (this.sessionWarningTimer) clearTimeout(this.sessionWarningTimer);
+    this.sessionSubscription?.unsubscribe();
+  }
+
+  private readonly handleStorageEvent = (event: StorageEvent): void => {
+    if (event.key !== SIGN_OUT_EVENT_KEY || !event.newValue || !this._userId()) return;
+    let userId: string | undefined;
+    try {
+      const payload: unknown = JSON.parse(event.newValue);
+      if (payload && typeof payload === "object" && "userId" in payload && typeof payload.userId === "string") {
+        userId = payload.userId;
+      }
+    } catch {
+      return;
+    }
+    if (userId === this._userId()) {
+      this.clearSession({ broadcast: false, revoke: false });
+    }
+  };
 
   private async withTimeout<T>(
     promise: Promise<T>,
@@ -111,126 +169,180 @@ export class AuthService {
     return this.initialization;
   }
 
-  private userStorageKey(): string {
-    return getUserStorageKey(appRuntimeConfig.convexUrl);
+  private logoutPending(): boolean {
+    try { return !!localStorage.getItem(PENDING_LOGOUT); }
+    catch { return false; }
   }
 
-  private discordSessionKey(): string {
-    return getDiscordSessionKey(appRuntimeConfig.convexUrl);
+  private setLogoutPending(value: boolean): void {
+    try {
+      if (value) localStorage.setItem(PENDING_LOGOUT, "true");
+      else localStorage.removeItem(PENDING_LOGOUT);
+    } catch {
+      // Cookie revocation must still run if the browser blocks local storage.
+    }
   }
 
   private async restoreSession(): Promise<void> {
-    const scopedKey = this.userStorageKey();
-    const sessionKey = this.discordSessionKey();
-    const testId = sessionStorage.getItem(scopedKey);
-    const selectedUserId = () => sessionStorage.getItem(scopedKey) ?? localStorage.getItem(scopedKey) ?? (
-      scopedKey !== STORAGE_KEY && !localStorage.getItem(`${scopedKey}:signed-out`)
-        ? localStorage.getItem(STORAGE_KEY)
-        : null
-    );
-    const epoch = this._authEpoch;
-    const storedUserId = selectedUserId();
-    if (!storedUserId) {
-      sessionStorage.removeItem(sessionKey);
-      localStorage.removeItem(sessionKey);
+    const restoreEpoch = this._authEpoch;
+    const fixture = await this.restoreLocalFixtureSession(restoreEpoch);
+    if (fixture || restoreEpoch !== this._authEpoch) return;
+    this.clearLegacyBrowserCredentials();
+    if (IS_LOCAL_TEST_MODE || typeof window === "undefined" || !window.location ||
+        window.location.pathname === "/auth/callback") return;
+    if (this.logoutPending()) {
+      await requestSession("logout");
+      this.setLogoutPending(false);
       return;
     }
+    const session = await requestSession("refresh");
+    if (session && restoreEpoch === this._authEpoch) await this.acceptSession(session, restoreEpoch);
+  }
 
-    const raw = testId ? null : localStorage.getItem(sessionKey);
-    const sameIdentity = () => epoch === this._authEpoch && selectedUserId() === storedUserId;
-    const credentialChanged = () => !testId && localStorage.getItem(sessionKey) !== raw;
-    const sessionToken = readUserSession(raw, storedUserId);
-    const user = raw === null
-      ? await this.convex.query(this.convex.api.auth.getCurrentUser, { userId: storedUserId as Id<"users"> })
-      : sessionToken && await this.convex.query(this.convex.api.auth.getSessionUser, { sessionToken });
-    if (!sameIdentity()) return;
-    // Another tab may have completed migration while this lookup was in flight.
-    if (credentialChanged()) return this.restoreSession();
-    if (!user || user._id !== storedUserId) {
-      sessionStorage.removeItem(sessionKey);
-      if (testId) sessionStorage.removeItem(scopedKey);
-      else if (localStorage.getItem(scopedKey) || raw !== null) {
-        localStorage.removeItem(sessionKey);
-        localStorage.removeItem(scopedKey);
-        localStorage.setItem(`${scopedKey}:signed-out`, "true");
-      }
-      return;
-    }
-
-    if (!testId) {
-      if (!localStorage.getItem(scopedKey)) {
-        localStorage.setItem(scopedKey, storedUserId);
-        if (localStorage.getItem(STORAGE_KEY) === storedUserId) localStorage.removeItem(STORAGE_KEY);
-      }
-      migrateLegacyDiscordSession(sessionStorage, storedUserId, sessionKey);
-      const legacy = readDiscordAccessToken(sessionStorage, storedUserId, Date.now(), sessionKey);
-      if (legacy?.startsWith("test-mode-session:") && !sessionToken) {
-        // Older test-mode clients stored the fixture ID in shared storage.
-        sessionStorage.setItem(scopedKey, storedUserId);
-        localStorage.removeItem(scopedKey);
-      } else {
-        sessionStorage.removeItem(sessionKey);
-        if (legacy && !sessionToken) {
-          // Never copy an OAuth bearer into shared storage, even during migration.
-          const session = await this.createSession(legacy).catch(() => null);
-          if (session && (!sameIdentity() || credentialChanged() || session.userId !== storedUserId)) {
-            this.revoke(session.sessionToken);
-          }
-          if (!sameIdentity()) return;
-          if (credentialChanged()) return this.restoreSession();
-          if (session?.userId === storedUserId) storeUserSession(localStorage, sessionKey, session);
-        }
-      }
+  private async acceptSession(session: BrowserSession, epoch: number): Promise<void> {
+    const user = await this.convex.query(this.convex.api.auth.getSessionUser, { sessionToken: session.sessionToken });
+    if (epoch !== this._authEpoch || !user || user._id !== session.userId) {
+      throw new Error("Unable to restore Discord sign-in");
     }
     this._authEpoch += 1;
-    this._user.set(user as User);
-    this._userId.set(user._id);
+    this.setActiveSession(user as User, session.sessionToken, session.expiresAt, session);
   }
 
-  private async createSession(discordAccessToken: string) {
-    return this.withTimeout(
-      this.convex.action(this.convex.api.auth.createDiscordSession, { discordAccessToken }),
-      15000,
-      "Timed out verifying Discord sign-in. Please try again.",
+  private async renew(deviceId: string): Promise<void> {
+    if (this.refreshing || this.activeSession?.deviceId !== deviceId) return;
+    if (this.logoutPending()) {
+      this.clearSession({ broadcast: false, revoke: false });
+      return;
+    }
+    this.refreshing = true;
+    const epoch = this._authEpoch;
+    try {
+      const session = await requestSession("refresh", undefined, Date.now() - this.lastInteraction >= 15 * 60_000);
+      if (epoch !== this._authEpoch) return;
+      if (!session || session.sessionId !== deviceId || session.userId !== this._userId()) {
+        this.clearSession({ broadcast: false, revoke: false });
+        return;
+      }
+      this.setActiveSession(this._user()!, session.sessionToken, session.expiresAt, session, true);
+    } catch {
+      // Keep drafts mounted through a temporary network outage. The backend
+      // rejects expired access tokens even when the browser is offline.
+      if (epoch === this._authEpoch) {
+        if (this.sessionExpiryTimer) clearTimeout(this.sessionExpiryTimer);
+        this.sessionExpiryTimer = setTimeout(() => void this.renew(deviceId), 30_000);
+      }
+    } finally {
+      this.refreshing = false;
+    }
+  }
+
+  private async restoreLocalFixtureSession(restoreEpoch: number): Promise<boolean> {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(appRuntimeConfig.convexUrl);
+    } catch {
+      return false;
+    }
+    if (parsedUrl.protocol !== "http:" ||
+        !["localhost", "127.0.0.1", "[::1]"].includes(parsedUrl.hostname)) return false;
+
+    const userKey = getUserStorageKey(appRuntimeConfig.convexUrl);
+    const sessionKey = getDiscordSessionKey(appRuntimeConfig.convexUrl);
+    const userId = sessionStorage.getItem(userKey);
+    const raw = sessionStorage.getItem(sessionKey);
+    const token = readDiscordAccessToken(sessionStorage, userId, Date.now(), sessionKey);
+    if (!userId || !raw || !token || !token.startsWith("test-mode-session:")) return false;
+    let expiresAt: number;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || !("expiresAt" in parsed) ||
+          typeof parsed.expiresAt !== "number" || !Number.isFinite(parsed.expiresAt)) return false;
+      expiresAt = parsed.expiresAt;
+    } catch {
+      return false;
+    }
+    const user = await this.convex.query(this.convex.api.auth.getSessionUser, { sessionToken: token }).catch(() => null);
+    if (restoreEpoch !== this._authEpoch) return false;
+    if (!user || user._id !== userId || expiresAt <= Date.now()) return false;
+    this.clearLegacyBrowserCredentials();
+    sessionStorage.setItem(userKey, userId);
+    sessionStorage.setItem(sessionKey, raw);
+    this._authEpoch += 1;
+    this.setActiveSession(user as User, token, expiresAt);
+    return true;
+  }
+
+  private setActiveSession(user: User, sessionToken: string, expiresAt: number, device?: BrowserSession, renewing = false): void {
+    this.sessionSubscription?.unsubscribe();
+    this.sessionSubscription = undefined;
+    if (this.sessionExpiryTimer) clearTimeout(this.sessionExpiryTimer);
+    if (this.sessionWarningTimer) clearTimeout(this.sessionWarningTimer);
+    this.activeSession = { token: sessionToken, expiresAt, deviceId: device?.sessionId };
+    this._user.set(user);
+    this._userId.set(user._id);
+    if (renewing) this.convex.refreshSessionToken(sessionToken);
+    else this.convex.setSessionToken(sessionToken);
+    const refresh = device && device.deviceExpiresAt - expiresAt > 1000;
+    if (device && !refresh) {
+      this.sessionWarningTimer = setTimeout(() => {
+        this.toast.warning("Your sign-in expires soon. Save your work before signing in again.", 20_000);
+      }, Math.max(0, expiresAt - Date.now() - 120_000));
+    }
+    this.sessionExpiryTimer = setTimeout(() => {
+      if (this.activeSession?.token !== sessionToken) return;
+      if (device && refresh) void this.renew(device.sessionId);
+      else this.clearSession({ broadcast: false, revoke: false });
+    }, Math.max(1000, expiresAt - Date.now() - (refresh ? REFRESH_EARLY_MS : 0)));
+    this.sessionSubscription = this.convex.createReactiveQuery(
+      this.convex.api.auth.getSessionUser,
+      {},
+      (current) => {
+        if (current === null && this.activeSession?.token === sessionToken) {
+          if (device && refresh && Date.now() >= expiresAt) void this.renew(device.sessionId);
+          else this.clearSession({ broadcast: false, revoke: false });
+        }
+      },
     );
   }
 
-  private revoke(sessionToken: string): void {
-    void this.convex.mutation(this.convex.api.auth.revokeSession, { sessionToken }).catch(() => {
-      console.warn("Could not revoke StewardSync session");
-    });
+  private clearLegacyBrowserCredentials(): void {
+    try {
+      for (const storage of [localStorage, sessionStorage]) {
+        for (let index = storage.length - 1; index >= 0; index -= 1) {
+          const key = storage.key(index);
+          if (key && LEGACY_STORAGE_PREFIXES.some(prefix => key === prefix || key.startsWith(`${prefix}:`))) {
+            storage.removeItem(key);
+          }
+        }
+      }
+    } catch {
+      // Storage can be unavailable in privacy-restricted browser contexts.
+    }
+  }
+
+  private async revoke(sessionToken: string): Promise<void> {
+    if (!sessionToken.startsWith("ss_sess_")) return;
+    await this.convex.mutation(this.convex.api.auth.revokeSession, { sessionToken });
   }
 
   async loginWithDiscord(): Promise<void> {
     const clientId = environment.discordClientId || appRuntimeConfig.discordClientId;
-    this.logAuth("loginWithDiscord:start", {
-      hasClientId: Boolean(clientId),
-      origin: window.location.origin,
-    });
-
     if (!clientId) {
       throw new Error("Discord client ID not configured");
     }
 
+    const loginEpoch = ++this._authEpoch;
     const redirectUri = `${window.location.origin}/auth/callback`;
     const state = this.generateRandomString(32);
     const codeVerifier = this.generateRandomString(64);
     const codeChallenge = await this.generateCodeChallenge(codeVerifier);
-
-    sessionStorage.setItem(DISCORD_STATE_KEY, state);
-    sessionStorage.setItem(DISCORD_VERIFIER_KEY, codeVerifier);
-    this.logAuth("pkce:generated", {
-      redirectUri,
-      statePrefix: state.slice(0, 8),
-      verifierLength: codeVerifier.length,
-    });
 
     const authUrl = new URL("https://discord.com/api/oauth2/authorize");
     authUrl.search = new URLSearchParams({
       client_id: clientId,
       response_type: "code",
       redirect_uri: redirectUri,
-      scope: "identify email",
+      scope: "identify",
       state,
       code_challenge: codeChallenge,
       code_challenge_method: "S256",
@@ -245,18 +357,16 @@ export class AuthService {
     if (!popup) {
       throw new Error("Failed to open Discord login window");
     }
-    this.logAuth("popup:opened");
 
     const { code, state: returnedState } = await new Promise<{
       code: string;
       state: string;
     }>((resolve, reject) => {
-      const timeout = setInterval(() => {
-        if (popup.closed) {
-          cleanup();
-          reject(new Error("Discord login window closed"));
-        }
-      }, 500);
+      const timeout = setTimeout(() => {
+        cleanup();
+        popup.close();
+        reject(new Error("Discord login timed out. Please try again."));
+      }, 5 * 60_000);
 
       const popupPoll = setInterval(() => {
         try {
@@ -266,10 +376,11 @@ export class AuthService {
             return;
           }
 
-          const popupUrl = popup.location.href;
-          if (!popupUrl.startsWith(redirectUri)) return;
+          const callbackUrl = new URL(popup.location.href);
+          const expectedUrl = new URL(redirectUri);
+          if (callbackUrl.origin !== expectedUrl.origin ||
+              callbackUrl.pathname !== expectedUrl.pathname) return;
 
-          const callbackUrl = new URL(popupUrl);
           const code = callbackUrl.searchParams.get("code");
           const state = callbackUrl.searchParams.get("state");
           const error = callbackUrl.searchParams.get("error");
@@ -281,7 +392,6 @@ export class AuthService {
           popup.close();
 
           if (error) {
-            this.logAuth("popup:poll:error", { error, errorDescription });
             reject(new Error(errorDescription || error));
             return;
           }
@@ -291,9 +401,6 @@ export class AuthService {
             return;
           }
 
-          this.logAuth("popup:poll:success", {
-            statePrefix: (state ?? "").slice(0, 8),
-          });
           resolve({ code, state: state ?? "" });
         } catch {
           // Cross-origin while on Discord domain; ignore until redirected back.
@@ -302,164 +409,97 @@ export class AuthService {
 
       const cleanup = () => {
         window.removeEventListener("message", handleMessage);
-        window.removeEventListener("storage", handleStorage);
-        clearInterval(timeout);
+        clearTimeout(timeout);
         clearInterval(popupPoll);
       };
 
       const handleMessage = (event: MessageEvent) => {
         if (event.origin !== window.location.origin) return;
+        if (event.source !== popup) return;
         const data = event.data || {};
 
         if (data.type === DISCORD_AUTH_SUCCESS && data.code) {
-          this.logAuth("popup:message:success", {
-            statePrefix: String(data.state ?? "").slice(0, 8),
-          });
           cleanup();
           resolve({ code: data.code, state: data.state });
         }
 
         if (data.type === DISCORD_AUTH_ERROR) {
-          this.logAuth("popup:message:error", { error: data.error });
           cleanup();
           reject(new Error(data.error || "Discord authentication failed"));
         }
       };
 
-      const handleStorage = (event: StorageEvent) => {
-        if (event.key !== DISCORD_AUTH_RESULT_KEY || !event.newValue) return;
-
-        try {
-          const data = JSON.parse(event.newValue);
-          localStorage.removeItem(DISCORD_AUTH_RESULT_KEY);
-
-          if (data.type === DISCORD_AUTH_SUCCESS && data.code) {
-            this.logAuth("popup:storage:success", {
-              statePrefix: String(data.state ?? "").slice(0, 8),
-            });
-            cleanup();
-            resolve({ code: data.code, state: data.state });
-            return;
-          }
-
-          if (data.type === DISCORD_AUTH_ERROR) {
-            this.logAuth("popup:storage:error", { error: data.error });
-            cleanup();
-            reject(new Error(data.error || "Discord authentication failed"));
-          }
-        } catch {
-          cleanup();
-          reject(new Error("Invalid Discord authentication response"));
-        }
-      };
-
       window.addEventListener("message", handleMessage);
-      window.addEventListener("storage", handleStorage);
     });
 
-    const storedState = sessionStorage.getItem(DISCORD_STATE_KEY);
-    const storedVerifier = sessionStorage.getItem(DISCORD_VERIFIER_KEY);
-    sessionStorage.removeItem(DISCORD_STATE_KEY);
-    sessionStorage.removeItem(DISCORD_VERIFIER_KEY);
-    this.logAuth("callback:received", {
-      hasStoredState: Boolean(storedState),
-      hasStoredVerifier: Boolean(storedVerifier),
-      returnedStatePrefix: returnedState.slice(0, 8),
-      storedStatePrefix: (storedState ?? "").slice(0, 8),
-    });
-
-    if (!storedState || storedState !== returnedState) {
+    if (state !== returnedState || loginEpoch !== this._authEpoch) {
       throw new Error("Discord login state mismatch");
     }
 
-    if (!storedVerifier) {
-      throw new Error("Missing Discord code verifier");
+    // PKCE state and verifier live only in this invocation, including on cancellation.
+    const tokenData = await this.exchangeDiscordCodeForToken(code, codeVerifier, redirectUri, clientId);
+    if (loginEpoch !== this._authEpoch) throw new Error("Sign-in was cancelled");
+    const session = await requestSession("login", tokenData.access_token);
+    if (!session) throw new Error("Unable to establish browser session");
+    try {
+      await this.acceptSession(session, loginEpoch);
+    } catch (error) {
+      void this.revoke(session.sessionToken).catch(() => undefined);
+      throw error;
     }
-
-    const tokenData = await this.exchangeDiscordCodeForToken(
-      code,
-      storedVerifier,
-      redirectUri,
-      clientId,
-    );
-    this.logAuth("token:exchange:success", {
-      hasAccessToken: Boolean(tokenData?.access_token),
-      tokenType: tokenData?.token_type,
-      scope: tokenData?.scope,
-    });
-
-    const session = await this.createSession(tokenData.access_token);
-    const { userId, sessionToken } = session;
-    const user = await this.convex.query(this.convex.api.auth.getSessionUser, { sessionToken });
-    if (!user || user._id !== userId) throw new Error("Unable to restore Discord sign-in");
-    this.clearPriorLogin();
-    this._authEpoch += 1;
+    this.setLogoutPending(false);
     this._externalAuthEpoch += 1;
-    storeUserSession(localStorage, this.discordSessionKey(), session);
-    this._user.set(user as User);
-    this._userId.set(userId);
-    localStorage.setItem(this.userStorageKey(), userId);
-    this.bumpSessionVersion();
-    this.router.navigate(["/"]);
-    this.logAuth("loginWithDiscord:complete", { userId });
-  }
-
-  async mockLogin(): Promise<void> {
-    // Create a demo user for development
-    const userId = await this.convex.mutation(
-      this.convex.api.auth.getOrCreateUser,
-      {
-        name: "Demo User",
-        avatarUrl: undefined,
-        discordId: "demo-user-123",
-      },
-    );
-
-    if (!userId) {
-      throw new Error("Failed to create or get user");
-    }
-
-    const user = await this.convex.query(this.convex.api.auth.getCurrentUser, {
-      userId,
-    });
-
-    if (!user) {
-      throw new Error("Failed to get user after creation");
-    }
-
-    this.clearPriorLogin();
-    this._authEpoch += 1;
-    this._externalAuthEpoch += 1;
-    this._user.set(user as User);
-    this._userId.set(userId);
-    localStorage.setItem(this.userStorageKey(), userId);
     this.bumpSessionVersion();
     this.router.navigate(["/"]);
   }
 
-  async loginWithDiscordId(discordId: string): Promise<void> {
-    // Get user by Discord ID
-    const user = await this.convex.query(
-      this.convex.api.auth.getUserByDiscordId,
-      { discordId },
-    );
-
-    if (!user) {
-      throw new Error("User not found. Please run seedDemoUsers first.");
+  async logout(): Promise<boolean> {
+    const token = this.activeSession?.token;
+    const persistent = !!this.activeSession?.deviceId;
+    // Clear the view immediately even if the connection is offline.
+    this.clearSession({ revoke: false });
+    if (!token) return true;
+    try {
+      if (persistent) {
+        this.setLogoutPending(true);
+        await requestSession("logout");
+        this.setLogoutPending(false);
+      } else {
+        await this.withTimeout(this.revoke(token), 10_000, "Session revocation timed out");
+      }
+      return true;
+    } catch {
+      return false;
     }
-
-    this.clearPriorLogin();
-    this._authEpoch += 1;
-    this._externalAuthEpoch += 1;
-    this._user.set(user as User);
-    this._userId.set(user._id);
-    localStorage.setItem(this.userStorageKey(), user._id);
-    this.bumpSessionVersion();
-    this.router.navigate(["/"]);
   }
 
-  logout(): void {
-    this.clearSession();
+  async listSessions(): Promise<SessionInfo[]> {
+    this.requireSessionToken();
+    return this.convex.query(this.convex.api.auth.listSessions, {});
+  }
+
+  async revokeOtherSession(sessionId: Id<"userSessions">): Promise<boolean> {
+    try {
+      this.requireSessionToken();
+      await this.convex.mutation(this.convex.api.auth.revokeOtherSession, { sessionId });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async revokeAllSessions(): Promise<boolean> {
+    try {
+      const token = this.requireSessionToken();
+      await this.withTimeout(
+        this.convex.mutation(this.convex.api.auth.revokeAllSessions, { sessionToken: token }),
+        10_000, "Session revocation timed out",
+      );
+      if (this.activeSession?.token === token) this.clearSession({ revoke: false });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   getAuthEpoch(): number {
@@ -471,32 +511,42 @@ export class AuthService {
   }
 
   captureSessionSnapshot(): SessionSnapshot {
-    const userStorageKey = this.userStorageKey();
-    const discordSessionKey = this.discordSessionKey();
     return {
       user: this._user(),
       userId: this._userId(),
-      userStorageKey,
-      discordSessionKey,
-      storedUserId: sessionStorage.getItem(userStorageKey),
-      discordSession: sessionStorage.getItem(discordSessionKey),
+      sessionToken: this.activeSession?.token ?? null,
+      expiresAt: this.activeSession?.expiresAt ?? null,
     };
   }
 
   restoreSessionSnapshot(snapshot: SessionSnapshot): void {
     this._authEpoch += 1;
-    if (snapshot.storedUserId === null) {
-      sessionStorage.removeItem(snapshot.userStorageKey);
-    } else {
-      sessionStorage.setItem(snapshot.userStorageKey, snapshot.storedUserId);
+    this.sessionSubscription?.unsubscribe();
+    this.sessionSubscription = undefined;
+    if (this.sessionExpiryTimer) clearTimeout(this.sessionExpiryTimer);
+    if (this.sessionWarningTimer) clearTimeout(this.sessionWarningTimer);
+    this.sessionExpiryTimer = undefined;
+    if (snapshot.user && snapshot.sessionToken && snapshot.expiresAt && snapshot.expiresAt > Date.now()) {
+      if (snapshot.sessionToken.startsWith("test-mode-session:")) {
+        const now = Date.now();
+        const expiresInSeconds = (snapshot.expiresAt - now) / 1000;
+        storeDiscordSession(
+          sessionStorage,
+          snapshot.user._id,
+          snapshot.sessionToken,
+          expiresInSeconds,
+          now,
+          getDiscordSessionKey(appRuntimeConfig.convexUrl),
+        );
+        sessionStorage.setItem(getUserStorageKey(appRuntimeConfig.convexUrl), snapshot.user._id);
+      }
+      this.setActiveSession(snapshot.user, snapshot.sessionToken, snapshot.expiresAt);
+      return;
     }
-    if (snapshot.discordSession === null) {
-      sessionStorage.removeItem(snapshot.discordSessionKey);
-    } else {
-      sessionStorage.setItem(snapshot.discordSessionKey, snapshot.discordSession);
-    }
-    this._user.set(snapshot.user);
-    this._userId.set(snapshot.userId);
+    this.activeSession = null;
+    this.convex.setSessionToken(null);
+    this._user.set(null);
+    this._userId.set(null);
   }
 
   setTestSession(
@@ -506,17 +556,20 @@ export class AuthService {
     options?: { bumpVersion?: boolean },
   ): void {
     this._authEpoch += 1;
-    storeDiscordSession(
-      sessionStorage,
-      user._id,
-      sessionToken,
-      expiresInSeconds,
-      Date.now(),
-      this.discordSessionKey(),
-    );
-    sessionStorage.setItem(this.userStorageKey(), user._id);
-    this._user.set(user);
-    this._userId.set(user._id);
+    this.clearDiscordSession({ revoke: false });
+    const now = Date.now();
+    if (sessionToken.startsWith("test-mode-session:")) {
+      storeDiscordSession(
+        sessionStorage,
+        user._id,
+        sessionToken,
+        expiresInSeconds,
+        now,
+        getDiscordSessionKey(appRuntimeConfig.convexUrl),
+      );
+      sessionStorage.setItem(getUserStorageKey(appRuntimeConfig.convexUrl), user._id);
+    }
+    this.setActiveSession(user, sessionToken, now + expiresInSeconds * 1000);
     if (options?.bumpVersion !== false) this.bumpSessionVersion();
   }
 
@@ -524,45 +577,44 @@ export class AuthService {
     this._sessionVersion.update((version) => version + 1);
   }
 
-  private clearPriorLogin(): void {
-    sessionStorage.removeItem(this.userStorageKey());
-    this.clearDiscordSession();
+  clearDiscordSession(options?: { revoke?: boolean }): void {
+    const token = this.activeSession?.token;
+    this.sessionSubscription?.unsubscribe();
+    this.sessionSubscription = undefined;
+    if (this.sessionExpiryTimer) clearTimeout(this.sessionExpiryTimer);
+    if (this.sessionWarningTimer) clearTimeout(this.sessionWarningTimer);
+    this.sessionExpiryTimer = undefined;
+    this.activeSession = null;
+    this.convex.setSessionToken(null);
+    this.clearLegacyBrowserCredentials();
+    if (options?.revoke !== false && token) void this.revoke(token).catch(() => console.warn("Session revocation failed"));
   }
 
-  clearDiscordSession(): void {
-    const key = this.discordSessionKey();
-    sessionStorage.removeItem(key);
-    if (sessionStorage.getItem(this.userStorageKey())) return;
-    const token = readUserSession(localStorage.getItem(key), localStorage.getItem(this.userStorageKey()));
-    localStorage.removeItem(key);
-    if (token) this.revoke(token);
-  }
-
-  clearSession(options?: { navigateToLogin?: boolean }): void {
+  clearSession(options?: { navigateToLogin?: boolean; revoke?: boolean; broadcast?: boolean }): void {
+    const signedOutUserId = this._userId();
     this._authEpoch += 1;
     this._externalAuthEpoch += 1;
-    this.clearDiscordSession();
+    this.clearDiscordSession({ revoke: options?.revoke });
     this._user.set(null);
     this._userId.set(null);
-    const key = this.userStorageKey();
-    if (sessionStorage.getItem(key)) {
-      sessionStorage.removeItem(key);
-    } else {
-      localStorage.setItem(`${key}:signed-out`, "true");
-      localStorage.removeItem(key);
-    }
     this.bumpSessionVersion();
+    if (signedOutUserId && options?.broadcast !== false && typeof localStorage !== "undefined") {
+      try {
+        localStorage.setItem(SIGN_OUT_EVENT_KEY, JSON.stringify({ userId: signedOutUserId, nonce: crypto.randomUUID() }));
+        localStorage.removeItem(SIGN_OUT_EVENT_KEY);
+      } catch {
+        // Cross-tab synchronization is best effort when storage is unavailable.
+      }
+    }
     if (options?.navigateToLogin !== false) void this.router.navigate(["/login"]);
   }
 
-  requireDiscordAccessToken(): string {
-    const key = this.discordSessionKey();
-    const userId = this.getUserId();
-    const accessToken = sessionStorage.getItem(this.userStorageKey())
-      ? readDiscordAccessToken(sessionStorage, userId, Date.now(), key)
-      : readUserSession(localStorage.getItem(key), userId);
-    if (!accessToken) throw new Error("Your verified Discord session expired. Please sign in with Discord again.");
-    return accessToken;
+  requireSessionToken(): string {
+    const session = this.activeSession;
+    if (!session || session.expiresAt <= Date.now()) {
+      throw new Error("Your verified session expired. Please sign in with Discord again.");
+    }
+    return session.token;
   }
 
   getUserId(): Id<"users"> | null {
@@ -634,9 +686,9 @@ export class AuthService {
     redirectUri: string,
     clientId: string,
   ): Promise<DiscordTokenResponse> {
-    this.logAuth("token:exchange:start", { redirectUri });
     const response = await fetch("https://discord.com/api/oauth2/token", {
       method: "POST",
+      signal: AbortSignal.timeout(15_000),
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
       },
@@ -650,11 +702,6 @@ export class AuthService {
     });
 
     if (!response.ok) {
-      const errorBody = await response.text();
-      this.logAuth("token:exchange:error", {
-        status: response.status,
-        body: errorBody.slice(0, 300),
-      });
       throw new Error(
         `Failed to exchange code for token (status ${response.status})`,
       );

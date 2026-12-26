@@ -1,18 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { create, update, updateWithSecondSteward } from "./reviews";
+import { asActor } from "../tests/session";
 
-const createHandler = (create as any)._handler as (
-  ctx: any,
-  args: any,
-) => Promise<any>;
-const updateHandler = (update as any)._handler as (
-  ctx: any,
-  args: any,
-) => Promise<any>;
-const updateSecondHandler = (updateWithSecondSteward as any)._handler as (
-  ctx: any,
-  args: any,
-) => Promise<any>;
+const roleFor = (id: string) => id === "headSteward" ? "head_steward" : id === "manager" ? "league_manager" : "steward";
+const createHandler = (ctx: any, args: any) => asActor(create as any, args.userId, roleFor(args.userId))._handler(ctx, args);
+const updateHandler = (ctx: any, args: any) => asActor(update as any, args.userId, roleFor(args.userId))._handler(ctx, args);
+const updateSecondHandler = (ctx: any, args: any) => asActor(updateWithSecondSteward as any, args.userId, roleFor(args.userId))._handler(ctx, args);
 
 const makeDb = (seed: Record<string, any[]>) => {
   const tables: Record<string, any[]> = {

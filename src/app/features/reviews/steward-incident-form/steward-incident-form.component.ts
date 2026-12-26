@@ -1158,19 +1158,19 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
     this.selfReportCachedFetchedAt.set(cached?.fetchedAt ?? null);
 
     try {
-      const discordAccessToken = this.authService.requireDiscordAccessToken();
+      const sessionToken = this.authService.requireSessionToken();
       const api = this.convex.api.selfReportLinking;
       const summary = cached
         ? await this.convex.action(api.analyzeSelfReportMessages, {
             eventId,
-            discordAccessToken,
+            sessionToken,
             messages: cached.messages,
             truncated: cached.truncated,
             useAI: false,
           })
         : await this.convex.action(api.processSelfReportsForEvent, {
             eventId,
-            discordAccessToken,
+            sessionToken,
             includeMessages: true,
             useAI: false,
           });
@@ -1731,7 +1731,7 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
           await this.convex.action(
             this.convex.api.selfReportLinking.linkSelfReportToReport,
             {
-              discordAccessToken: this.authService.requireDiscordAccessToken(),
+              sessionToken: this.authService.requireSessionToken(),
               reportId: result.data,
               expectedReportedDriverId: formValue.reportedDriverId as Id<"drivers">,
               expectedEventId: formValue.eventId as Id<"events">,
