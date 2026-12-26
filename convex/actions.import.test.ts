@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from "bun:test";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { runDriverImport } from "./actions";
+import { importOrUpdateDriver } from "./drivers";
 
 const csv = `Username,Real Name,Car Class
 a,Alice,GT3
@@ -51,4 +52,38 @@ it("passes exact nonblank class names in driver writes without extra mutations",
     ["drivers:importOrUpdateDriver", "e", "gt3"],
     ["drivers:markInactiveDrivers", ["a", "b", "c", "d", "e"]],
   ]);
+});
+
+it("resolves the current class inside each driver write, including after deletion", async () => {
+  let currentClass: { _id: string } | undefined;
+  let classCount = 0;
+  const assignments: unknown[] = [];
+  const ctx = {
+    db: {
+      query(table: string) {
+        expect(table).toBe("driverClasses");
+        return { withIndex: () => ({ first: async () => currentClass }) };
+      },
+      async insert(table: string, fields: Record<string, unknown>) {
+        if (table === "driverClasses") {
+          expect(fields).toMatchObject({ seriesId: "series", className: "GT3" });
+          currentClass = { _id: `class-${++classCount}` };
+          return currentClass._id;
+        }
+        expect(table).toBe("drivers");
+        assignments.push(fields.driverClassId);
+        return `driver-${assignments.length}`;
+      },
+    },
+  };
+  const mutation = importOrUpdateDriver as unknown as {
+    _handler(context: typeof ctx, args: Record<string, string>): Promise<unknown>;
+  };
+  const driver = { championshipId: "series", driverName: "Alice", driverClassName: "GT3" };
+  await mutation._handler(ctx, driver);
+  await mutation._handler(ctx, { ...driver, driverName: "Bob" });
+  // Simulate the prior drivers and class having been removed between transactions.
+  currentClass = undefined;
+  await mutation._handler(ctx, driver);
+  expect(assignments).toEqual(["class-1", "class-1", "class-2"]);
 });
