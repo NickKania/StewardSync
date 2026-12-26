@@ -30,9 +30,12 @@ export function parseStdioConfig(
   if (!url) throw new Error('STEWARDSYNC_MCP_URL or --url is required');
   if (!token) throw new Error('STEWARDSYNC_MCP_TOKEN or --token is required');
   const endpoint = URL.canParse(url) ? new URL(url) : null;
+  const loopback = endpoint?.protocol === 'http:' &&
+    ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname.toLowerCase());
   if (!endpoint || !['http:', 'https:'].includes(endpoint.protocol) ||
+      (endpoint.protocol === 'http:' && !loopback) ||
       endpoint.username || endpoint.password || endpoint.hash) {
-    throw new Error('Invalid MCP URL. Use an HTTP(S) endpoint without credentials or fragments.');
+    throw new Error('Invalid MCP URL. Use HTTPS for remote endpoints. HTTP is allowed only for loopback.');
   }
   const timeoutMs = Number(env.STEWARDSYNC_MCP_TIMEOUT_MS ?? 30_000);
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {

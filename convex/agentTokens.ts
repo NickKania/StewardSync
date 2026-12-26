@@ -2,18 +2,18 @@ import type { ApiFromModules } from "convex/server";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
-import { action, internalMutation, internalQuery, query, type QueryCtx } from "./_generated/server";
+import { action, internalMutation, internalQuery, type QueryCtx } from "./_generated/server";
 import {
   AGENT_READ_SCOPES, AGENT_ROLES, AGENT_SCOPE_DEFINITIONS, AGENT_TOKEN_LAST_USED_THROTTLE_MS,
-  AGENT_TOKEN_MODE, DEFAULT_AGENT_ACCESS_ROLES, generateAgentToken, getAgentTokenPrefix,
-  getAgentTokenStatus, getEffectiveRole, hasAgentAccess, hashAgentToken, isAgentRole, isRoleAtLeast,
+  AGENT_TOKEN_DEFAULT_TTL_DAYS, AGENT_TOKEN_MAX_TTL_DAYS, AGENT_TOKEN_MODE, DEFAULT_AGENT_ACCESS_ROLES,
+  generateAgentToken, getAgentTokenExpiresAt, getAgentTokenPrefix, getAgentTokenStatus, getEffectiveRole,
+  hasAgentAccess, hashAgentToken, isAgentRole, isRoleAtLeast,
   normalizeAllowedAgentRoles, validateRequestedScopes, type AgentReadScope, type AgentRole,
 } from "./lib/agentTokens";
 import { getCurrentUserRole, requireExactRole, requireRole } from "./lib/auth";
-import { requireCorrectionActor } from "./lib/discordAuth";
 import { UserFacingError } from "./lib/errors";
-import { getValidTestSessionUser } from "./lib/testMode";
-import { findSession } from "./lib/userSessions";
+import { requireSessionActor } from "./lib/userSessions";
+import { protectedQuery } from "./lib/protected";
 
 const roleValidator = v.union(...AGENT_ROLES.map(role => v.literal(role)));
 const sessionToken = v.string();
@@ -24,6 +24,7 @@ type TokenApi = ApiFromModules<{
   agentTokens: {
     insertToken: typeof insertToken;
     markRevoked: typeof markRevoked;
+    revokeAllTokens: typeof revokeAllTokens;
     saveAccessPolicy: typeof saveAccessPolicy;
   };
 }>;
@@ -53,15 +54,6 @@ async function readAccessPolicy(ctx: QueryCtx): Promise<{
   };
 }
 
-async function resolveSessionUser(ctx: QueryCtx, token: string, now = Date.now()) {
-  const session = await findSession(ctx, token);
-  const userId = session && session.expiresAt > now
-    ? session.userId : await getValidTestSessionUser(ctx, token);
-  const user = userId && await ctx.db.get(userId);
-  if (!user) throw new UserFacingError("Your session has expired. Sign in with Discord again to continue.");
-  return user;
-}
-
 async function assertAgentAccess(ctx: QueryCtx, userId: Id<"users">): Promise<AgentRole> {
   const role = await getCurrentUserRole(ctx, userId);
   if (!isAgentRole(role)) throw new UserFacingError("Invalid account role.");
@@ -72,27 +64,21 @@ async function assertAgentAccess(ctx: QueryCtx, userId: Id<"users">): Promise<Ag
   return role;
 }
 
-export const getMyAccess = query({
-  args: { userId: v.id("users") },
-  handler: async (ctx, { userId }) => {
-    const user = await ctx.db.get(userId);
-    if (!user) return { canAccess: false, canConfigure: false, allowedRoles: [...DEFAULT_AGENT_ACCESS_ROLES] };
-    const role = await ctx.db.get(user.roleId);
+export const getMyAccess = protectedQuery({
+  handler: async (ctx) => {
     const policy = await readAccessPolicy(ctx);
-    const roleName = role?.name;
+    const { userId, role: roleName } = ctx.actor;
     return {
-      canAccess: hasAgentAccess(policy, user._id, roleName),
+      canAccess: hasAgentAccess(policy, userId, roleName),
       canConfigure: roleName === "league_manager",
       allowedRoles: policy.allowedRoles,
     };
   },
 });
 
-export const getAccessPolicy = query({
-  args: { sessionToken },
-  handler: async (ctx, args) => {
-    const user = await resolveSessionUser(ctx, args.sessionToken);
-    await requireExactRole(ctx, user._id, ["league_manager"]);
+export const getAccessPolicy = protectedQuery({
+  handler: async (ctx) => {
+    await requireExactRole(ctx, ctx.actor.userId, ["league_manager"]);
     const policy = await readAccessPolicy(ctx);
     const allowedUsers = (await Promise.all(
       policy.allowedUserIds.map(async (id) => {
@@ -128,9 +114,8 @@ export const updateAccessPolicy = action({
     allowedUserIds: v.array(v.id("users")),
   },
   handler: async (ctx, args) => {
-    const { userId } = await requireCorrectionActor(ctx, args.sessionToken);
     return ctx.runMutation(mutations.saveAccessPolicy, {
-      currentUserId: userId,
+      sessionToken: args.sessionToken,
       allowedRoles: args.allowedRoles,
       allowedUserIds: args.allowedUserIds,
     });
@@ -139,12 +124,13 @@ export const updateAccessPolicy = action({
 
 export const saveAccessPolicy = internalMutation({
   args: {
-    currentUserId: v.id("users"),
+    sessionToken,
     allowedRoles: v.array(roleValidator),
     allowedUserIds: v.array(v.id("users")),
   },
   handler: async (ctx, args) => {
-    await requireExactRole(ctx, args.currentUserId, ["league_manager"]);
+    const { userId: currentUserId } = await requireSessionActor(ctx, args.sessionToken);
+    await requireExactRole(ctx, currentUserId, ["league_manager"]);
     const allowedRoles = normalizeAllowedAgentRoles(args.allowedRoles);
     const uniqueUserIds: Id<"users">[] = [];
     const seen = new Set<string>();
@@ -165,7 +151,7 @@ export const saveAccessPolicy = internalMutation({
         allowedRoles,
         allowedUserIds: uniqueUserIds,
         updatedAt,
-        updatedByUserId: args.currentUserId,
+        updatedByUserId: currentUserId,
       });
     } else {
       await ctx.db.insert("agentAccessSettings", {
@@ -173,7 +159,7 @@ export const saveAccessPolicy = internalMutation({
         allowedRoles,
         allowedUserIds: uniqueUserIds,
         updatedAt,
-        updatedByUserId: args.currentUserId,
+        updatedByUserId: currentUserId,
       });
     }
     return { allowedRoles, allowedUserIds: uniqueUserIds, updatedAt };
@@ -186,18 +172,18 @@ export const create = action({
     scopes: v.array(v.string()), expiresInDays: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const { userId } = await requireCorrectionActor(ctx, args.sessionToken);
     const name = args.name.trim();
     if (!name || name.length > 80) throw new UserFacingError("Token names must be 1 to 80 characters long.");
     const { expiresInDays } = args;
-    if (expiresInDays !== undefined && (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 365)) {
-      throw new UserFacingError("Expiration must be a whole number of days from 1 to 365.");
+    if (expiresInDays !== undefined && (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > AGENT_TOKEN_MAX_TTL_DAYS)) {
+      throw new UserFacingError(`Expiration must be a whole number of days from 1 to ${AGENT_TOKEN_MAX_TTL_DAYS}.`);
     }
     const scopes = validateRequestedScopes(args.scopes);
     const token = generateAgentToken();
     const tokenPrefix = getAgentTokenPrefix(token);
     const result = await ctx.runMutation(mutations.insertToken, {
-      currentUserId: userId, name, requestedRoleScope: args.roleScope, scopes, expiresInDays,
+      sessionToken: args.sessionToken, name, requestedRoleScope: args.roleScope, scopes,
+      expiresInDays: expiresInDays ?? AGENT_TOKEN_DEFAULT_TTL_DAYS,
       tokenHash: await hashAgentToken(token), tokenPrefix,
     });
     return { ...result, token, tokenPrefix, name, mode: AGENT_TOKEN_MODE };
@@ -206,12 +192,13 @@ export const create = action({
 
 export const insertToken = internalMutation({
   args: {
-    currentUserId: v.id("users"), name: v.string(), requestedRoleScope: v.optional(roleValidator),
+    sessionToken, name: v.string(), requestedRoleScope: v.optional(roleValidator),
     scopes: v.array(v.string()), expiresInDays: v.optional(v.number()),
     tokenHash: v.string(), tokenPrefix: v.string(),
   },
   handler: async (ctx, args) => {
-    const role = await assertAgentAccess(ctx, args.currentUserId);
+    const { userId: currentUserId } = await requireSessionActor(ctx, args.sessionToken);
+    const role = await assertAgentAccess(ctx, currentUserId);
     const roleScope = args.requestedRoleScope ?? role;
     if (!isRoleAtLeast(role, roleScope)) throw new UserFacingError("Token role cannot exceed your current role.");
     const scopes = validateRequestedScopes(args.scopes);
@@ -222,26 +209,26 @@ export const insertToken = internalMutation({
       }
     }
     const createdAt = Date.now();
-    const expiresAt = args.expiresInDays === undefined ? undefined : createdAt + args.expiresInDays * 86_400_000;
+    const expiresAt = createdAt + (args.expiresInDays ?? AGENT_TOKEN_DEFAULT_TTL_DAYS) * 86_400_000;
     const tokenId = await ctx.db.insert("agentTokens", {
       name: args.name, tokenHash: args.tokenHash, tokenPrefix: args.tokenPrefix,
-      createdByUserId: args.currentUserId, mode: AGENT_TOKEN_MODE, roleScope, scopes, createdAt, expiresAt,
+      createdByUserId: currentUserId, mode: AGENT_TOKEN_MODE, roleScope, scopes, createdAt, expiresAt,
     });
     return { tokenId, createdAt, expiresAt, roleScope, scopes };
   },
 });
 
-export const list = query({
-  args: { sessionToken, includeAllForAdmin: v.optional(v.boolean()) },
+export const list = protectedQuery({
+  args: { includeAllForAdmin: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const now = Date.now();
-    const user = await resolveSessionUser(ctx, args.sessionToken, now);
-    const roleName = await assertAgentAccess(ctx, user._id);
+    const userId = ctx.actor.userId;
+    const roleName = await assertAgentAccess(ctx, userId);
     const query = ctx.db.query("agentTokens");
     const tokens = args.includeAllForAdmin && roleName === "league_manager"
       ? await query.collect()
-      : await query.withIndex("by_created_by", q => q.eq("createdByUserId", user._id)).collect();
-    const names = new Map([[user._id, user.name]]);
+      : await query.withIndex("by_created_by", q => q.eq("createdByUserId", userId)).collect();
+    const names = new Map<Id<"users">, string>();
     for (const token of tokens) {
       const id = token.createdByUserId;
       if (!names.has(id)) names.set(id, (await ctx.db.get(id))?.name ?? "Deleted user");
@@ -250,7 +237,7 @@ export const list = query({
       _id: token._id, name: token.name, tokenPrefix: token.tokenPrefix, mode: token.mode,
       roleScope: token.roleScope, scopes: token.scopes, createdByUserId: token.createdByUserId,
       createdByName: names.get(token.createdByUserId)!, createdAt: token.createdAt,
-      expiresAt: token.expiresAt, lastUsedAt: token.lastUsedAt, revokedAt: token.revokedAt,
+      expiresAt: getAgentTokenExpiresAt(token), lastUsedAt: token.lastUsedAt, revokedAt: token.revokedAt,
       revokedByUserId: token.revokedByUserId, status: getAgentTokenStatus(token, now),
     }));
   },
@@ -259,14 +246,22 @@ export const list = query({
 export const revoke = action({
   args: { sessionToken, tokenId },
   handler: async (ctx, args) => {
-    const { userId } = await requireCorrectionActor(ctx, args.sessionToken);
-    return ctx.runMutation(mutations.markRevoked, { currentUserId: userId, tokenId: args.tokenId });
+    return ctx.runMutation(mutations.markRevoked, { sessionToken: args.sessionToken, tokenId: args.tokenId });
+  },
+});
+
+/** Revoke every MCP credential owned by the authenticated account. */
+export const revokeAll = action({
+  args: { sessionToken },
+  handler: async (ctx, args) => {
+    return ctx.runMutation(mutations.revokeAllTokens, { sessionToken: args.sessionToken });
   },
 });
 
 export const markRevoked = internalMutation({
-  args: { currentUserId: v.id("users"), tokenId },
-  handler: async (ctx, { currentUserId, tokenId }) => {
+  args: { sessionToken, tokenId },
+  handler: async (ctx, { sessionToken, tokenId }) => {
+    const { userId: currentUserId } = await requireSessionActor(ctx, sessionToken);
     const token = await ctx.db.get(tokenId);
     if (!token) throw new UserFacingError("Agent token not found.");
     if (token.createdByUserId === currentUserId) {
@@ -278,6 +273,25 @@ export const markRevoked = internalMutation({
     const revokedAt = Date.now();
     await ctx.db.patch(tokenId, { revokedAt, revokedByUserId: currentUserId });
     return revokedAt;
+  },
+});
+
+export const revokeAllTokens = internalMutation({
+  args: { sessionToken },
+  handler: async (ctx, { sessionToken }) => {
+    const { userId: currentUserId } = await requireSessionActor(ctx, sessionToken);
+    await assertAgentAccess(ctx, currentUserId);
+    const tokens = await ctx.db.query("agentTokens")
+      .withIndex("by_created_by", q => q.eq("createdByUserId", currentUserId))
+      .collect();
+    const revokedAt = Date.now();
+    let count = 0;
+    for (const token of tokens) {
+      if (token.revokedAt !== undefined) continue;
+      await ctx.db.patch(token._id, { revokedAt, revokedByUserId: currentUserId });
+      count++;
+    }
+    return { revokedAt, count };
   },
 });
 

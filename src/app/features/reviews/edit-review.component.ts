@@ -60,7 +60,7 @@ export class EditReviewComponent implements OnInit, OnDestroy {
   private readonly auth = inject(AuthService);
   private readonly toast = inject(ToastService);
   private readonly fb = inject(FormBuilder);
-  private readonly drivers = signal<Doc<"drivers">[]>([]);
+  private readonly drivers = signal<Array<Pick<Doc<"drivers">, "_id" | "driverName" | "driverNumber">>>([]);
   readonly loading = signal(true);
   readonly driverError = signal("");
   readonly noDriverValue = "__NO_DRIVER__";
@@ -94,7 +94,7 @@ export class EditReviewComponent implements OnInit, OnDestroy {
 
   private async loadDrivers(): Promise<void> {
     try {
-      const drivers: Doc<"drivers">[] = await this.convex.query(
+      const drivers = await this.convex.query(
         this.convex.api.drivers.getByChampionship, { championshipId: this.seriesId() },
       );
       if (!this.destroyed) this.drivers.set(drivers);
@@ -118,7 +118,7 @@ export class EditReviewComponent implements OnInit, OnDestroy {
       const { incidentDescription, atFaultDriverId } = this.form.getRawValue();
       const isNoDriverAtFault = atFaultDriverId === this.noDriverValue;
       const result = await this.convex.action(this.convex.api.reviews.correct, {
-        discordAccessToken: this.auth.requireDiscordAccessToken(),
+        sessionToken: this.auth.requireSessionToken(),
         reviewId: this.review()._id,
         incidentDescription,
         atFaultDriverId: isNoDriverAtFault ? undefined : atFaultDriverId as Id<"drivers">,

@@ -705,7 +705,14 @@ describe('local test mode startup', () => {
       expect(fs.existsSync(join(deps.cwd, LOCK_FILE))).toBe(true);
     } finally {
       if (launcher.exitCode === null) launcher.kill('SIGKILL');
-      if (backendPid && isProcessGroupAlive(backendPid)) process.kill(-backendPid, 'SIGKILL');
+      if (backendPid && isProcessGroupAlive(backendPid)) {
+        try {
+          process.kill(-backendPid, 'SIGKILL');
+        } catch (error) {
+          // The fixture can exit between the liveness check and cleanup.
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+        }
+      }
     }
   });
 

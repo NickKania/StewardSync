@@ -143,11 +143,9 @@ export class TestModeService implements TestModeBridge {
       await this.auth.whenInitialized();
       const result = await this.convex.mutation(this.convex.api.testMode.reset, args);
       const userId = this.auth.getUserId();
-      if (userId && result.deletedUserIds.includes(userId)) {
+      if (userId && (result.deletedUserIds.includes(userId) || result.revokedUserIds.includes(userId))) {
         this.auth.clearSession({ navigateToLogin: false });
         await this.router.navigateByUrl("/login");
-      } else if (userId && result.revokedUserIds.includes(userId)) {
-        this.auth.clearDiscordSession();
       }
       return result;
     }));

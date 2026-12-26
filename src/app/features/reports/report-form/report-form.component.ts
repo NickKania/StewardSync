@@ -783,7 +783,7 @@ export class ReportFormComponent implements OnInit, OnDestroy {
           throw new Error("League manager access is required");
         }
         await this.convex.action(this.convex.api.reports.updateFinalizedDetails, {
-          discordAccessToken: this.authService.requireDiscordAccessToken(),
+          sessionToken: this.authService.requireSessionToken(),
           reportId: this.id as Id<"reports">,
           lap,
           turn,

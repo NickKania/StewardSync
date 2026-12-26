@@ -1,6 +1,6 @@
 import { expect, it, mock } from "bun:test";
 import { listDashboard } from "./reports";
-import type { QueryCtx } from "./_generated/server";
+import { asActor } from "../tests/session";
 import type { Id } from "./_generated/dataModel";
 
 const report = { eventId: "event", status: "pending" };
@@ -37,7 +37,7 @@ async function dashboardFixture(limit?: number) {
     ["series", { name: "GT" }],
   ]);
   const get = mock(async (id: string) => documents.get(id) ?? null);
-  const result = await listDashboard._handler({ db: { query, get } } as unknown as QueryCtx, {
+  const result = await asActor(listDashboard)._handler({ db: { query, get } }, {
     seriesId: "series" as Id<"series">,
     status: "pending",
     limit,
@@ -62,4 +62,11 @@ it("returns every dashboard match when the limit is omitted or zero", async () =
     expect(ids).toHaveLength(97);
     expect(ids.at(-1)).toBe("older-94");
   }
+});
+
+it("rejects driver sessions before querying dashboard reports", async () => {
+  const query = mock(() => {});
+  await expect(asActor(listDashboard, "driver", "driver")._handler({ db: { query } }, {}))
+    .rejects.toThrow("Staff access required");
+  expect(query).not.toHaveBeenCalled();
 });

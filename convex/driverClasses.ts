@@ -1,4 +1,5 @@
-import { internalMutation, mutation, query } from "./_generated/server";
+import { internalMutation } from "./_generated/server";
+import { protectedQuery as query, protectedMutation } from "./lib/protected";
 import { v } from "convex/values";
 import { UserFacingError } from "./lib/errors";
 import { requireRole } from "./lib/auth";
@@ -68,7 +69,7 @@ export const getOrCreate = internalMutation({
   },
 });
 
-export const create = mutation({
+export const create = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     seriesId: v.id("series"),
@@ -103,7 +104,7 @@ export const create = mutation({
   },
 });
 
-export const updateDisplayName = mutation({
+export const updateDisplayName = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     id: v.id("driverClasses"),
@@ -125,7 +126,7 @@ export const updateDisplayName = mutation({
   },
 });
 
-export const remove = mutation({
+export const remove = protectedMutation("currentUserId")({
   args: { id: v.id("driverClasses"), currentUserId: v.id("users") },
   handler: async (ctx, args) => {
     await requireRole(ctx, args.currentUserId as Id<"users">, ["event_manager", "league_manager"]);
