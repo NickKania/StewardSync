@@ -5,11 +5,14 @@ import {
   OnInit,
   OnDestroy,
   signal,
+  type Signal,
   computed,
 } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { ActivatedRoute, Router, RouterLink } from "@angular/router";
 import { FormsModule } from "@angular/forms";
+import type { FunctionReturnType } from "convex/server";
+import type { api } from "@convex/_generated/api";
 import { ConvexService } from "@core/services/convex.service";
 import { AuthService } from "@core/services/auth.service";
 import { REPORT_TABS, ReportTabId } from "@core/models";
@@ -349,8 +352,12 @@ export class ReportListComponent implements OnInit, OnDestroy {
 
   reports = signal<any[]>([]);
   filteredReports = signal<any[]>([]);
-  events = signal<any[]>([]);
-  races = signal<any[]>([]);
+  events = signal<FunctionReturnType<typeof api.events.list>>([]);
+  private readonly raceQuery = signal<{
+    eventId: string;
+    data: Signal<SelectOption[] | undefined>;
+    unsubscribe: () => void;
+  } | undefined>(undefined);
   activeSeries = signal<any[]>([]);
   userSeriesIds = signal<string[]>([]);
   loading = signal(true);
@@ -409,22 +416,22 @@ export class ReportListComponent implements OnInit, OnDestroy {
       return [{ value: "", label: "Select an event first" }];
     }
 
-    let filteredRaces = this.races().filter(
-      (r) => r.eventId?.toString() === this.selectedEvent.toString(),
-    );
-    filteredRaces = [...filteredRaces].sort((a, b) => {
-      const aRaceNumber = typeof a.raceNumber === "number" ? a.raceNumber : Number.MAX_SAFE_INTEGER;
-      const bRaceNumber = typeof b.raceNumber === "number" ? b.raceNumber : Number.MAX_SAFE_INTEGER;
-      return aRaceNumber - bRaceNumber;
-    });
-
     return [
       { value: "", label: "All sessions" },
-      ...filteredRaces.map((r: any) => ({
-        value: r._id.toString(),
-        label: this.getSessionName(r),
-      })),
+      ...(this.raceQuery()?.data() ?? []),
     ];
+  }
+
+  private syncRaceQuery(): void {
+    const eventId = this.events().find((event) => event._id === this.selectedEvent)?._id;
+    const current = this.raceQuery();
+    if (current?.eventId === eventId) return;
+
+    current?.unsubscribe();
+    this.raceQuery.set(eventId ? {
+      eventId,
+      ...this.convex.createReactiveQuery(this.convex.api.races.reportFilterOptions, { eventId }),
+    } : undefined);
   }
 
   private unsubscribes: (() => void)[] = [];
@@ -435,6 +442,7 @@ export class ReportListComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.raceQuery()?.unsubscribe();
     this.unsubscribes.forEach((unsub) => unsub());
   }
 
@@ -457,6 +465,7 @@ export class ReportListComponent implements OnInit, OnDestroy {
       {},
       (data) => {
         this.events.set(data);
+        this.syncRaceQuery();
         this.filterReports();
       },
     );
@@ -471,16 +480,6 @@ export class ReportListComponent implements OnInit, OnDestroy {
       },
     );
     this.unsubscribes.push(activeSeriesQuery.unsubscribe);
-
-    // Load races for filter
-    const racesQuery = this.convex.createReactiveQuery(
-      this.convex.api.races.list,
-      {},
-      (data) => {
-        this.races.set(data);
-      },
-    );
-    this.unsubscribes.push(racesQuery.unsubscribe);
 
     // Load user's series memberships if they're a driver
     if (this.authService.userRole() === "driver") {
@@ -503,6 +502,7 @@ export class ReportListComponent implements OnInit, OnDestroy {
       this.selectedStatus = typeof params["status"] === "string" ? params["status"] : "";
       this.selectedEvent = typeof params["event"] === "string" ? params["event"] : "";
       this.selectedRace = typeof params["race"] === "string" ? params["race"] : "";
+      this.syncRaceQuery();
       this.filterReports();
     });
     this.unsubscribes.push(() => queryParamsSubscription.unsubscribe());
@@ -513,12 +513,14 @@ export class ReportListComponent implements OnInit, OnDestroy {
   onSeriesChange(): void {
     this.selectedEvent = "";
     this.selectedRace = "";
+    this.syncRaceQuery();
     this.filterReports();
     syncQueryParams(this.router, this.route, this.getFilterQueryParams(), this.reportFilterKeys);
   }
 
   onEventChange(): void {
     this.selectedRace = "";
+    this.syncRaceQuery();
     this.filterReports();
     syncQueryParams(this.router, this.route, this.getFilterQueryParams(), this.reportFilterKeys);
   }
