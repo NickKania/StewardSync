@@ -5,7 +5,6 @@ import { take } from 'rxjs';
 
 const DISCORD_AUTH_SUCCESS = 'discord-auth-success';
 const DISCORD_AUTH_ERROR = 'discord-auth-error';
-const DISCORD_AUTH_RESULT_KEY = 'steward_sync_discord_auth_result';
 
 @Component({
   selector: 'app-callback',
@@ -31,14 +30,6 @@ export class CallbackComponent implements OnInit {
       const state = params['state'];
       const error = params['error'];
       const errorDescription = params['error_description'];
-      console.log('[DiscordCallback] params received', {
-        hasCode: Boolean(code),
-        statePrefix: String(state ?? '').slice(0, 8),
-        error,
-        errorDescription,
-        hasOpener: Boolean(window.opener),
-      });
-
       if (error) {
         this.handleAuthError(errorDescription || error);
         return;
@@ -50,16 +41,7 @@ export class CallbackComponent implements OnInit {
       }
 
       try {
-        localStorage.setItem(
-          DISCORD_AUTH_RESULT_KEY,
-          JSON.stringify({
-            type: DISCORD_AUTH_SUCCESS,
-            code,
-            state,
-          })
-        );
-        console.log('[DiscordCallback] wrote success payload to localStorage');
-
+        window.history.replaceState({}, document.title, window.location.pathname);
         if (window.opener) {
           window.opener.postMessage(
             {
@@ -69,29 +51,19 @@ export class CallbackComponent implements OnInit {
             },
             window.location.origin
           );
-          console.log('[DiscordCallback] posted success message to opener');
           window.close();
         } else {
-          console.log('[DiscordCallback] no opener found, closing window');
+          this.handleAuthError('Authentication window was opened without a login page');
           window.close();
         }
-      } catch (error) {
-        console.error('[DiscordCallback] exception in callback handler', error);
+      } catch {
         this.handleAuthError('Failed to complete authentication');
       }
     });
   }
 
   private handleAuthError(error: string): void {
-    localStorage.setItem(
-      DISCORD_AUTH_RESULT_KEY,
-      JSON.stringify({
-        type: DISCORD_AUTH_ERROR,
-        error,
-      })
-    );
-    console.error('[DiscordCallback] auth error', { error });
-
+    window.history.replaceState({}, document.title, window.location.pathname);
     if (window.opener) {
       window.opener.postMessage(
         {
@@ -100,10 +72,8 @@ export class CallbackComponent implements OnInit {
         },
         window.location.origin
       );
-      console.log('[DiscordCallback] posted error message to opener');
       window.close();
     } else {
-      console.log('[DiscordCallback] no opener found on error, closing window');
       window.close();
     }
   }

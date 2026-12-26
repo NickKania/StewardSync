@@ -56,7 +56,7 @@ bun x convex run --env-file .convex/test-mode/pinned.env testMode:reset '{"scena
 
 `stageCustom` stages custom records in an owned scenario, with cross-references restricted to that scenario. Use `reset({ scenarioId })` for targeted cleanup. Reset also removes records created inside the owned series and rejects the whole operation if a surviving record references a record slated for removal. Fixture users are shared between scenarios. When no scenarios remain, `includeUsers: true` revokes fixture correction sessions and removes fixture users without surviving references.
 
-The fixture browser identity survives reloads. A separate correction session authorizes fixture corrections, expires after 15 minutes by default, and can be requested for up to one hour. Switch to the fixture identity again to renew it.
+The loopback fixture session survives same-tab reloads only after backend verification. It authorizes reads and writes, expires after 15 minutes by default and can be requested for up to one hour. Switch to the fixture identity again to renew it. Resetting a session returns its current tab to login. The backend checks its own loopback deployment URL and test-mode flag before enabling fixture identities.
 
 ## Startup checks
 

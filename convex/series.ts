@@ -1,7 +1,8 @@
-import { query, mutation } from "./_generated/server";
+import { internalQuery } from "./_generated/server";
+import { protectedQuery as query, protectedMutation } from "./lib/protected";
 import { v } from "convex/values";
 import { UserFacingError } from "./lib/errors";
-import { getCurrentUserRole, hasMinimumRole, requireRole } from "./lib/auth";
+import { hasMinimumRole, requireRole } from "./lib/auth";
 import { buildSeriesManagementRow } from "./lib/seriesManagement";
 
 export const list = query({
@@ -13,6 +14,7 @@ export const list = query({
 export const listForManagement = query({
   args: {},
   handler: async (ctx) => {
+    await requireRole(ctx, ctx.actor.userId, ["event_manager"]);
     const series = await ctx.db.query("series").order("desc").collect();
     const now = Date.now();
 
@@ -44,7 +46,8 @@ export const listActive = query({
 export const listActiveForUser = query({
   args: { userId: v.id("users") },
   handler: async (ctx, args) => {
-    const userRole = await getCurrentUserRole(ctx, args.userId);
+    if (args.userId !== ctx.actor.userId) throw new UserFacingError("Unauthorized");
+    const userRole = ctx.actor.role;
 
     if (hasMinimumRole(userRole, "steward")) {
       const series = await ctx.db.query("series").order("desc").collect();
@@ -80,7 +83,7 @@ export const getById = query({
   },
 });
 
-export const getByIdWithSimgridLink = query({
+export const getForImport = internalQuery({
   args: { id: v.id("series") },
   handler: async (ctx, args) => {
     const series = await ctx.db.get(args.id);
@@ -89,7 +92,7 @@ export const getByIdWithSimgridLink = query({
   },
 });
 
-export const create = mutation({
+export const create = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),
     name: v.string(),
@@ -138,7 +141,7 @@ export const create = mutation({
   },
 });
 
-export const update = mutation({
+export const update = protectedMutation("currentUserId")({
   args: {
     id: v.id("series"),
     currentUserId: v.id("users"),
@@ -186,7 +189,7 @@ export const update = mutation({
   },
 });
 
-export const remove = mutation({
+export const remove = protectedMutation("currentUserId")({
   args: { id: v.id("series"), currentUserId: v.id("users") },
   handler: async (ctx, args) => {
     await requireRole(ctx, args.currentUserId, ["event_manager", "league_manager"]);

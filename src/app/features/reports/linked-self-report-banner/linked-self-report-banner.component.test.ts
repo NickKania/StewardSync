@@ -30,7 +30,7 @@ describe("LinkedSelfReportBannerComponent", () => {
       { provide: ɵINJECTOR_SCOPE, useValue: "root" },
       { provide: AuthService, useValue: {
         hasRole: (...roles: string[]) => roles.includes(role()),
-        requireDiscordAccessToken: () => "fixture-token",
+        requireSessionToken: () => "fixture-token",
       } },
       { provide: ToastService, useValue: { success, error: mock() } },
       {
@@ -60,7 +60,7 @@ describe("LinkedSelfReportBannerComponent", () => {
     role.set("steward");
     flush();
     await Bun.sleep(0);
-    expect(action).toHaveBeenCalledWith("get-evidence", { reportId: REPORT._id, discordAccessToken: "fixture-token" });
+    expect(action).toHaveBeenCalledWith("get-evidence", { reportId: REPORT._id, sessionToken: "fixture-token" });
     expect(component.evidence()).toEqual(EVIDENCE);
 
     role.set("driver");
@@ -104,7 +104,7 @@ describe("LinkedSelfReportBannerComponent", () => {
     const { component, action, success } = createBanner();
     component.evidence.set(EVIDENCE);
     await component.unlink(EVIDENCE);
-    expect(action).toHaveBeenCalledWith("unlink", { reportId: REPORT._id, discordAccessToken: "fixture-token" });
+    expect(action).toHaveBeenCalledWith("unlink", { reportId: REPORT._id, sessionToken: "fixture-token" });
     expect(component.evidence()).toBeNull();
     expect(component.unlinking()).toBe(false);
     expect(success).toHaveBeenCalledWith("Self-report unlinked");

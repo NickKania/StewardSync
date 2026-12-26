@@ -1,9 +1,11 @@
 import { expect, it } from "bun:test";
 import type { RegisteredQuery } from "convex/server";
+import { asActor } from "../tests/session";
+import type { Id } from "./_generated/dataModel";
 import { listBySeries } from "./seriesPenalties";
 import { getSeriesLicensePointsWithPenalties, getSeriesOverview } from "./statistics";
 
-const seriesId = "winter";
+const seriesId = "winter" as Id<"series">;
 const tables = {
   series: [{ _id: seriesId, name: "Winter" }],
   drivers: ["am", "pro"].map((driverClassId) => ({
@@ -27,11 +29,13 @@ const tables = {
   ],
 };
 
-function fixture() {
+function fixture(role = "steward") {
   const metrics = { calls: 0, collects: 0, gets: 0, documents: 0, bytes: 0 };
   const documents = Object.values(tables).flat();
   const db = {
     async get(id: string) {
+      // Exclude session fixture lookups from domain read counts.
+      if (id === "actor") return null;
       metrics.gets++;
       const doc = documents.find((row) => row._id === id);
       if (doc) metrics.documents++;
@@ -58,11 +62,9 @@ function fixture() {
     },
   };
 
-  async function run<Args extends Record<string, unknown>, Result>(query: RegisteredQuery<"public", Args, Result>) {
+  async function run<Result>(query: RegisteredQuery<"public", { seriesId: Id<"series">; sessionToken: string }, Result>) {
     metrics.calls++;
-    const result = await (query as unknown as {
-      _handler(ctx: { db: typeof db }, args: { seriesId: string }): Result;
-    })._handler({ db }, { seriesId });
+    const result: Awaited<Result> = await asActor(query, "actor", role)._handler({ db }, { seriesId });
     metrics.bytes += Buffer.byteLength(JSON.stringify(result));
     return result;
   }
@@ -91,4 +93,11 @@ it("shares definitions and class reads while preserving points and legend order"
   expect(after.metrics).toMatchObject({ calls: 1, collects: 7, gets: 4, documents: 13 });
   expect(after.metrics.bytes).toBeLessThan(before.metrics.bytes);
   if (process.env.MEASURE_OVERVIEW) console.log({ before: before.metrics, after: after.metrics });
+});
+
+it("denies drivers access to both statistics queries before reading series data", async () => {
+  const { run, metrics } = fixture("driver");
+  await expect(run(getSeriesLicensePointsWithPenalties)).rejects.toThrow("Staff access required");
+  await expect(run(getSeriesOverview)).rejects.toThrow("Staff access required");
+  expect(metrics).toMatchObject({ collects: 0, gets: 0 });
 });

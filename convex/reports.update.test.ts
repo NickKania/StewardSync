@@ -1,15 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { markAsReviewed, update } from "./reports";
+import { asActor } from "../tests/session";
 
-const handler = (update as any)._handler as (
-  ctx: any,
-  args: any,
-) => Promise<any>;
+const actorRole = (userId: string): string => userId === "leagueManager" ? "league_manager" : userId === "stewardUser" ? "steward" : "driver";
+const handler = (ctx: any, args: any) => asActor(update as any, args.currentUserId, actorRole(args.currentUserId))._handler(ctx, args);
 
-const markReviewedHandler = (markAsReviewed as any)._handler as (
-  ctx: any,
-  args: any,
-) => Promise<any>;
+const markReviewedHandler = (ctx: any, args: any) => asActor(markAsReviewed as any, args.currentUserId, actorRole(args.currentUserId))._handler(ctx, args);
 
 const baseDocs = (): Record<string, any> => ({
   owner: { _id: "owner", roleId: "roleDriver" },
@@ -129,7 +125,7 @@ describe("reports.update reportedDriverId", () => {
         reportId: "rep1",
         reportedDriverId: "dNew",
       }),
-    ).rejects.toThrow("User not found");
+    ).rejects.toThrow("Unauthorized");
   });
 
   it("allows an unrelated edit that resends an unchanged legacy driver", async () => {
