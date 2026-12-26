@@ -38,11 +38,12 @@ const rule = {
   ...ruleFields,
   thresholds: [{ _id: "threshold", ...threshold }],
 };
+const legendItem = { penaltyName: "Warning", thresholds: [{ threshold: 5, classNames: ["Pro"] }] };
 const currentUserId = "manager";
 const api = {
   series: { getById: "series", listActive: "active" },
   events: { list: "events" },
-  statistics: { getSeriesLicensePointsWithPenalties: "points" },
+  statistics: { getSeriesOverview: "overview" },
   driverClasses: { getDriverClassesWithUsage: "classes" },
   penalties: { getBySeries: "incidents", create: "createIncident", update: "updateIncident" },
   seriesPenalties: { listBySeries: "rules", create: "createRule", update: "updateRule" },
@@ -62,6 +63,7 @@ function setup(id = "s1") {
   const navigate = mock();
   const query = mock(async (name: string, args: { id?: string }): Promise<unknown> => {
     if (name === "series") return args.id === "missing" ? null : { ...series, _id: args.id };
+    if (name === "overview") return { points: [], legend: [legendItem] };
     if (name === "classes") return [{ _id: "class" }];
     return [];
   });
@@ -218,7 +220,9 @@ describe("Series overview links", () => {
     expect(dashboard.selectedSeriesName()).toBe("Winter");
     expect(dashboard.seriesOptions()).toContainEqual({ value: "s1", label: "Winter (Inactive)" });
     expect(dashboard.activeSeriesIds()).toEqual(["active"]);
-    expect(query).toHaveBeenCalledWith("points", { seriesId: "s1" });
+    expect(query).toHaveBeenCalledWith("overview", { seriesId: "s1" });
+    expect(query).not.toHaveBeenCalledWith("rules", { seriesId: "s1" });
+    expect(dashboard.seriesPenaltyDefinitions()).toEqual([legendItem]);
   });
 
   it("ignores an inactive lookup after navigating to an active series", async () => {
@@ -228,6 +232,6 @@ describe("Series overview links", () => {
     await Bun.sleep(0);
     expect(dashboard.selectedSeriesName()).toBe("Summer");
     expect(dashboard.linkedExtraSeries()).toBeNull();
-    expect(query).not.toHaveBeenCalledWith("points", { seriesId: "s1" });
+    expect(query).not.toHaveBeenCalledWith("overview", { seriesId: "s1" });
   });
 });

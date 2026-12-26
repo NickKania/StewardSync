@@ -449,144 +449,168 @@ export const getSeriesLicensePoints = query({
   },
 });
 
-export const getSeriesLicensePointsWithPenalties = query({
-  args: { seriesId: v.id("series") },
-  handler: async (ctx, args) => {
-    const get = cacheQueryDocuments(ctx.db);
-    const drivers = await ctx.db
-      .query("drivers")
-      .withIndex("by_championship", (q) =>
-        q.eq("championshipId", args.seriesId),
-      )
-      .collect();
+async function loadSeriesStatistics(ctx: QueryCtx, args: { seriesId: Id<"series"> }) {
+  const get = cacheQueryDocuments(ctx.db);
+  const drivers = await ctx.db
+    .query("drivers")
+    .withIndex("by_championship", (q) =>
+      q.eq("championshipId", args.seriesId),
+    )
+    .collect();
 
-    const pointsByDriver = await getSeriesPoints(ctx, args.seriesId, drivers, get);
+  const pointsByDriver = await getSeriesPoints(ctx, args.seriesId, drivers, get);
 
-    const allSeriesPenalties = await ctx.db
-      .query("seriesPenalties")
-      .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
-      .collect();
+  const allSeriesPenalties = await ctx.db
+    .query("seriesPenalties")
+    .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
+    .collect();
 
-    const seriesPenaltiesWithThresholds = await Promise.all(
-      allSeriesPenalties.map(async (sp) => {
-        const thresholds = await ctx.db
-          .query("seriesPenaltyThresholds")
-          .withIndex("by_series_penalty", (q) =>
-            q.eq("seriesPenaltyId", sp._id),
-          )
-          .collect();
+  const seriesPenaltiesWithThresholds = await Promise.all(
+    allSeriesPenalties.map(async (sp) => {
+      const thresholds = await ctx.db
+        .query("seriesPenaltyThresholds")
+        .withIndex("by_series_penalty", (q) =>
+          q.eq("seriesPenaltyId", sp._id),
+        )
+        .collect();
 
-        return {
-          ...sp,
-          thresholds,
-        };
-      }),
-    );
+      return {
+        ...sp,
+        thresholds,
+      };
+    }),
+  );
 
-    const assignedPenalties = await ctx.db.query("driverSeriesPenalties")
-      .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
-      .collect();
-    const penaltiesByDriver = new Map<Id<"drivers">, Doc<"driverSeriesPenalties">[]>();
-    for (const penalty of assignedPenalties) {
-      const assigned = penaltiesByDriver.get(penalty.driverId);
-      if (assigned) assigned.push(penalty);
-      else penaltiesByDriver.set(penalty.driverId, [penalty]);
-    }
+  const assignedPenalties = await ctx.db.query("driverSeriesPenalties")
+    .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
+    .collect();
+  const penaltiesByDriver = new Map<Id<"drivers">, Doc<"driverSeriesPenalties">[]>();
+  for (const penalty of assignedPenalties) {
+    const assigned = penaltiesByDriver.get(penalty.driverId);
+    if (assigned) assigned.push(penalty);
+    else penaltiesByDriver.set(penalty.driverId, [penalty]);
+  }
 
-    const seriesPenaltiesById = new Map(allSeriesPenalties.map((penalty) => [penalty._id, penalty]));
-    const thresholdsById = new Map(seriesPenaltiesWithThresholds
-      .flatMap(({ thresholds }) => thresholds.map((threshold) => [threshold._id, threshold] as const)));
+  const seriesPenaltiesById = new Map(allSeriesPenalties.map((penalty) => [penalty._id, penalty]));
+  const thresholdsById = new Map(seriesPenaltiesWithThresholds
+    .flatMap(({ thresholds }) => thresholds.map((threshold) => [threshold._id, threshold] as const)));
 
-    const driverPointsWithPenalties = await Promise.all(
-      drivers.map(async (driver) => {
-        const totalPoints = pointsByDriver.get(driver._id) ?? 0;
+  const driverPointsWithPenalties = await Promise.all(
+    drivers.map(async (driver) => {
+      const totalPoints = pointsByDriver.get(driver._id) ?? 0;
 
-        // Get display name with priority: user.officialName > driver.officialName > driver.driverName
-        let userOfficialName: string | undefined;
-        if (driver.userId) {
-          const user = await get(driver.userId);
-          userOfficialName = user?.officialName;
-        }
-        const displayName = getDriverDisplayName(
-          { driverName: driver.driverName, officialName: driver.officialName },
-          userOfficialName ? { officialName: userOfficialName } : undefined
-        );
+      // Get display name with priority: user.officialName > driver.officialName > driver.driverName
+      let userOfficialName: string | undefined;
+      if (driver.userId) {
+        const user = await get(driver.userId);
+        userOfficialName = user?.officialName;
+      }
+      const displayName = getDriverDisplayName(
+        { driverName: driver.driverName, officialName: driver.officialName },
+        userOfficialName ? { officialName: userOfficialName } : undefined
+      );
 
-        const allDriverSeriesPenalties = penaltiesByDriver.get(driver._id) ?? [];
+      const allDriverSeriesPenalties = penaltiesByDriver.get(driver._id) ?? [];
 
-        const driverSeriesPenaltiesWithDetails = await Promise.all(
-          allDriverSeriesPenalties.map(async (dsp) => {
-            const seriesPenalty = seriesPenaltiesById.get(dsp.seriesPenaltyId) ?? await get(dsp.seriesPenaltyId);
-            const seriesPenaltyThreshold = thresholdsById.get(dsp.seriesPenaltyThresholdId) ??
-              await get(dsp.seriesPenaltyThresholdId);
-            const servedByUser = dsp.servedBy
-              ? await get(dsp.servedBy)
-              : null;
+      const driverSeriesPenaltiesWithDetails = await Promise.all(
+        allDriverSeriesPenalties.map(async (dsp) => {
+          const seriesPenalty = seriesPenaltiesById.get(dsp.seriesPenaltyId) ?? await get(dsp.seriesPenaltyId);
+          const seriesPenaltyThreshold = thresholdsById.get(dsp.seriesPenaltyThresholdId) ??
+            await get(dsp.seriesPenaltyThresholdId);
+          const servedByUser = dsp.servedBy
+            ? await get(dsp.servedBy)
+            : null;
 
-            return {
-              ...dsp,
-              seriesPenalty,
-              seriesPenaltyThreshold,
-              servedByUser,
-            };
-          }),
-        );
+          return {
+            ...dsp,
+            seriesPenalty,
+            seriesPenaltyThreshold,
+            servedByUser,
+          };
+        }),
+      );
 
-        const eligibleSeriesPenalties: any[] = [];
+      const eligibleSeriesPenalties: any[] = [];
 
-        for (const sp of seriesPenaltiesWithThresholds) {
-          for (const threshold of sp.thresholds) {
-            const appliesToDriver = driver.driverClassId && threshold.driverClassIds.includes(driver.driverClassId);
+      for (const sp of seriesPenaltiesWithThresholds) {
+        for (const threshold of sp.thresholds) {
+          const appliesToDriver = driver.driverClassId && threshold.driverClassIds.includes(driver.driverClassId);
 
-            if (appliesToDriver && totalPoints >= threshold.threshold) {
-              const alreadyAssigned = allDriverSeriesPenalties.some(
-                (dsp) =>
-                  dsp.seriesPenaltyId === sp._id &&
-                  dsp.seriesPenaltyThresholdId === threshold._id,
+          if (appliesToDriver && totalPoints >= threshold.threshold) {
+            const alreadyAssigned = allDriverSeriesPenalties.some(
+              (dsp) =>
+                dsp.seriesPenaltyId === sp._id &&
+                dsp.seriesPenaltyThresholdId === threshold._id,
+            );
+
+            if (!alreadyAssigned) {
+              // Look up driver class display names for the threshold
+              const driverClassDisplayNames = await Promise.all(
+                threshold.driverClassIds.map(async (id) => {
+                  const dc = await get(id);
+                  return dc?.displayName || "Unknown";
+                })
               );
-
-              if (!alreadyAssigned) {
-                // Look up driver class display names for the threshold
-                const driverClassDisplayNames = await Promise.all(
-                  threshold.driverClassIds.map(async (id) => {
-                    const dc = await get(id);
-                    return dc?.displayName || "Unknown";
-                  })
-                );
-                eligibleSeriesPenalties.push({
-                  seriesPenaltyId: sp._id,
-                  penaltyName: sp.penaltyName,
-                  penaltyDescription: sp.penaltyDescription,
-                  driverClasses: driverClassDisplayNames,
-                  threshold: threshold.threshold,
-                  seriesPenaltyThresholdId: threshold._id,
-                  isAssigned: false,
-                });
-              }
+              eligibleSeriesPenalties.push({
+                seriesPenaltyId: sp._id,
+                penaltyName: sp.penaltyName,
+                penaltyDescription: sp.penaltyDescription,
+                driverClasses: driverClassDisplayNames,
+                threshold: threshold.threshold,
+                seriesPenaltyThresholdId: threshold._id,
+                isAssigned: false,
+              });
             }
           }
         }
+      }
 
-        // Get driver class display name for the result
-        const driverClassResult = driver.driverClassId ? await get(driver.driverClassId) : null;
+      // Get driver class display name for the result
+      const driverClassResult = driver.driverClassId ? await get(driver.driverClassId) : null;
 
-        return {
-          driverId: driver._id,
-          driverNumber: driver.driverNumber,
-          driverName: displayName,
-          driverClass: driverClassResult?.displayName || "",
-          totalLicensePoints: totalPoints,
-          seriesPenalties: driverSeriesPenaltiesWithDetails,
-          eligibleSeriesPenalties,
-        };
-      }),
+      return {
+        driverId: driver._id,
+        driverNumber: driver.driverNumber,
+        driverName: displayName,
+        driverClass: driverClassResult?.displayName || "",
+        totalLicensePoints: totalPoints,
+        seriesPenalties: driverSeriesPenaltiesWithDetails,
+        eligibleSeriesPenalties,
+      };
+    }),
+  );
+
+  driverPointsWithPenalties.sort(
+    (a, b) => b.totalLicensePoints - a.totalLicensePoints,
+  );
+
+  return { points: driverPointsWithPenalties, definitions: seriesPenaltiesWithThresholds, get };
+}
+
+export const getSeriesLicensePointsWithPenalties = query({
+  args: { seriesId: v.id("series") },
+  handler: async (ctx, args) => (await loadSeriesStatistics(ctx, args)).points,
+});
+
+export const getSeriesOverview = query({
+  args: { seriesId: v.id("series") },
+  handler: async (ctx, args) => {
+    const { points, definitions, get } = await loadSeriesStatistics(ctx, args);
+    const legend = await Promise.all(
+      definitions.map(async ({ penaltyName, thresholds }) => ({
+        penaltyName,
+        thresholds: await Promise.all(
+          thresholds.map(async ({ threshold, driverClassIds }) => {
+            const classes = await Promise.all(driverClassIds.map((id) => get(id)));
+            return {
+              threshold,
+              classNames: classes.flatMap((dc) => dc?.displayName ? [dc.displayName] : []),
+            };
+          }),
+        ),
+      })),
     );
-
-    driverPointsWithPenalties.sort(
-      (a, b) => b.totalLicensePoints - a.totalLicensePoints,
-    );
-
-    return driverPointsWithPenalties;
+    return { points, legend };
   },
 });
 
