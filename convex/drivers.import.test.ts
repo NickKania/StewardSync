@@ -13,35 +13,41 @@ interface TestDriver {
   [key: string]: unknown;
 }
 
+interface IndexFilter {
+  eq(field: string, value: unknown): IndexFilter;
+}
+
 function createTestContext(initialDrivers: TestDriver[] = []) {
   const drivers = initialDrivers.map((driver) => ({ ...driver }));
+  const classes: Record<string, unknown>[] = [];
   let nextId = drivers.length + 1;
 
   const db = {
     query(tableName: string) {
-      const rows = tableName === "drivers" ? drivers : [];
+      const rows = tableName === "drivers" ? drivers : tableName === "driverClasses" ? classes : [];
       return {
-        withIndex(
-          _indexName: string,
-          buildFilter: (query: {
-            eq: (field: string, value: unknown) => {
-              field: string;
-              value: unknown;
-            };
-          }) => { field: string; value: unknown },
-        ) {
-          const filter = buildFilter({
-            eq: (field, value) => ({ field, value }),
-          });
+        withIndex(_indexName: string, buildFilter: (query: IndexFilter) => unknown) {
+          let matches = rows;
+          function eq(field: string, value: unknown): IndexFilter {
+            matches = matches.filter((row) => row[field] === value);
+            return filter;
+          }
+          const filter = { eq };
+          buildFilter(filter);
           return {
-            collect: async () =>
-              rows.filter((row) => row[filter.field] === filter.value),
+            collect: async () => matches,
+            first: async () => matches[0] ?? null,
           };
         },
         collect: async () => rows,
       };
     },
-    async insert(_tableName: string, value: Omit<TestDriver, "_id">) {
+    async insert(tableName: string, value: Omit<TestDriver, "_id">) {
+      if (tableName === "driverClasses") {
+        const id = `class-${nextId++}`;
+        classes.push({ _id: id, ...value });
+        return id;
+      }
       const id = `driver-${nextId++}`;
       drivers.push({ _id: id, ...value });
       return id;
@@ -53,10 +59,36 @@ function createTestContext(initialDrivers: TestDriver[] = []) {
     },
   };
 
-  return { ctx: { db }, drivers };
+  return { ctx: { db }, drivers, classes };
 }
 
 describe("SimGrid driver imports", () => {
+  it("resolves the current class ID on each write, including after deletion", async () => {
+    const { ctx, drivers, classes } = createTestContext();
+    const mutation = importOrUpdateDriver as unknown as {
+      _handler(context: typeof ctx, args: Record<string, string>): Promise<unknown>;
+    };
+    const driver = { championshipId: "series-1", driverName: "Alice", username: "alice" };
+    const classified = { ...driver, driverClassName: "GT3" };
+    await mutation._handler(ctx, classified);
+    const originalId = drivers[0].driverClassId;
+    expect(classes).toEqual([expect.objectContaining({
+      _id: originalId, seriesId: "series-1", className: "GT3",
+    })]);
+
+    await mutation._handler(ctx, { ...driver, username: "bob", driverClassName: "GT3" });
+    expect(drivers[1].driverClassId).toBe(originalId);
+    await mutation._handler(ctx, driver);
+    await mutation._handler(ctx, { ...driver, username: "bob", driverClassId: "manual" });
+    expect(drivers[0].driverClassId).toBeUndefined();
+    expect(drivers[1].driverClassId).toBe("manual");
+    classes.pop();
+
+    await mutation._handler(ctx, classified);
+    expect(drivers[0].driverClassId).toBe(classes[0]._id);
+    expect(drivers[0].driverClassId).not.toBe(originalId);
+  });
+
   it("creates a driver without a car number", async () => {
     const { ctx, drivers } = createTestContext();
 

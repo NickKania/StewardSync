@@ -1,6 +1,7 @@
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
+import { getOrCreateDriverClass } from "./driverClasses";
 import { UserFacingError } from "./lib/errors";
 import { getCurrentUserRole, hasMinimumRole, requireRole } from "./lib/auth";
 import { formatDriverName, getDriverDisplayName } from "./lib/formatting";
@@ -718,8 +719,18 @@ export const importOrUpdateDriver = internalMutation({
     username: v.optional(v.string()),
     steamId: v.optional(v.string()),
     driverClassId: v.optional(v.id("driverClasses")),
+    driverClassName: v.optional(v.string()),
   },
-  handler: async (ctx, args) => {
+  handler: async (ctx, input) => {
+    const args = { ...input };
+    if (args.driverClassName) {
+      const { driverClassId } = await getOrCreateDriverClass(ctx, {
+        seriesId: args.championshipId,
+        className: args.driverClassName,
+      });
+      args.driverClassId = driverClassId;
+    }
+
     const candidates = new Map<Id<"drivers">, Doc<"drivers">>();
 
     if (args.steamId) {

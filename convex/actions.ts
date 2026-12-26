@@ -19,7 +19,7 @@ async function runImportOrUpdateDriver(
     driverName: string;
     username?: string;
     steamId?: string;
-    driverClassId?: Id<"driverClasses">;
+    driverClassName?: string;
   },
 ): Promise<ImportOrUpdateDriverResult> {
   // @ts-ignore - Circular type inference in Convex API
@@ -85,22 +85,10 @@ export const runDriverImport = internalAction({
         name: string;
       }> = [];
 
-      const classIds = new Map<string, Id<"driverClasses">>();
       for (const simgridDriver of simgridDrivers) {
         const carNumber = simgridDriver.carNumber?.trim()
           ? Number(simgridDriver.carNumber)
           : undefined;
-
-        const { carClass } = simgridDriver;
-        let driverClassId = carClass ? classIds.get(carClass) : undefined;
-        if (carClass && driverClassId === undefined) {
-          const classResult: { driverClassId: Id<"driverClasses"> } = await ctx.runMutation(
-            internal.driverClasses.getOrCreate,
-            { seriesId: args.championshipId, className: carClass },
-          );
-          driverClassId = classResult.driverClassId;
-          classIds.set(carClass, driverClassId);
-        }
 
         const result = await runImportOrUpdateDriver(ctx, {
           championshipId: args.championshipId,
@@ -108,7 +96,7 @@ export const runDriverImport = internalAction({
           driverName: simgridDriver.realName,
           username: simgridDriver.username,
           steamId: simgridDriver.steam64Id || undefined,
-          driverClassId,
+          driverClassName: simgridDriver.carClass || undefined,
         });
         
         results.push({
