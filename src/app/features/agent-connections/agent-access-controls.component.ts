@@ -238,7 +238,6 @@ export class AgentAccessControlsComponent {
         const haystack = [
           user.name,
           user.officialName ?? "",
-          user.discordUsername ?? "",
           user.role?.displayName ?? "",
           user.role?.name ?? "",
         ].join(" ").toLowerCase();
@@ -255,7 +254,7 @@ export class AgentAccessControlsComponent {
 
       const usersQuery = this.convex.createReactiveQuery(
         api.users.list,
-        {},
+        { sessionToken: token },
         (data) => {
           this.users.set(data);
         },
@@ -330,7 +329,6 @@ export class AgentAccessControlsComponent {
     this.saving.set(true);
     try {
       const saved = await this.convex.action(api.agentTokens.updateAccessPolicy, {
-        sessionToken: this.sessionToken(),
         allowedRoles: this.draftRoles(),
         allowedUserIds: this.draftUserIds(),
       });

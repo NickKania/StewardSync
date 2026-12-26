@@ -154,10 +154,10 @@ async function verifyActor(ctx: ActionCtx, accessToken: string): Promise<Verifie
 }
 
 export const getLinkedEvidenceForReport = action({
-  args: { discordAccessToken: v.string(), reportId: v.id("reports") },
-  handler: async (ctx, { discordAccessToken, reportId }): Promise<LinkedSelfReportEvidence | null> =>
+  args: { sessionToken: v.string(), reportId: v.id("reports") },
+  handler: async (ctx, { sessionToken, reportId }): Promise<LinkedSelfReportEvidence | null> =>
     ctx.runQuery(internal.selfReportLinking.getLinkedEvidenceVerified, {
-      ...await verifyActor(ctx, discordAccessToken), reportId,
+      ...await verifyActor(ctx, sessionToken), reportId,
     }),
 });
 
@@ -182,18 +182,18 @@ export const getLinkedEvidenceVerified = internalQuery({
 });
 
 export const linkSelfReportToReport = action({
-  args: { discordAccessToken: v.string(), ...linkArgs },
-  handler: async (ctx, { discordAccessToken, ...link }): Promise<{ reportId: Id<"reports"> }> =>
+  args: { sessionToken: v.string(), ...linkArgs },
+  handler: async (ctx, { sessionToken, ...link }): Promise<{ reportId: Id<"reports"> }> =>
     ctx.runMutation(internal.selfReportLinking.linkSelfReportVerified, {
-      ...await verifyActor(ctx, discordAccessToken), ...link,
+      ...await verifyActor(ctx, sessionToken), ...link,
     }),
 });
 
 export const unlinkSelfReport = action({
-  args: { discordAccessToken: v.string(), ...unlinkArgs },
-  handler: async (ctx, { discordAccessToken, ...link }): Promise<{ reportId: Id<"reports"> }> =>
+  args: { sessionToken: v.string(), ...unlinkArgs },
+  handler: async (ctx, { sessionToken, ...link }): Promise<{ reportId: Id<"reports"> }> =>
     ctx.runMutation(internal.selfReportLinking.unlinkSelfReportVerified, {
-      ...await verifyActor(ctx, discordAccessToken), ...link,
+      ...await verifyActor(ctx, sessionToken), ...link,
     }),
 });
 
@@ -287,7 +287,7 @@ export const unlinkSelfReportVerified = internalMutation({
 
 const analysisArgs = {
   eventId: v.id("events"),
-  discordAccessToken: v.string(),
+  sessionToken: v.string(),
   autoLink: v.optional(v.boolean()),
   minConfidence: v.optional(v.number()),
   debug: v.optional(v.boolean()),
@@ -296,7 +296,7 @@ const analysisArgs = {
 
 interface AnalysisArgs {
   eventId: Id<"events">;
-  discordAccessToken: string;
+  sessionToken: string;
   autoLink?: boolean;
   minConfidence?: number;
   debug?: boolean;
@@ -309,7 +309,7 @@ async function processMessages(
   args: AnalysisArgs,
   suppliedBatch?: Pick<FetchedChannelBatch, "messages" | "truncated">,
 ): Promise<LinkingResult> {
-  const actor = await verifyActor(ctx, args.discordAccessToken);
+  const actor = await verifyActor(ctx, args.sessionToken);
   const context = await ctx.runQuery(internal.selfReportLinking.getEventReportsWithDrivers, { ...actor, eventId: args.eventId });
   if (suppliedBatch?.messages.some(({ authorId }) => authorId && !isDiscordAuthorId(authorId, !!actor.testSessionToken))) {
     throw new UserFacingError("Enter a valid Discord author ID");
