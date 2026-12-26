@@ -37,6 +37,9 @@ it("uses a ZIP export, imports only the sanitized ZIP, and cleans the workspace"
 
   const importList = join(root, "import-list.txt");
   const importedUsers = join(root, "imported-users.jsonl");
+  // Keep the fixture independent of the host's NVM and installed Node versions.
+  const fakeNvm = join(fakeBin, "nvm");
+  await writeFile(fakeNvm, '#!/usr/bin/env bash\n[[ "$*" == "use 20" ]]\n', { mode: 0o755 });
   const fakeBun = join(fakeBin, "bun");
   await writeFile(fakeBun, `#!/usr/bin/env bash
 set -euo pipefail
