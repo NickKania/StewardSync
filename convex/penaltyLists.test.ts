@@ -1,4 +1,6 @@
 import { expect, it, mock } from "bun:test";
+import { asActor } from "../tests/session";
+import type { Id } from "./_generated/dataModel";
 import { list } from "./penalties";
 import * as seriesPenalties from "./seriesPenalties";
 
@@ -32,17 +34,18 @@ function query(table: string) {
 }
 
 for (const [name, fn, args, expected, reads] of [
-  ["penalties.list", list, {}, joined, 2],
-  ["seriesPenalties.list", seriesPenalties.list, {}, detailed, 5],
-  ["seriesPenalties.listBySeries", seriesPenalties.listBySeries, { seriesId: "s1" },
+  ["penalties.list", asActor(list), {}, joined, 2],
+  ["seriesPenalties.list", asActor(seriesPenalties.list), {}, detailed, 5],
+  ["seriesPenalties.listBySeries", asActor(seriesPenalties.listBySeries), { seriesId: "s1" as Id<"series"> },
     [detailed[0], detailed[2]], 4],
 ] as const) {
   it(`${name} preserves join order and reads each referenced document once`, async () => {
     const get = mock(async (id: string) => id === "missing" ? null : { _id: id });
     const db = { query, get };
-    const handler = fn as unknown as { _handler(ctx: { db: typeof db }, args: object): Promise<unknown> };
-    const result = await handler._handler({ db }, args);
+    const result = await fn._handler({ db }, args);
     expect(result).toEqual(expected);
-    expect(get).toHaveBeenCalledTimes(reads);
+    // asActor forwards the user lookup to get and handles session and role reads itself.
+    const joins = get.mock.calls.filter(([id]) => id !== "actor");
+    expect(joins).toHaveLength(reads);
   });
 }

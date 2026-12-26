@@ -1,9 +1,9 @@
-import { mutation } from "./_generated/server";
+import { protectedMutation } from "./lib/protected";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { requireExactRole } from "./lib/auth";
 
-export const createDriverMeetingThread = mutation({
+export const createDriverMeetingThread = protectedMutation("userId")({
   args: {
     driverId: v.id("drivers"),
     initialMessage: v.string(),

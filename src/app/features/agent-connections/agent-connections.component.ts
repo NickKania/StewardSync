@@ -42,7 +42,12 @@ type AgentToken = FunctionReturnType<typeof api.agentTokens.list>[number];
             Agents cannot change data or issue rulings.
           </p>
         </div>
-        <app-button [disabled]="!verified() || !!list()?.error()" (onClick)="openCreate()">Create Agent Token</app-button>
+        <div class="flex flex-wrap gap-2">
+          <app-button [disabled]="!verified() || !!list()?.error()" (onClick)="openCreate()">Create Agent Token</app-button>
+          @if (verified() && queryHasActiveTokens()) {
+            <app-button variant="danger" [disabled]="busy()" (onClick)="revokeAll()">Revoke My Tokens</app-button>
+          }
+        </div>
       </header>
 
       @if (!verified() || list()?.error()) {
@@ -178,7 +183,6 @@ type AgentToken = FunctionReturnType<typeof api.agentTokens.list>[number];
           <label>Expiration
             <select class="input mt-1" [ngModel]="days()" (ngModelChange)="days.set($event)">
               @for (duration of [30, 90, 365]; track duration) { <option [ngValue]="duration">{{ duration }} days</option> }
-              <option [ngValue]="null">Never</option>
             </select>
           </label>
           <div class="flex flex-wrap items-center justify-between sm:col-span-2">
@@ -266,12 +270,13 @@ export class AgentConnectionsComponent {
   readonly secret = signal<string | null>(null);
   readonly busy = signal(false);
   readonly name = signal("");
-  readonly days = signal<number | null>(90);
+  readonly days = signal<number>(90);
   readonly role = signal<AgentRole>("driver");
   readonly roles = computed(() => AGENT_ROLES.filter(role => isRoleAtLeast(this.auth.userRole() ?? "driver", role)));
   readonly definitions = AGENT_SCOPE_DEFINITIONS;
   readonly scopes = signal<AgentReadScope[]>([]);
   readonly allowed = computed(() => this.definitions.filter(def => isRoleAtLeast(this.role(), def.minRole)).map(def => def.scope));
+  readonly queryHasActiveTokens = computed(() => !!this.list()?.data()?.some(item => item.status === "active"));
 
   constructor() {
     effect(() => {
@@ -322,7 +327,7 @@ export class AgentConnectionsComponent {
     try {
       const result = await this.convex.action(api.agentTokens.create, {
         sessionToken, name: this.name().trim(), roleScope: this.role(),
-        scopes: this.scopes(), expiresInDays: this.days() ?? undefined,
+        scopes: this.scopes(), expiresInDays: this.days(),
       });
       this.creating.set(false);
       if (ownerId === this.auth.getUserId()) this.secret.set(result.token);
@@ -348,6 +353,21 @@ export class AgentConnectionsComponent {
     }
   }
 
+  async revokeAll(): Promise<void> {
+    const sessionToken = this.session();
+    if (!sessionToken || this.busy()) return;
+    if (!window.confirm("Revoke every MCP token owned by your account? This cannot be undone.")) return;
+    this.busy.set(true);
+    try {
+      await this.convex.action(api.agentTokens.revokeAll, { sessionToken });
+      this.toast.success("All of your MCP tokens were revoked.");
+    } catch {
+      this.toast.error("Could not revoke your MCP tokens. Check your session and try again.");
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   async copy(value: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(value);
@@ -363,7 +383,7 @@ export class AgentConnectionsComponent {
 
   private session(): string | null {
     try {
-      const token = this.auth.requireDiscordAccessToken();
+      const token = this.auth.requireSessionToken();
       this.verified.set(true);
       return token;
     } catch {

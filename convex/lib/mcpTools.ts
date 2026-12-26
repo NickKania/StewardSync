@@ -171,7 +171,7 @@ export const MCP_TOOLS = [
   tool(
     "list_reports",
     "List reports",
-    "Search incident reports. Drivers see finalized reports and reports involving them.",
+    "Search incident reports. Drivers see reports they filed and finalized reports involving their linked drivers.",
     "read:reports",
     "driver",
     {

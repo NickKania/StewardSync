@@ -1,5 +1,7 @@
+import { getPenalty, publicUser, requireStaff } from "./lib/reportAccess";
 import { publicReport } from "./lib/selfReportEvidence";
-import { action, internalMutation, mutation, query } from "./_generated/server";
+import { action, internalMutation } from "./_generated/server";
+import { protectedQuery as query, protectedMutation } from "./lib/protected";
 import { internal } from "./_generated/api";
 import { requireCorrectionActor } from "./lib/discordAuth";
 import { assertCorrectionActorAndTarget } from "./lib/testMode";
@@ -52,6 +54,7 @@ function assertCurrentIncident(
 export const list = query({
   args: {},
   handler: async (ctx) => {
+    requireStaff(ctx);
     const reviews = await ctx.db.query("reviews").order("desc").collect();
 
     const populatedReviews = await Promise.all(
@@ -66,14 +69,14 @@ export const list = query({
           ? {
               ...linkedReview,
               reviewer: linkedReview.userId
-                ? await ctx.db.get(linkedReview.userId)
+                ? publicUser(await ctx.db.get(linkedReview.userId))
                 : null,
             }
           : null;
 
         return {
           ...review,
-          reviewer: user,
+          reviewer: publicUser(user),
           report: report ? publicReport(report) : null,
           linkedReview: linkedReviewWithReviewer,
         };
@@ -87,6 +90,7 @@ export const list = query({
 export const getByReport = query({
   args: { reportId: v.id("reports") },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const reviews = await ctx.db
       .query("reviews")
       .withIndex("by_report", (q) => q.eq("reportId", args.reportId))
@@ -103,14 +107,14 @@ export const getByReport = query({
           ? {
               ...linkedReview,
               reviewer: linkedReview.userId
-                ? await ctx.db.get(linkedReview.userId)
+                ? publicUser(await ctx.db.get(linkedReview.userId))
                 : null,
             }
           : null;
 
         return {
           ...review,
-          reviewer: user,
+          reviewer: publicUser(user),
           linkedReview: linkedReviewWithReviewer,
         };
       }),
@@ -123,6 +127,7 @@ export const getByReport = query({
 export const getByUser = query({
   args: { userId: v.id("users") },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const reviews = await ctx.db
       .query("reviews")
       .withIndex("by_user", (q) => q.eq("userId", args.userId))
@@ -133,7 +138,7 @@ export const getByUser = query({
       reviews.map(async (review) => {
         const report = await ctx.db.get(review.reportId);
         const recommendedPenaltyObj = review.recommendedPenalty
-          ? await ctx.db.get(review.recommendedPenalty as any)
+          ? await getPenalty(ctx, review.recommendedPenalty)
           : null;
         return {
           ...review,
@@ -150,6 +155,7 @@ export const getByUser = query({
 export const getById = query({
   args: { reviewId: v.id("reviews") },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     const review = await ctx.db.get(args.reviewId);
     if (!review) return null;
 
@@ -163,21 +169,21 @@ export const getById = query({
       ? {
           ...linkedReview,
           reviewer: linkedReview.userId
-            ? await ctx.db.get(linkedReview.userId)
+            ? publicUser(await ctx.db.get(linkedReview.userId))
             : null,
         }
       : null;
 
     return {
       ...review,
-      reviewer: user,
+      reviewer: publicUser(user),
       report: report ? publicReport(report) : null,
       linkedReview: linkedReviewWithReviewer,
     };
   },
 });
 
-export const create = mutation({
+export const create = protectedMutation("userId")({
   args: {
     userId: v.id("users"),
     expectedIncidentChangedAt: expectedIncidentChangedAtValidator,
@@ -410,10 +416,10 @@ const reviewCorrectionArgs = {
 
 /** Verify the actor before correcting a recorded assessment. */
 export const correct = action({
-  args: { discordAccessToken: v.string(), ...reviewCorrectionArgs },
+  args: { sessionToken: v.string(), ...reviewCorrectionArgs },
   handler: async (ctx, args): Promise<Result<Id<"reviews">>> => {
-    const { discordAccessToken, ...updates } = args;
-    const { userId: currentUserId, testSessionToken } = await requireCorrectionActor(ctx, discordAccessToken);
+    const { sessionToken, ...updates } = args;
+    const { userId: currentUserId, testSessionToken } = await requireCorrectionActor(ctx, sessionToken);
     return await ctx.runMutation(internal.reviews.correctVerified, { ...updates, currentUserId, testSessionToken });
   },
 });
@@ -483,7 +489,7 @@ export const correctVerified = internalMutation({
   },
 });
 
-export const update = mutation({
+export const update = protectedMutation("userId")({
   args: {
     reviewId: v.id("reviews"),
     userId: v.id("users"),
@@ -595,7 +601,7 @@ export const update = mutation({
   },
 });
 
-export const updateWithSecondSteward = mutation({
+export const updateWithSecondSteward = protectedMutation("userId")({
   args: {
     reviewId: v.id("reviews"),
     userId: v.id("users"),
@@ -818,7 +824,7 @@ export const updateWithSecondSteward = mutation({
   },
 });
 
-export const remove = mutation({
+export const remove = protectedMutation("currentUserId")({
   args: { currentUserId: v.id("users"), reviewId: v.id("reviews") },
   handler: async (ctx, args) => {
     await requireExactRole(ctx, args.currentUserId, ["steward", "head_steward", "league_manager"]);
@@ -843,6 +849,7 @@ export const remove = mutation({
 export const getStats = query({
   args: { userId: v.optional(v.id("users")) },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     let reviews;
 
     if (args.userId) {
@@ -925,6 +932,7 @@ export const search = query({
     offset: v.number(),
   },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     let reviews = await ctx.db.query("reviews").order("desc").collect();
 
     const populatedReviews = await Promise.all(
@@ -939,14 +947,14 @@ export const search = query({
           ? {
               ...linkedReview,
               reviewer: linkedReview.userId
-                ? await ctx.db.get(linkedReview.userId)
+                ? publicUser(await ctx.db.get(linkedReview.userId))
                 : null,
             }
           : null;
 
         return {
           ...review,
-          reviewer: user,
+          reviewer: publicUser(user),
           report: report ? publicReport(report) : null,
           linkedReview: linkedReviewWithReviewer,
         };
@@ -1051,6 +1059,7 @@ export const searchCount = query({
     endDate: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    requireStaff(ctx);
     let reviews = await ctx.db.query("reviews").collect();
 
     if (args.searchQuery) {
