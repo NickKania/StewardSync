@@ -117,6 +117,18 @@ export const list = protectedQuery({
   },
 });
 
+export const listDashboardLinks = protectedQuery({
+  args: {},
+  handler: async (ctx) => {
+    const drivers = await ctx.db
+      .query("drivers")
+      .withIndex("by_user_id", (q) => q.eq("userId", ctx.actor.userId))
+      .collect();
+
+    return drivers.map(({ _id, championshipId }) => ({ _id, championshipId }));
+  },
+});
+
 export const getById = protectedQuery({
   args: { driverId: v.id("drivers") },
   handler: async (ctx, args) => {
