@@ -71,6 +71,8 @@ exit 1
     cwd: process.cwd(),
     env: {
       ...process.env,
+      // Keep the sync script from sourcing the runner's ~/.nvm/nvm.sh.
+      HOME: root,
       PATH: `${fakeBin}:${process.env.PATH}`,
       FIXTURE_ZIP: fixtureZip,
       IMPORT_LIST: importList,
