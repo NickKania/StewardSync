@@ -27,7 +27,7 @@ export class AgentAccessService {
 
         const query = this.convex.createReactiveQuery(
           this.convex.api.agentTokens.getMyAccess,
-          { userId },
+          {},
           (access) => {
             this.remoteCanAccess.set(access.canAccess);
           },
@@ -47,8 +47,9 @@ export class AgentAccessService {
     try {
       const access = await this.convex.query(
         this.convex.api.agentTokens.getMyAccess,
-        { userId },
+        {},
       );
+      if (this.authService.getUserId() !== userId) return false;
       this.remoteCanAccess.set(access.canAccess);
       return access.canAccess;
     } catch {

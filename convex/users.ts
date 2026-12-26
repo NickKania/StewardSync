@@ -1,32 +1,57 @@
-import { mutation, query } from "./_generated/server";
+import { recordChange } from "./lib/audit";
+import { protectedMutation, protectedQuery } from "./lib/protected";
 import { v } from "convex/values";
 import { requireRole } from "./lib/auth";
 import { UserFacingError } from "./lib/errors";
+import { revokeAllSessionsForUser } from "./lib/userSessions";
 
-export const list = query({
+export const list = protectedQuery({
   args: {},
   handler: async (ctx) => {
+    if (!["steward", "head_steward", "event_manager", "league_manager"].includes(ctx.actor.role)) {
+      throw new UserFacingError("Unauthorized");
+    }
     const [users, roles] = await Promise.all([
       ctx.db.query("users").collect(),
       ctx.db.query("roles").collect(),
     ]);
     const rolesById = new Map(roles.map((role) => [role._id, role]));
-    return users.map((user) => ({ ...user, role: rolesById.get(user.roleId) ?? null }));
+    return users.map((user) => ({
+      _id: user._id,
+      name: user.name,
+      avatarUrl: user.avatarUrl,
+      roleId: user.roleId,
+      officialName: user.officialName,
+      createdAt: user.createdAt,
+      role: rolesById.get(user.roleId) ?? null,
+    }));
   },
 });
 
-export const getById = query({
+export const getById = protectedQuery({
   args: { userId: v.id("users") },
   handler: async (ctx, args) => {
+    if (ctx.actor.userId !== args.userId && ctx.actor.role !== "league_manager" &&
+        !["event_manager", "head_steward", "steward"].includes(ctx.actor.role)) {
+      throw new UserFacingError("Unauthorized");
+    }
     const user = await ctx.db.get(args.userId);
     if (!user) return null;
 
     const role = await ctx.db.get(user.roleId);
-    return { ...user, role };
+    return {
+      _id: user._id,
+      name: user.name,
+      avatarUrl: user.avatarUrl,
+      roleId: user.roleId,
+      officialName: user.officialName,
+      createdAt: user.createdAt,
+      role,
+    };
   },
 });
 
-export const updateRole = mutation({
+export const updateRole = protectedMutation("currentUserId")({
   args: {
     userId: v.id("users"),
     roleId: v.id("roles"),
@@ -50,20 +75,27 @@ export const updateRole = mutation({
     }
 
     await ctx.db.patch(userId, { roleId });
+    // A role change changes the account's authorization boundary. Require a
+    // fresh authenticated session so existing browser credentials cannot retain
+    // the previous privileges.
+    await revokeAllSessionsForUser(ctx, userId);
     return userId;
   },
 });
 
-export const listRoles = query({
+export const listRoles = protectedQuery({
   args: {},
   handler: async (ctx) => {
     return await ctx.db.query("roles").collect();
   },
 });
 
-export const listStewards = query({
+export const listStewards = protectedQuery({
   args: {},
   handler: async (ctx) => {
+    if (!["steward", "head_steward", "event_manager", "league_manager"].includes(ctx.actor.role)) {
+      throw new UserFacingError("Unauthorized");
+    }
     const [users, roles] = await Promise.all([
       ctx.db.query("users").collect(),
       ctx.db.query("roles").collect(),
@@ -73,12 +105,21 @@ export const listStewards = query({
       .map((role) => [role._id, role]));
     return users.flatMap((user) => {
       const role = stewardRoles.get(user.roleId);
-      return role ? [{ ...user, role }] : [];
+      return role ? [{
+        _id: user._id,
+        name: user.name,
+        avatarUrl: user.avatarUrl,
+        roleId: user.roleId,
+        officialName: user.officialName,
+        discordUsername: user.discordUsername,
+        createdAt: user.createdAt,
+        role,
+      }] : [];
     });
   },
 });
 
-export const updateOfficialName = mutation({
+export const updateOfficialName = protectedMutation("currentUserId")({
   args: {
     userId: v.id("users"),
     officialName: v.string(),
@@ -100,7 +141,7 @@ export const updateOfficialName = mutation({
   },
 });
 
-export const updateNote = mutation({
+export const updateNote = protectedMutation("currentUserId")({
   args: {
     userId: v.id("users"),
     note: v.string(),
@@ -118,5 +159,20 @@ export const updateNote = mutation({
     });
 
     return userId;
+  },
+});
+
+/** Revoke all browser credentials for a suspected compromise without changing roles. */
+export const revokeUserSessions = protectedMutation("currentUserId")({
+  args: { currentUserId: v.id("users"), userId: v.id("users") },
+  handler: async (ctx, { userId }) => {
+    await requireRole(ctx, ctx.actor.userId, ["league_manager"]);
+    if (userId === ctx.actor.userId) throw new UserFacingError("Use your account menu to sign yourself out.");
+    if (!await ctx.db.get(userId)) throw new UserFacingError("User not found");
+    await revokeAllSessionsForUser(ctx, userId);
+    await recordChange(ctx, {
+      tableName: "users", documentId: userId, fieldName: "sessionsRevokedAt",
+      toValue: Date.now(), changedByUserId: ctx.actor.userId,
+    });
   },
 });
