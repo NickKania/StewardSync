@@ -43,7 +43,7 @@ const api = {
   series: { getById: "series", listActive: "active" },
   events: { list: "events" },
   statistics: { getSeriesLicensePointsWithPenalties: "points" },
-  driverClasses: { getDriverClassesWithUsage: "classes" },
+  driverClasses: { listBySeries: "classes" },
   penalties: { getBySeries: "incidents", create: "createIncident", update: "updateIncident" },
   seriesPenalties: { listBySeries: "rules", create: "createRule", update: "updateRule" },
   seriesPenaltyThresholds: {
@@ -62,7 +62,7 @@ function setup(id = "s1") {
   const navigate = mock();
   const query = mock(async (name: string, args: { id?: string }): Promise<unknown> => {
     if (name === "series") return args.id === "missing" ? null : { ...series, _id: args.id };
-    if (name === "classes") return [{ _id: "class" }];
+    if (name === "classes") return [{ _id: "class", className: "Pro" }];
     return [];
   });
   const mutation = mock(async () => "rule");
@@ -156,6 +156,7 @@ describe("SeriesPenaltiesPageComponent", () => {
     const { page, mutation, query } = await load();
     await page.openRule();
     expect(query).toHaveBeenCalledWith("classes", { seriesId: "s1" });
+    expect(page.classes()).toEqual([{ _id: "class", className: "Pro" }]);
     page.close();
     expect(page.rule()).toBeNull();
     await page.openRule();
