@@ -100,6 +100,7 @@ it("lists enriched series in descending order using each series' indexed records
         return {
           collect: async () => {
             if (id === "old") return [];
+            if (table === "driverClasses") return [{}];
             return table === "events"
               ? [{ ...next, seriesId: id }]
               : [{ isActive: false }, {}];
@@ -114,10 +115,12 @@ it("lists enriched series in descending order using each series' indexed records
   expect(lookups).toEqual(series.flatMap(({ _id }) => [
     ["events", "by_series", "seriesId", _id],
     ["drivers", "by_championship", "championshipId", _id],
+    ["driverClasses", "by_series", "seriesId", _id],
   ]));
   expect(result).toEqual([
     {
       ...series[0],
+      classCount: 1,
       startDate: next.eventDate,
       endDate: next.eventDate,
       eventCount: 1,
@@ -125,7 +128,7 @@ it("lists enriched series in descending order using each series' indexed records
       signedUpDriverCount: 1,
       totalDriverCount: 2,
     },
-    { ...series[1], ...emptySchedule, signedUpDriverCount: 0, totalDriverCount: 0 },
+    { ...series[1], ...emptySchedule, classCount: 0, signedUpDriverCount: 0, totalDriverCount: 0 },
   ]);
 });
 

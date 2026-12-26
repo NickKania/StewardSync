@@ -18,7 +18,7 @@ export const listForManagement = query({
 
     return Promise.all(
       series.map(async (s) => {
-        const [events, drivers] = await Promise.all([
+        const [events, drivers, classes] = await Promise.all([
           ctx.db
             .query("events")
             .withIndex("by_series", (q) => q.eq("seriesId", s._id))
@@ -27,8 +27,12 @@ export const listForManagement = query({
             .query("drivers")
             .withIndex("by_championship", (q) => q.eq("championshipId", s._id))
             .collect(),
+          ctx.db
+            .query("driverClasses")
+            .withIndex("by_series", (q) => q.eq("seriesId", s._id))
+            .collect(),
         ]);
-        return buildSeriesManagementRow(s, events, drivers, now);
+        return { ...buildSeriesManagementRow(s, events, drivers, now), classCount: classes.length };
       }),
     );
   },
