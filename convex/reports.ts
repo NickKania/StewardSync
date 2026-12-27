@@ -734,6 +734,10 @@ export const markAsReviewed = protectedMutation("currentUserId")({
       throw new Error("Report not found");
     }
 
+    if (report.isFinalized || report.status === "finalized" || report.status === "rejected") {
+      throw new UserFacingError("Cannot mark a finalized or rejected report as reviewed");
+    }
+
     // Check if there's at least one review
     const reviews = await ctx.db
       .query("reviews")
@@ -902,6 +906,21 @@ export const updateFinalizedDecision = protectedMutation("userId")({
       isSelfReport: args.isSelfReport,
     };
 
+    const conflict = await checkUserDriverConflict(ctx, args.userId, report);
+    if (conflict.hasConflict) {
+      return failure("You cannot edit this decision because you are involved in the incident.");
+    }
+
+    // Fault can be assigned to a third driver, including one being cleared by this edit.
+    for (const driverId of new Set([report.atFaultDriverId, updates.atFaultDriverId])) {
+      if (!driverId || driverId === report.reportingDriverId || driverId === report.reportedDriverId) {
+        continue;
+      }
+      if ((await ctx.db.get(driverId))?.userId === args.userId) {
+        return failure("You cannot edit this decision because you are involved as an at-fault driver.");
+      }
+    }
+
     const atFaultDriverError = await validateAtFaultDriverForReport(
       ctx,
       report,
@@ -970,6 +989,15 @@ export const createBySteward = protectedMutation("reportingUserId")({
   },
   handler: async (ctx, args) => {
     await requireExactRole(ctx, args.reportingUserId, ["steward", "head_steward", "league_manager"]);
+    if (
+      args.isAdjusted &&
+      (!args.adjustedReason || args.adjustedReason.trim() === "")
+    ) {
+      return failure(
+        "Adjusted reason is required when the incident is marked as adjusted",
+      );
+    }
+
     const now = Date.now();
 
     const event = await ctx.db.get(args.eventId);
@@ -1047,15 +1075,6 @@ export const createBySteward = protectedMutation("reportingUserId")({
       updatedAt: now,
     });
 
-    if (
-      args.isAdjusted &&
-      (!args.adjustedReason || args.adjustedReason.trim() === "")
-    ) {
-      return failure(
-        "Adjusted reason is required when the incident is marked as adjusted",
-      );
-    }
-
     const reviewData = {
       userId: args.reportingUserId,
       reportId: reportId,
@@ -1112,6 +1131,11 @@ export const reject = protectedMutation("currentUserId")({
 
     if (report.isFinalized) {
       return failure("Report is already finalized");
+    }
+
+    const conflict = await checkUserDriverConflict(ctx, args.currentUserId, report);
+    if (conflict.hasConflict) {
+      return failure("You cannot reject this report because you are involved in the incident.");
     }
 
     await ctx.db.patch(args.reportId, {
@@ -1477,6 +1501,7 @@ export const getEventExportData = query({
         }
 
         const atFaultDriverId =
+          (report.status === "reviewed" && review?.atFaultDriverId) ||
           report.atFaultDriverId || report.reportedDriverId;
         const atFaultDriver = await ctx.db.get(atFaultDriverId);
 

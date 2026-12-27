@@ -35,3 +35,30 @@ it('requires a league manager and fresh confirmation for the selected account', 
   page.openEditModal({ _id: 'manager' });
   expect(page.canRevokeSessions()).toBeFalse();
 });
+
+it('keeps the modal locked and saves the original user and name across the role update', async () => {
+  const mutation = mock(async () => undefined);
+  const injector = Injector.create({ providers: [
+    { provide: ConvexService, useValue: { api, mutation } },
+    { provide: AuthService, useValue: { getUserId: () => 'manager' } },
+    { provide: ToastService, useValue: { success: mock(), error: mock() } },
+  ] });
+  const page = runInInjectionContext(injector, () => new UserManagementComponent());
+  page.openEditModal({ _id: 'one', roleId: 'driver', officialName: 'First' });
+  page.selectedRoleId = 'steward';
+  page.selectedOfficialName = 'Updated';
+  const pending = page.saveChanges();
+  page.closeEditModal();
+  page.openEditModal({ _id: 'two' });
+  expect(page.selectedUser?._id).toBe('one');
+  expect(page.showEditModal).toBeTrue();
+  page.selectedUser = null;
+  page.selectedOfficialName = 'Other';
+  await pending;
+  expect(mutation.mock.calls).toEqual([
+    [api.users.updateRole, { userId: 'one', roleId: 'steward', currentUserId: 'manager' }],
+    [api.users.updateOfficialName, { userId: 'one', officialName: 'Updated', currentUserId: 'manager' }],
+  ]);
+  expect(page.saving()).toBeFalse();
+  expect(page.showEditModal).toBeFalse();
+});

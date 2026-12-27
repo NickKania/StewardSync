@@ -235,6 +235,21 @@ describe("reports.update reportedDriverId", () => {
     expect(docs["rev1"].assessedReportedDriverId).toBe("dOld");
   });
 
+  for (const state of [
+    { status: "pending", isFinalized: true },
+    { status: "finalized", isFinalized: false },
+    { status: "rejected", isFinalized: false },
+    { status: "rejected", isFinalized: true },
+  ]) {
+    it(`prevents marking ${state.status} reports reviewed when isFinalized=${state.isFinalized}`, async () => {
+      const report = { ...baseDocs().rep1, ...state };
+      const { ctx, docs } = createCtx({ rep1: report }, [{ _id: "review", reportId: "rep1" }]);
+      await expect(markReviewedHandler(ctx, { reportId: "rep1", currentUserId: "stewardUser" }))
+        .rejects.toThrow("finalized or rejected");
+      expect(docs.rep1).toEqual(report);
+    });
+  }
+
   it("markAsReviewed counts reviews of a previous reported driver", async () => {
     const { ctx, docs } = createCtx({}, [
       {

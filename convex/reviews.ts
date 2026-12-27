@@ -6,7 +6,8 @@ import { internal } from "./_generated/api";
 import { requireCorrectionActor } from "./lib/discordAuth";
 import { assertCorrectionActorAndTarget } from "./lib/testMode";
 import { v } from "convex/values";
-import type { Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   checkUserDriverConflict,
   maybeMarkReportReviewed,
@@ -183,6 +184,31 @@ export const getById = query({
   },
 });
 
+const REVIEWER_ROLES = ["steward", "head_steward", "league_manager"];
+
+async function validateSecondSteward(
+  ctx: QueryCtx,
+  report: Doc<"reports">,
+  primaryId: Id<"users">,
+  secondId: Id<"users">,
+) {
+  if (secondId === primaryId) return "The second steward must be a different reviewer.";
+  const steward = await ctx.db.get(secondId);
+  if (!steward) return "Second steward not found.";
+  const role = await ctx.db.get(steward.roleId);
+  if (!role || !REVIEWER_ROLES.includes(role.name)) {
+    return "The second steward must have a reviewer role.";
+  }
+
+  const conflict = await checkUserDriverConflict(ctx, secondId, report);
+  if (conflict.hasConflict) {
+    const involvement = conflict.conflictType?.replace("_", " ");
+    const name = conflict.driverName ? ` (${conflict.driverName})` : "";
+    return `${steward.name || "The second steward"} cannot review this report because they are involved as the ${involvement}${name}.`;
+  }
+  return null;
+}
+
 export const create = protectedMutation("userId")({
   args: {
     userId: v.id("users"),
@@ -201,7 +227,7 @@ export const create = protectedMutation("userId")({
     adjustedReason: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireExactRole(ctx, args.userId, ["steward", "head_steward", "league_manager"]);
+    await requireExactRole(ctx, args.userId, REVIEWER_ROLES);
     const report = await ctx.db.get(args.reportId);
     if (!report) {
       throw new Error("Report not found");
@@ -229,22 +255,8 @@ export const create = protectedMutation("userId")({
     }
 
     if (args.secondStewardId) {
-      const secondConflict = await checkUserDriverConflict(
-        ctx,
-        args.secondStewardId,
-        report,
-      );
-      if (secondConflict.hasConflict) {
-        const secondSteward = await ctx.db.get(args.secondStewardId);
-        const getConflictTypeText = (type: string) => {
-          if (type === "reporting_user") return "reporting user";
-          if (type === "reporting_driver") return "reporting driver";
-          return "reported driver";
-        };
-        return failure(
-          `${secondSteward?.name || "The second steward"} cannot review this report because they are involved as the ${getConflictTypeText(secondConflict.conflictType!)}${secondConflict.driverName ? ` (${secondConflict.driverName})` : ""}.`,
-        );
-      }
+      const error = await validateSecondSteward(ctx, report, args.userId, args.secondStewardId);
+      if (error) return failure(error);
     }
 
     const existingReview = await ctx.db
@@ -498,7 +510,7 @@ export const update = protectedMutation("userId")({
     adjustedReason: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireExactRole(ctx, args.userId, ["steward", "head_steward", "league_manager"]);
+    await requireExactRole(ctx, args.userId, REVIEWER_ROLES);
     const { reviewId, userId, expectedIncidentChangedAt, ...updates } = args;
 
     const review = await ctx.db.get(reviewId);
@@ -609,7 +621,7 @@ export const updateWithSecondSteward = protectedMutation("userId")({
     adjustedReason: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireExactRole(ctx, args.userId, ["steward", "head_steward", "league_manager"]);
+    await requireExactRole(ctx, args.userId, REVIEWER_ROLES);
     const review = await ctx.db.get(args.reviewId);
     if (!review) {
       throw new Error("Review not found");
@@ -628,23 +640,8 @@ export const updateWithSecondSteward = protectedMutation("userId")({
       return failure("Cannot update a review for a finalized report");
     }
 
-    // Check if second steward has driver conflict
-    const secondConflict = await checkUserDriverConflict(
-      ctx,
-      args.secondStewardId,
-      report,
-    );
-    if (secondConflict.hasConflict) {
-      const secondSteward = await ctx.db.get(args.secondStewardId);
-      const getConflictTypeText = (type: string) => {
-        if (type === "reporting_user") return "reporting user";
-        if (type === "reporting_driver") return "reporting driver";
-        return "reported driver";
-      };
-      return failure(
-        `${secondSteward?.name || "The second steward"} cannot review this report because they are involved as the ${getConflictTypeText(secondConflict.conflictType!)}${secondConflict.driverName ? ` (${secondConflict.driverName})` : ""}.`,
-      );
-    }
+    const error = await validateSecondSteward(ctx, report, review.userId, args.secondStewardId);
+    if (error) return failure(error);
 
     // Validate that adjustedReason is provided when isAdjusted is true
     if (
@@ -718,63 +715,58 @@ export const updateWithSecondSteward = protectedMutation("userId")({
       });
     }
 
-    const linkedReview = review.linkedReviewId
-      ? await ctx.db.get(review.linkedReviewId)
-      : null;
-    if (linkedReview) {
-      // Linked reviews share the jointly submitted assessment (mirroring
-      // create-with-second-steward), so copy it before stamping freshness.
-      await ctx.db.patch(linkedReview._id, {
+    const peers = (await ctx.db
+      .query("reviews")
+      .withIndex("by_report", (q) => q.eq("reportId", review.reportId))
+      .collect()).filter((peer) => peer._id !== args.reviewId);
+
+    // Prefer the selected steward's own review. Only reassign a previous
+    // joint review if it still links back and the steward has no review.
+    const partner = peers.find((peer) => peer.userId === args.secondStewardId)
+      ?? peers.find((peer) => peer._id === review.linkedReviewId && peer.linkedReviewId === args.reviewId);
+
+    for (const peer of peers) {
+      if (peer._id === partner?._id) continue;
+      if (peer.linkedReviewId === args.reviewId || (partner && peer.linkedReviewId === partner._id)) {
+        await ctx.db.patch(peer._id, { linkedReviewId: undefined, updatedAt: now });
+      }
+    }
+
+    if (partner) {
+      await ctx.db.patch(partner._id, {
         ...(isAssessment ? { ...cleanUpdates, ...selfReportStamp } : {}),
         userId: args.secondStewardId,
+        linkedReviewId: args.reviewId,
         ...assessmentStamp,
         updatedAt: now,
       });
+      await ctx.db.patch(args.reviewId, { linkedReviewId: partner._id });
     } else {
-      const existingSecondReview = await ctx.db
-        .query("reviews")
-        .withIndex("by_report", (q) => q.eq("reportId", review.reportId))
-        .filter((q) => q.eq(q.field("userId"), args.secondStewardId))
-        .first();
+      const secondReviewId = await ctx.db.insert("reviews", {
+        userId: args.secondStewardId,
+        reportId: review.reportId,
+        incidentDescription:
+          updates.incidentDescription ?? review.incidentDescription,
+        reviewNotes: updates.reviewNotes ?? review.reviewNotes,
+        candidateForStandardization: updates.candidateForStandardization,
+        recommendedPenalty: updates.recommendedPenalty,
+        atFaultDriverId: updates.atFaultDriverId,
+        assessedReportedDriverId: isAssessment
+          ? report.reportedDriverId
+          : review.assessedReportedDriverId,
+        isNoDriverAtFault: updates.isNoDriverAtFault,
+        videoTimestamp: updates.videoTimestamp,
+        isSelfReport: updates.isSelfReport,
+        ...selfReportStamp,
+        isAdjusted: updates.isAdjusted,
+        adjustedReason: updates.adjustedReason,
+        linkedReviewId: args.reviewId,
+        reviewDate: isAssessment ? now : review.reviewDate,
+        createdAt: review.createdAt,
+        updatedAt: Date.now(),
+      });
 
-      if (existingSecondReview) {
-        await ctx.db.patch(existingSecondReview._id, {
-          ...(isAssessment ? { ...cleanUpdates, ...selfReportStamp } : {}),
-          linkedReviewId: args.reviewId,
-          ...assessmentStamp,
-          updatedAt: now,
-        });
-        await ctx.db.patch(args.reviewId, {
-          linkedReviewId: existingSecondReview._id,
-          updatedAt: Date.now(),
-        });
-      } else {
-        const secondReviewId = await ctx.db.insert("reviews", {
-          userId: args.secondStewardId,
-          reportId: review.reportId,
-          incidentDescription:
-            updates.incidentDescription ?? review.incidentDescription,
-          reviewNotes: updates.reviewNotes ?? review.reviewNotes,
-          candidateForStandardization: updates.candidateForStandardization,
-          recommendedPenalty: updates.recommendedPenalty,
-          atFaultDriverId: updates.atFaultDriverId,
-          assessedReportedDriverId: isAssessment
-            ? report.reportedDriverId
-            : review.assessedReportedDriverId,
-          isNoDriverAtFault: updates.isNoDriverAtFault,
-          videoTimestamp: updates.videoTimestamp,
-          isSelfReport: updates.isSelfReport,
-          ...selfReportStamp,
-          isAdjusted: updates.isAdjusted,
-          adjustedReason: updates.adjustedReason,
-          linkedReviewId: args.reviewId,
-          reviewDate: isAssessment ? now : review.reviewDate,
-          createdAt: review.createdAt,
-          updatedAt: Date.now(),
-        });
-
-        await ctx.db.patch(args.reviewId, { linkedReviewId: secondReviewId });
-      }
+      await ctx.db.patch(args.reviewId, { linkedReviewId: secondReviewId });
     }
 
     if (updates.videoTimestamp) {

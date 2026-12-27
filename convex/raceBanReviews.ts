@@ -5,6 +5,7 @@ import { v } from "convex/values";
 import { Doc, Id } from "./_generated/dataModel";
 import { MutationCtx } from "./_generated/server";
 import { getCurrentUserRole, requireRole } from "./lib/auth";
+import { getPenalty } from "./lib/reportAccess";
 import { UserFacingError } from "./lib/errors";
 
 const STAFF_ROLES = new Set([
@@ -458,7 +459,7 @@ export const getById = protectedQuery({
 
     const atFaultReports = await Promise.all(
       reports
-        .filter((report) => report.status === "finalized")
+        .filter((report) => report.status === "finalized" && !report.isNoDriverAtFault)
         .filter((report) =>
           report.atFaultDriverId
             ? report.atFaultDriverId === request.driverId
@@ -480,9 +481,7 @@ export const getById = protectedQuery({
           }
           const race = raceCache.get(raceKey);
 
-          const appliedPenalty = report.appliedPenalty
-            ? await ctx.db.get(report.appliedPenalty as any)
-            : null;
+          const appliedPenalty = await getPenalty(ctx, report.appliedPenalty);
 
           return {
             _id: report._id,
@@ -495,7 +494,7 @@ export const getById = protectedQuery({
               (typeof race?.raceNumber === "number"
                 ? `Race ${race.raceNumber}`
                 : "Session"),
-            appliedPenaltyName: (appliedPenalty as any)?.name ?? null,
+            appliedPenaltyName: appliedPenalty?.name ?? null,
             finalDecision: report.finalDecision ?? "",
             finalizedAt: report.finalizedAt ?? report.updatedAt ?? report.createdAt,
           };

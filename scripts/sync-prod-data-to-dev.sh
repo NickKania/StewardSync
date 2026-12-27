@@ -71,20 +71,60 @@ if [ "$(realpath "$PROD_ENV_FILE")" = "$(realpath "$DEV_ENV_FILE")" ]; then
 fi
 
 read_env_value() {
-  local file="$1"
-  local key="$2"
-  sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=[[:space:]]*//p" "$file" \
-    | head -n 1 \
-    | sed -E "s/^[\"']//; s/[\"']$//; s:/*$::"
+  # Parse without sourcing the file. As in dotenv, the last assignment wins.
+  awk -v key="$2" '
+    sub("^[[:space:]]*(export[[:space:]]+)?" key "[[:space:]]*=[[:space:]]*", "") {
+      if (match($0, /^"([^"\\]|\\.)*"|^\047([^\047\\]|\\.)*\047|^`[^`]*`/)) {
+        value = substr($0, 2, RLENGTH - 2)
+      } else {
+        sub(/#.*/, "")
+        value = $0
+      }
+      sub(/[[:space:]]+$/, "", value)
+    }
+    END { print value }
+  ' "$1"
 }
 
-for deployment_key in CONVEX_DEPLOYMENT PUBLIC_CONVEX_URL CONVEX_URL CONVEX_SELF_HOSTED_URL; do
-  production_value="$(read_env_value "$PROD_ENV_FILE" "$deployment_key")"
-  development_value="$(read_env_value "$DEV_ENV_FILE" "$deployment_key")"
-  if [ -n "$production_value" ] && [ "$production_value" = "$development_value" ]; then
-    echo "Refusing to sync because production and development resolve to the same deployment ($deployment_key)." >&2
+deployment_target() {
+  local target="${1%%|*}"
+  while [[ "$target" == */ ]]; do target="${target%/}"; done
+  case "$target" in
+    prod:*|dev:*|preview:*|local:*) target="${target#*:}" ;;
+    https://*.convex.cloud|http://*.convex.cloud)
+      target="${target#*://}"
+      target="${target%.convex.cloud}"
+      ;;
+  esac
+  printf '%s' "$target"
+}
+
+selectors=(CONVEX_DEPLOY_KEY CONVEX_DEPLOYMENT CONVEX_URL CONVEX_SELF_HOSTED_URL PUBLIC_CONVEX_URL)
+production_targets=()
+for selector in "${selectors[@]}"; do
+  value="$(read_env_value "$PROD_ENV_FILE" "$selector")"
+  if [[ "$selector" == CONVEX_DEPLOY_KEY ]]; then production_key="$value"; fi
+  production_targets+=("$(deployment_target "$value")")
+done
+
+for selector in "${selectors[@]}"; do
+  value="$(read_env_value "$DEV_ENV_FILE" "$selector")"
+  [[ -n "$value" ]] || continue
+  if [[ "$value" == prod:* ]]; then
+    echo "Refusing to sync because development selects a production deployment ($selector)." >&2
     exit 1
   fi
+  if [[ "$selector" == CONVEX_DEPLOY_KEY && "$value" == "$production_key" ]]; then
+    echo "Refusing to sync because production and development use the same deploy key." >&2
+    exit 1
+  fi
+  target="$(deployment_target "$value")"
+  for production_target in "${production_targets[@]}"; do
+    if [[ -n "$target" && "$target" == "$production_target" ]]; then
+      echo "Refusing to sync because production and development resolve to the same deployment ($selector)." >&2
+      exit 1
+    fi
+  done
 done
 
 if command -v nvm >/dev/null 2>&1; then

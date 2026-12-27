@@ -99,6 +99,16 @@ const baseReport = {
 };
 
 const seedBase = (reviews: any[]) => ({
+  users: [
+    { _id: "stewardB", roleId: "steward" },
+    { _id: "reporter", roleId: "steward" },
+    { _id: "driverUser", roleId: "driver" },
+    { _id: "eventManager", roleId: "event_manager" },
+    { _id: "head", roleId: "head_steward" },
+    { _id: "manager", roleId: "league_manager" },
+  ],
+  roles: ["driver", "event_manager", "steward", "head_steward", "league_manager"]
+    .map((name) => ({ _id: name, name })),
   reports: [{ ...baseReport }],
   reviews,
   drivers: [
@@ -272,4 +282,74 @@ describe("review provenance after a reported-driver change", () => {
     expect(byId.get("rep1").status).toBe("reviewed");
   });
 
+});
+
+describe("second steward validation and relinking", () => {
+  const primary = { _id: "a", userId: "stewardA", reportId: "rep1" };
+  const assessment = { incidentDescription: "joint", reviewNotes: "notes", recommendedPenalty: "pen1" };
+
+  for (const [secondStewardId, message] of [
+    ["stewardA", "different reviewer"],
+    ["missing", "not found"],
+    ["driverUser", "reviewer role"],
+    ["eventManager", "reviewer role"],
+    ["reporter", "reporting user"],
+    ["stewardB", "reported driver"],
+  ]) {
+    it(`rejects ${secondStewardId} before creating or modifying reviews`, async () => {
+      const { ctx, tables, byId } = makeDb(seedBase([]));
+      byId.get("dNew").userId = "stewardB";
+      const created = await createHandler(ctx, {
+        ...assessment, userId: primary.userId, reportId: primary.reportId, secondStewardId,
+      });
+      expect(created).toMatchObject({ success: false, error: expect.stringContaining(message) });
+      expect(tables.reviews).toHaveLength(0);
+      expect(byId.get("rep1").status).toBe("pending");
+
+      const reviewId = await ctx.db.insert("reviews", { userId: primary.userId, reportId: "rep1" });
+      const updated = await updateSecondHandler(ctx, {
+        ...assessment, userId: "headSteward", reviewId, secondStewardId,
+      });
+      expect(updated).toMatchObject({ success: false, error: expect.stringContaining(message) });
+      expect(tables.reviews).toEqual([{ ...primary, _id: reviewId }]);
+      expect(tables.changeHistory).toHaveLength(0);
+    });
+  }
+
+  for (const secondStewardId of ["stewardB", "head", "manager"]) {
+    it(`accepts eligible reviewer ${secondStewardId}`, async () => {
+      const { ctx, tables, byId } = makeDb(seedBase([]));
+      const result = await createHandler(ctx, {
+        ...assessment, userId: primary.userId, reportId: primary.reportId, secondStewardId,
+      });
+      expect(result.success).toBe(true);
+      expect(tables.reviews).toHaveLength(2);
+      expect(byId.get(byId.get(result.data).linkedReviewId)).toMatchObject({
+        userId: secondStewardId, linkedReviewId: result.data,
+      });
+      expect(byId.get("rep1").status).toBe("reviewed");
+    });
+  }
+
+  for (const linked of [false, true]) {
+    it(`relinks a previously ${linked ? "paired" : "solo"} review without orphaning either partner`, async () => {
+      const { ctx, tables, byId } = makeDb(seedBase([
+        { ...primary, linkedReviewId: linked ? "b" : undefined },
+        ...(linked ? [{ _id: "b", userId: "stewardB", reportId: "rep1", linkedReviewId: "a" }] : []),
+        { _id: "c", userId: "head", reportId: "rep1", linkedReviewId: "d" },
+        { _id: "d", userId: "manager", reportId: "rep1", linkedReviewId: "c" },
+      ]));
+      await updateSecondHandler(ctx, {
+        ...assessment, reviewId: "a", userId: primary.userId, secondStewardId: "head",
+      });
+      expect(byId.get("a").linkedReviewId).toBe("c");
+      expect(byId.get("c")).toMatchObject({ linkedReviewId: "a", ...assessment });
+      expect(byId.get("d").linkedReviewId).toBeUndefined();
+      if (linked) {
+        expect(byId.get("b").linkedReviewId).toBeUndefined();
+        expect(byId.get("b").userId).toBe("stewardB");
+      }
+      expect(tables.reviews).toHaveLength(linked ? 4 : 3);
+    });
+  }
 });

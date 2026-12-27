@@ -2,6 +2,7 @@ import { internalMutation } from "./_generated/server";
 import { protectedMutation, protectedQuery } from "./lib/protected";
 import type { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
+import { getPenalty } from "./lib/reportAccess";
 import { getOrCreateDriverClass } from "./driverClasses";
 import { UserFacingError } from "./lib/errors";
 import { hasMinimumRole, requireRole } from "./lib/auth";
@@ -88,10 +89,8 @@ const calculateDriverLicensePoints = async (
       continue;
     }
 
-    const penalty = report.appliedPenalty
-      ? await ctx.db.get(report.appliedPenalty as any)
-      : null;
-    total += getEffectiveLicensePoints(penalty as any, report.isSelfReport);
+    const penalty = await getPenalty(ctx, report.appliedPenalty);
+    total += getEffectiveLicensePoints(penalty, report.isSelfReport);
   }
 
   return total;
@@ -337,9 +336,7 @@ export const getPenaltyHistory = protectedQuery({
         const [event, race, appliedPenalty] = await Promise.all([
           ctx.db.get(report.eventId),
           ctx.db.get(report.raceId),
-          report.appliedPenalty
-            ? ctx.db.get(report.appliedPenalty as any)
-            : null,
+          getPenalty(ctx, report.appliedPenalty),
         ]);
 
         const eventData = event as any;
@@ -366,9 +363,9 @@ export const getPenaltyHistory = protectedQuery({
               : "Session"),
           seriesId: eventData.seriesId,
           penaltyId: report.appliedPenalty ?? null,
-          penaltyName: (appliedPenalty as any)?.name ?? null,
+          penaltyName: appliedPenalty?.name ?? null,
           licensePoints: getEffectiveLicensePoints(
-            appliedPenalty as any,
+            appliedPenalty,
             report.isSelfReport,
           ),
           finalizedAt:
@@ -450,9 +447,7 @@ export const getUserProfile = protectedQuery({
               const [event, race, penalty] = await Promise.all([
                 ctx.db.get(report.eventId),
                 ctx.db.get(report.raceId),
-                report.appliedPenalty
-                  ? ctx.db.get(report.appliedPenalty as any)
-                  : null,
+                getPenalty(ctx, report.appliedPenalty),
               ]);
 
               const eventData = event as any;
@@ -472,9 +467,9 @@ export const getUserProfile = protectedQuery({
                   (typeof raceData?.raceNumber === "number"
                     ? `Race ${raceData.raceNumber}`
                     : "Session"),
-                penaltyName: (penalty as any)?.name ?? null,
+                penaltyName: penalty?.name ?? null,
                 licensePoints: getEffectiveLicensePoints(
-                  penalty as any,
+                  penalty,
                   report.isSelfReport,
                 ),
                 finalizedAt:
@@ -950,24 +945,27 @@ export const updateUserAssociation = protectedMutation("userId")({
     const driver = await ctx.db.get(args.driverId);
     if (!driver) throw new UserFacingError("Driver not found");
 
-    if (driver.steamId && driver.userId) {
-      const oldMapping = await ctx.db
+    const { steamId } = driver;
+    if (steamId) {
+      const mapping = await ctx.db
         .query("steamUserMappings")
-        .withIndex("by_steam_id", (q) => q.eq("steamId", driver.steamId!))
+        .withIndex("by_steam_id", (q) => q.eq("steamId", steamId))
         .first();
 
-      if (oldMapping) {
-        await ctx.db.delete(oldMapping._id);
+      if (args.newUserId) {
+        if (mapping) {
+          await ctx.db.patch(mapping._id, { userId: args.newUserId });
+        } else {
+          await ctx.db.insert("steamUserMappings", {
+            steamId,
+            userId: args.newUserId,
+            isBanned: false,
+            createdAt: Date.now(),
+          });
+        }
+      } else if (mapping && mapping.userId === driver.userId) {
+        await ctx.db.delete(mapping._id);
       }
-    }
-
-    if (driver.steamId && args.newUserId) {
-      await ctx.db.insert("steamUserMappings", {
-        steamId: driver.steamId,
-        userId: args.newUserId,
-        isBanned: false,
-        createdAt: Date.now(),
-      });
     }
 
     await ctx.db.patch(args.driverId, {

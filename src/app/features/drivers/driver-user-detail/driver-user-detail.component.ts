@@ -834,7 +834,7 @@ export class DriverUserDetailComponent implements OnInit {
   readonly isUserMode = computed(() => !this.isDriverMode());
   readonly staffNotePlaceholder = computed(() =>
     this.isUserMode()
-      ? "Add internal notes for staff only... Use '--- User Note ---' and '--- #123 - Series Name ---' headers to separate notes."
+      ? "Keep [[USER_NOTE]] and [[DRIVER_NOTE_ID:...]] on separate lines above their notes. Use the linked driver's ID in place of ..."
       : "Add internal notes for this driver...",
   );
   readonly detailNotFoundMessage = computed(() =>
@@ -989,6 +989,7 @@ export class DriverUserDetailComponent implements OnInit {
       return [
         {
           ...drv,
+          driverId: drv._id,
           displayName: preferredDisplayName ?? drv.displayName,
           officialName: preferredDisplayName ?? drv.officialName,
           _isSingleDriver: true,

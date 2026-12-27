@@ -33,6 +33,12 @@ const driverImportArgs = {
   simgridChampionshipId: v.string(),
 };
 
+function validateChampionshipId(id: string): void {
+  if (!/^\d+$/.test(id)) {
+    throw new UserFacingError("SimGrid championship ID must contain only digits");
+  }
+}
+
 export const authorizeSimGridImport = internalQuery({
   args: { currentUserId: v.id("users"), sessionToken: v.string() },
   handler: async (ctx, { currentUserId, sessionToken }) => {
@@ -46,6 +52,7 @@ export const importDriversFromSimGrid = action({
   args: { currentUserId: v.id("users"), sessionToken: v.string(), ...driverImportArgs },
   handler: async (ctx, { currentUserId, sessionToken, ...args }): Promise<DriverImportResult> => {
     await ctx.runQuery(internal.actions.authorizeSimGridImport, { currentUserId, sessionToken });
+    validateChampionshipId(args.simgridChampionshipId);
     return ctx.runAction(internal.actions.runDriverImport, args);
   },
 });
@@ -62,6 +69,7 @@ type DriverImportResult =
 export const runDriverImport = internalAction({
   args: driverImportArgs,
   handler: async (ctx: any, args): Promise<DriverImportResult> => {
+    validateChampionshipId(args.simgridChampionshipId);
     const apiKey = process.env["SIMGRID_API_KEY"];
     if (!apiKey) {
       throw new Error("SIMGRID_API_KEY environment variable not configured");

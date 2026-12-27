@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { Doc } from "./_generated/dataModel";
 import { createInMemoryDb, useTestMode } from "../tests/inMemoryDb";
-import { getDriverStats, getUserProfile, getById } from "./drivers";
+import { getDriverStats, getUserProfile, getById, getPenaltyHistory } from "./drivers";
 import { stageScenario } from "./testMode";
 import { asActor, testHandler } from "../tests/session";
 
@@ -396,5 +396,24 @@ describe("grouped driver profile report counts", () => {
     const publicView = await asActor(getById, owner, "driver")._handler(state.ctx, { driverId: driver });
     expect(publicView).not.toHaveProperty("steamId");
     expect(publicView).not.toHaveProperty("note");
+  });
+
+  it("ignores historical text and foreign IDs in both penalty histories", async () => {
+    const state = createInMemoryDb();
+    const fixture = await testHandler(stageScenario)(state.ctx, {
+      scenario: "review_workflow", scenarioId: "invalid-penalties", resetScenario: false,
+    });
+    const userId = fixture.users.driver_2.id;
+    const driverId = fixture.driverIds.driver2;
+    const reads = spyOn(state.rows, "get");
+    for (const appliedPenalty of ["legacy penalty", fixture.seriesId]) {
+      await state.patch(fixture.reports["finalizedReport"].id, { appliedPenalty });
+      const history = await asActor(getPenaltyHistory, userId, "driver")._handler(state.ctx, { driverId });
+      const profile = await asActor(getUserProfile, userId, "driver")._handler(state.ctx, { userId });
+      const expected = [{ penaltyName: null, licensePoints: 0 }];
+      expect(reads).not.toHaveBeenCalledWith("legacy penalty");
+      expect(history).toMatchObject(expected);
+      expect(profile!.profiles[0].penalties).toMatchObject(expected);
+    }
   });
 });

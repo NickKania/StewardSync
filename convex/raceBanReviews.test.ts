@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { getFunctionName, type FunctionReference } from "convex/server";
-import { forceCompleteForPenalty, getDriverRequirement, markCompleted } from "./raceBanReviews";
+import { forceCompleteForPenalty, getById, getDriverRequirement, markCompleted } from "./raceBanReviews";
 import type { MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { asActor } from "../tests/session";
@@ -166,4 +166,35 @@ describe("race review access boundaries", () => {
       userId: managerId,
     })).rejects.toThrow("Unauthorized");
   });
+});
+
+it("excludes no-fault reports and only resolves penalty-table IDs in race ban details", async () => {
+  const { ctx, documents } = fixture({ existingReview: true });
+  Object.assign(documents.get(reviewId)!, { driverId: "driver", seriesId: "series" });
+  documents.set("event", { seriesId: "series" });
+  documents.set("contact", { name: "Contact" });
+  const base = { status: "finalized", reportedDriverId: "driver", eventId: "event", raceId: "race" };
+  const reports = [
+    { ...base, _id: "no-fault", isNoDriverAtFault: true },
+    { ...base, _id: "other", atFaultDriverId: "other-driver" },
+    { ...base, _id: "fallback", appliedPenalty: "contact" },
+    { ...base, _id: "legacy", appliedPenalty: "old text" },
+    { ...base, _id: "foreign", appliedPenalty: "role", atFaultDriverId: "driver" },
+  ];
+  const db = {
+    ...ctx.db,
+    query: () => ({ collect: async () => reports }),
+    normalizeId: (table: string, id: string) => table === "penalties" && id === "contact" ? id : null,
+    get: async (id: string) => {
+      if (id === "old text") throw new Error("Invalid ID");
+      return documents.get(id) ?? null;
+    },
+  };
+  const result = await asActor(getById, managerId)._handler({ db }, { id: reviewId, userId: managerId });
+  expect(result?.reports).toMatchObject([
+    { _id: "fallback", appliedPenaltyName: "Contact" },
+    { _id: "legacy", appliedPenaltyName: null },
+    { _id: "foreign", appliedPenaltyName: null },
+  ]);
+  expect(result?.reports).toHaveLength(3);
 });

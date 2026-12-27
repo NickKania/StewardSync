@@ -132,15 +132,13 @@ export const updateUserAssociation = protectedMutation("currentUserId")({
       .withIndex("by_steam_id", (q) => q.eq("steamId", args.steamId))
       .first();
 
-    if (existing) {
-      await ctx.db.delete(existing._id);
+    if (!existing) {
+      throw new UserFacingError("Steam ID mapping not found");
+    }
+    if (existing.userId !== args.oldUserId) {
+      throw new UserFacingError("Steam ID mapping no longer belongs to the expected user");
     }
 
-    await ctx.db.insert("steamUserMappings", {
-      steamId: args.steamId,
-      userId: args.newUserId,
-      isBanned: false,
-      createdAt: Date.now(),
-    });
+    await ctx.db.patch(existing._id, { userId: args.newUserId });
   },
 });

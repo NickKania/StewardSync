@@ -125,6 +125,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   );
 
   thresholds: PenaltyThresholdForm[] = [];
+  private originalThresholds = new Map<string, SeriesPenaltyThreshold>();
 
   copySourceSeriesOptions = computed(() =>
     this.series().filter((series) => series._id !== this.copyTargetSeries()?._id),
@@ -460,6 +461,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     this.seriesPenaltyForm.seriesId = seriesId;
     this.seriesPenaltyForm.penaltyName = "";
     this.seriesPenaltyForm.penaltyDescription = "";
+    this.originalThresholds.clear();
     this.thresholds = [];
 
     // Show modal immediately, then fetch data
@@ -487,6 +489,9 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     this.seriesPenaltyForm.penaltyDescription =
       seriesPenalty.penaltyDescription || "";
 
+    this.originalThresholds = new Map(
+      seriesPenalty.thresholds?.map((t) => [t._id, t]),
+    );
     this.thresholds =
       seriesPenalty.thresholds?.map((t: SeriesPenaltyThreshold) => ({
         id: t._id,
@@ -542,86 +547,62 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   }
 
   async saveSeriesPenalty(): Promise<void> {
-    const validThresholds = this.thresholds.filter(
-      (t) => t.threshold > 0 && t.selectedDriverClasses.length > 0,
-    );
-
-    if (validThresholds.length === 0) {
-      alert(
-        "Please add at least one valid threshold with selected driver classes",
-      );
+    if (!this.thresholds.length || this.thresholds.some(
+      (t) => !(t.threshold > 0) || !t.selectedDriverClasses.length,
+    )) {
+      alert("Enter a positive value and select driver classes for each threshold, or remove incomplete rows.");
       return;
     }
 
     try {
-      if (this.editingSeriesPenaltyId) {
-        await this.convex.mutation(this.convex.api.seriesPenalties.update, {
-          id: this.editingSeriesPenaltyId,
-          currentUserId: this.authService.requireUserId(),
-          penaltyName: this.seriesPenaltyForm.penaltyName,
-          penaltyDescription:
-            this.seriesPenaltyForm.penaltyDescription || undefined,
-        });
-
-        const existingThresholds = await this.convex.query(
-          this.convex.api.seriesPenaltyThresholds.listBySeriesPenalty,
-          { seriesPenaltyId: this.editingSeriesPenaltyId },
-        );
-
-        for (const existing of existingThresholds) {
-          await this.convex.mutation(
-            this.convex.api.seriesPenaltyThresholds.remove,
-            {
-              id: existing._id,
-              currentUserId: this.authService.requireUserId(),
-            },
-          );
-        }
-
-        for (const threshold of validThresholds) {
-          await this.convex.mutation(
-            this.convex.api.seriesPenaltyThresholds.create,
-            {
-              currentUserId: this.authService.requireUserId(),
-              seriesPenaltyId: this.editingSeriesPenaltyId,
-              threshold: threshold.threshold,
-              requiresReview: threshold.requiresReview,
-              driverClassIds: threshold.selectedDriverClasses.map(
-                (id) => id as Id<"driverClasses">,
-              ),
-            },
-          );
-        }
-      } else {
-        const seriesPenaltyId = await this.convex.mutation(
-          this.convex.api.seriesPenalties.create,
-          {
-            currentUserId: this.authService.requireUserId(),
-            seriesId: this.seriesPenaltyForm.seriesId as Id<"series">,
-            penaltyName: this.seriesPenaltyForm.penaltyName,
-            penaltyDescription:
-              this.seriesPenaltyForm.penaltyDescription || undefined,
+      const currentUserId = this.authService.requireUserId();
+      const form = this.seriesPenaltyForm;
+      const penalty = {
+        currentUserId,
+        penaltyName: form.penaltyName,
+        penaltyDescription: form.penaltyDescription || undefined,
+      };
+      // Only remove rows present when this edit began. Other managers may have added rows.
+      const removed = new Map(this.originalThresholds);
+      const thresholds = this.thresholds.map((row) => {
+        const original = row.id ? removed.get(row.id) : undefined;
+        if (original) removed.delete(original._id);
+        return {
+          original,
+          values: {
+            currentUserId,
+            threshold: row.threshold,
+            requiresReview: row.requiresReview,
+            driverClassIds: row.selectedDriverClasses.map((id) => id as Id<"driverClasses">),
           },
-        );
+        };
+      });
 
-        for (const threshold of validThresholds) {
-          await this.convex.mutation(
-            this.convex.api.seriesPenaltyThresholds.create,
-            {
-              currentUserId: this.authService.requireUserId(),
-              seriesPenaltyId,
-              threshold: threshold.threshold,
-              requiresReview: threshold.requiresReview,
-              driverClassIds: threshold.selectedDriverClasses.map(
-                (id) => id as Id<"driverClasses">,
-              ),
-            },
-          );
+      let seriesPenaltyId = this.editingSeriesPenaltyId;
+      if (seriesPenaltyId) {
+        await this.convex.mutation(this.convex.api.seriesPenalties.update, {
+          ...penalty, id: seriesPenaltyId,
+        });
+      } else {
+        seriesPenaltyId = await this.convex.mutation(this.convex.api.seriesPenalties.create, {
+          ...penalty, seriesId: form.seriesId as Id<"series">,
+        });
+      }
+
+      const api = this.convex.api.seriesPenaltyThresholds;
+      for (const { original, values } of thresholds) {
+        if (original) {
+          await this.convex.mutation(api.update, { ...values, id: original._id });
+        } else {
+          await this.convex.mutation(api.create, { ...values, seriesPenaltyId });
         }
       }
-      this.closeSeriesPenaltyModal();
-    } catch (error: any) {
-      alert(`Failed to save series penalty: ${error.message}`);
+      for (const { _id } of removed.values()) {
+        await this.convex.mutation(api.remove, { id: _id, currentUserId });
+      }
+      if (this.seriesPenaltyForm === form) this.closeSeriesPenaltyModal();
+    } catch (error: unknown) {
+      alert(`Failed to save series penalty: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -663,6 +644,7 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
       penaltyName: "",
       penaltyDescription: "",
     };
+    this.originalThresholds.clear();
     this.thresholds = [];
     this.availableDriverClasses.set([]);
   }

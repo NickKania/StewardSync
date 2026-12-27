@@ -1,5 +1,5 @@
 import { expect, it, mock } from "bun:test";
-import { getById, getQueueCounts, list } from "./reports";
+import { getById, getEventExportData, getQueueCounts, list } from "./reports";
 import { getEventRundown, getEventTimePenaltySummary } from "./statistics";
 import { asActor } from "../tests/session";
 
@@ -120,7 +120,7 @@ it("collects only finalized event reports for the time penalty summary", async (
     ? { withIndex: () => ({ collect: async () => [{ _id: "race", raceNumber: 1 }] }) }
     : { withIndex };
   const result = await asActor(getEventTimePenaltySummary)._handler({
-    db: { query, get: async (id: string) => documents.get(id) },
+    db: { query, get: async (id: string) => documents.get(id), normalizeId: (_table: string, id: string) => id },
   }, { eventId: "event" });
 
   expect(result).toEqual([{
@@ -133,3 +133,39 @@ it("collects only finalized event reports for the time penalty summary", async (
   expect(reads).toEqual(["finalized"]);
   expect(withIndex.mock.calls[0][0]).toBe("by_event_and_status");
 });
+
+for (const [name, status, reportDriver, reviewDriver, expected] of [
+  ["latest current review", "reviewed", "original", "alternate", "alternate"],
+  ["report fallback", "reviewed", "original", undefined, "original"],
+  ["reported driver fallback", "reviewed", undefined, undefined, "driver"],
+  ["final ruling", "finalized", "original", "alternate", "original"],
+  ["no fault review", "reviewed", "original", "alternate", null],
+  ["no fault ruling", "finalized", "original", "alternate", null],
+] as const) {
+  it(`exports event penalties according to the ${name}`, async () => {
+    const tables: Record<string, object[]> = {
+      reports: [{ ...report, status, atFaultDriverId: reportDriver, appliedPenalty: "penalty",
+        isNoDriverAtFault: name === "no fault ruling" }],
+      reviews: [
+        { reviewDate: 1, recommendedPenalty: "penalty", atFaultDriverId: "older" },
+        { reviewDate: 2, recommendedPenalty: "penalty", atFaultDriverId: reviewDriver,
+          isNoDriverAtFault: name === "no fault review" },
+        { reviewDate: 3, assessedReportedDriverId: "previous", atFaultDriverId: "stale" },
+      ],
+      races: [],
+    };
+    const db = {
+      query: (table: string) => ({ withIndex: () => ({ collect: async () => tables[table] }) }),
+      normalizeId: (_table: string, id: string) => id,
+      get: async (id: string) => {
+        if (id === "event") return { seriesId: "series" };
+        if (id === "penalty") return { timePenalty: 5 };
+        return { championshipId: "series", driverName: id };
+      },
+    };
+    const rows = await asActor(getEventExportData)._handler({ db }, { eventId: "event" });
+    expect(rows).toEqual(expected === null ? [] : [
+      expect.objectContaining({ driverName: expected, timePenaltySeconds: 5 }),
+    ]);
+  });
+}
