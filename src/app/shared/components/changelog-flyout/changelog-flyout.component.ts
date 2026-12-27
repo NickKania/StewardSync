@@ -1,4 +1,3 @@
-import { CommonModule } from "@angular/common";
 import { Component, ChangeDetectionStrategy, computed, effect, input, output, signal } from "@angular/core";
 import { ModalComponent } from "@shared/components/modal/modal.component";
 
@@ -12,7 +11,7 @@ interface ChangelogRelease {
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: "app-changelog-flyout",
   standalone: true,
-  imports: [CommonModule, ModalComponent],
+  imports: [ModalComponent],
   template: `
     <app-modal
       [isOpen]="isOpen()"

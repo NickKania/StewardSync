@@ -3,7 +3,6 @@ import { hashToken } from "./userSessions";
 
 export const AGENT_TOKEN_PREFIX = "ss_mcp_";
 export const AGENT_TOKEN_MODE = "read_only" as const;
-export type AgentTokenMode = typeof AGENT_TOKEN_MODE;
 export const AGENT_TOKEN_LAST_USED_THROTTLE_MS = 60_000;
 /** Maximum lifetime for an MCP credential, including credentials issued before expiry was mandatory. */
 export const AGENT_TOKEN_MAX_TTL_DAYS = 365;
@@ -42,15 +41,6 @@ export const AGENT_SCOPE_DEFINITIONS: readonly AgentScopeDefinition[] = [
   { scope: "read:race_ban_reviews", label: "Race ban reviews", description: "View race ban reviews available to your role.", minRole: "driver" },
   { scope: "read:users", label: "Users", description: "View user profiles and roles.", minRole: "steward" },
 ];
-
-export interface AgentAuthContext {
-  tokenId: string;
-  tokenName: string;
-  userId: string;
-  effectiveRole: AgentRole;
-  scopes: AgentReadScope[];
-  mode: AgentTokenMode;
-}
 
 export function generateAgentToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -91,17 +81,6 @@ export function validateRequestedScopes(scopes: readonly string[]): AgentReadSco
   }
   if (!result.size) throw new UserFacingError("Select at least one read scope.");
   return [...result];
-}
-
-export function hasScopeAndRole(
-  auth: Pick<AgentAuthContext, "effectiveRole" | "scopes">,
-  requiredScope: AgentReadScope | null,
-  minRole?: AgentRole,
-): boolean {
-  if (minRole && !isRoleAtLeast(auth.effectiveRole, minRole)) return false;
-  if (requiredScope === null) return true;
-  const definition = AGENT_SCOPE_DEFINITIONS.find(item => item.scope === requiredScope);
-  return !!definition && isRoleAtLeast(auth.effectiveRole, definition.minRole) && auth.scopes.includes(requiredScope);
 }
 
 export function getAgentTokenStatus(

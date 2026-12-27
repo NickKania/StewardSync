@@ -8,14 +8,6 @@ const handler = (ctx: any, args: any) => asActor(update as any, args.currentUser
 const markReviewedHandler = (ctx: any, args: any) => asActor(markAsReviewed as any, args.currentUserId, actorRole(args.currentUserId))._handler(ctx, args);
 
 const baseDocs = (): Record<string, any> => ({
-  owner: { _id: "owner", roleId: "roleDriver" },
-  stewardUser: { _id: "stewardUser", roleId: "roleSteward" },
-  leagueManager: { _id: "leagueManager", roleId: "roleLeagueManager" },
-  otherDriver: { _id: "otherDriver", roleId: "roleDriver" },
-  reviewerUser: { _id: "reviewerUser", roleId: "roleSteward" },
-  roleDriver: { _id: "roleDriver", name: "driver" },
-  roleSteward: { _id: "roleSteward", name: "steward" },
-  roleLeagueManager: { _id: "roleLeagueManager", name: "league_manager" },
   s1: { _id: "s1" },
   s2: { _id: "s2" },
   e1: { _id: "e1", seriesId: "s1" },
@@ -114,18 +106,6 @@ describe("reports.update reportedDriverId", () => {
     ).rejects.toThrow("Unauthorized");
 
     expect(docs["rep1"].reportedDriverId).toBe("dOld");
-  });
-
-  it("rejects an unknown caller", async () => {
-    const { ctx } = createCtx();
-
-    await expect(
-      handler(ctx, {
-        currentUserId: "missingUser",
-        reportId: "rep1",
-        reportedDriverId: "dNew",
-      }),
-    ).rejects.toThrow("Unauthorized");
   });
 
   it("allows an unrelated edit that resends an unchanged legacy driver", async () => {

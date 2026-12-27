@@ -25,9 +25,6 @@ import { LoadingComponent } from "@shared/components/loading/loading.component";
 import {
   LegendItem,
 } from "@shared/components/legend/legend.component";
-import {
-  SelectOption,
-} from "@shared/components/select/select.component";
 import { TabsComponent, Tab } from "@shared/components/tabs/tabs.component";
 
 import { TimePenaltySummaryComponent } from "./time-penalty-summary.component";
@@ -59,16 +56,12 @@ import type { EventRundownRow, RaceRundown, DriverPointsRow, SeriesPenaltyDefini
       :host.export-mode .export-header {
         background: white !important;
       }
-      :host.export-mode .export-header app-button {
-        display: none;
-      }
     }
   `,
 })
 export class StatisticsDashboardComponent implements OnInit, OnDestroy {
   @Input() tabId: StatisticsTabId = STATISTICS_TABS.EVENT_RUNDOWN;
 
-  // Make STATISTICS_TABS available to the template
   readonly STATISTICS_TABS = STATISTICS_TABS;
 
   @HostBinding("class.export-mode") get exportModeClass() {
@@ -190,37 +183,16 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
 
   activeSeriesIds = computed(() => this.series().map((s) => s._id.toString()));
 
-  legendItems = computed<LegendItem[]>(() => {
-    if (this.activeTab() === STATISTICS_TABS.EVENT_RUNDOWN) {
-      return [
-        {
-          label: "🟢 (SR)",
-          description: "Self-reported incident (penalty adjusted)",
-        },
-        {
-          label: "🔴 Red row",
-          description: "Incident reviewed but not yet finalized",
-        },
-      ];
-    } else if (this.activeTab() === STATISTICS_TABS.SERIES_OVERVIEW) {
-      return [
-        {
-          label: "🟢 Name (Xpts)",
-          description: "Series penalty served",
-        },
-        {
-          label: "🔴 Name (Xpts)",
-          description: "Series penalty not yet served",
-        },
-        {
-          label: "(Xpts)",
-          description: "License points threshold for this penalty",
-        },
-      ];
-    } else {
-      return [];
-    }
-  });
+  readonly legendItems: LegendItem[] = [
+    {
+      label: "🟢 (SR)",
+      description: "Self-reported incident (penalty adjusted)",
+    },
+    {
+      label: "🔴 Red row",
+      description: "Incident reviewed but not yet finalized",
+    },
+  ];
 
   seriesOverviewLegendItems = computed<LegendItem[]>(() => {
     if (this.activeTab() !== "series_overview") {
@@ -887,14 +859,6 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
     }
   }
 
-  toggleExportMode(): void {
-    this.isExportMode.update((mode) => {
-      const newMode = !mode;
-      this.sidebarStateService.setExportMode(newMode);
-      return newMode;
-    });
-  }
-
   exitExportMode(): void {
     this.isExportMode.set(false);
     this.sidebarStateService.setExportMode(false);
@@ -909,7 +873,6 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
       return;
     }
 
-    // Activate export mode for clean UI
     this.isExportMode.set(true);
     this.sidebarStateService.setExportMode(true);
 
@@ -923,7 +886,6 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
         backgroundColor: "#ffffff",
       });
 
-      // Download the image
       const link = document.createElement("a");
       link.download = filename;
       link.href = dataUrl;
@@ -931,7 +893,6 @@ export class StatisticsDashboardComponent implements OnInit, OnDestroy {
     } catch (error) {
       console.error("Failed to export image:", error);
     } finally {
-      // Automatically exit export mode
       this.exitExportMode();
     }
   }

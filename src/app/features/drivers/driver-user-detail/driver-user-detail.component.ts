@@ -6,8 +6,6 @@ import {
   computed,
   inject,
   signal,
-  DestroyRef,
-  untracked,
 } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { RouterLink, ActivatedRoute } from "@angular/router";
@@ -19,15 +17,9 @@ import { ButtonComponent } from "@shared/components/button/button.component";
 import { CardComponent } from "@shared/components/card/card.component";
 import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { ModalComponent } from "@shared/components/modal/modal.component";
-import {
-  SelectComponent,
-  SelectOption,
-} from "@shared/components/select/select.component";
+import { SelectComponent } from "@shared/components/select/select.component";
 import { DriverSeriesPenaltyDetails } from "@core/models";
 import { FINALIZATION_ROLES } from "@core/models/route-roles";
-import { debounceTime, Subject } from "rxjs";
-import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
-import { effect } from "@angular/core";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@convex/_generated/api";
 
@@ -225,7 +217,7 @@ interface SeriesPenaltyGroup {
                     type="text"
                     class="input flex-1"
                     [ngModel]="pendingOfficialName()"
-                    (ngModelChange)="setPendingOfficialName($event)"
+                    (ngModelChange)="pendingOfficialName.set($event)"
                     placeholder="Enter official name"
                   />
                   <app-button
@@ -258,7 +250,7 @@ interface SeriesPenaltyGroup {
                 </dd>
               }
             </div>
-            @if (showLinkedUserField()) {
+            @if (isDriverMode()) {
               <div>
                 <dt class="text-sm text-gray-500 dark:text-gray-400">
                   Linked User
@@ -268,7 +260,7 @@ interface SeriesPenaltyGroup {
                     <select
                       class="input flex-1"
                       [ngModel]="pendingLinkedUserId()"
-                      (ngModelChange)="setPendingLinkedUserId($event)"
+                      (ngModelChange)="pendingLinkedUserId.set($event)"
                     >
                       @for (option of userOptions(); track option.value) {
                         <option [value]="option.value">
@@ -325,7 +317,7 @@ interface SeriesPenaltyGroup {
         </app-card>
 
         <!-- Staff Notes -->
-        @if (showStaffNotesSection()) {
+        @if (canViewStaffNotes()) {
           <app-card>
             <label class="label">
               @if (isUserMode()) {
@@ -337,7 +329,7 @@ interface SeriesPenaltyGroup {
             <textarea
               class="input min-h-[120px]"
               [ngModel]="staffNoteDraft()"
-              (ngModelChange)="setStaffNoteDraft($event)"
+              (ngModelChange)="staffNoteDraft.set($event)"
               [placeholder]="staffNotePlaceholder()"
             ></textarea>
             <div class="flex items-center justify-between mt-3">
@@ -361,7 +353,7 @@ interface SeriesPenaltyGroup {
         }
 
         <!-- Visible Series Profiles - User Mode Only -->
-        @if (showVisibleSeriesProfilesSection()) {
+        @if (isUserMode()) {
           <app-card>
             <label class="label">Visible Series Profiles</label>
             <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -656,96 +648,21 @@ interface SeriesPenaltyGroup {
                         <table class="w-full text-sm">
                           <thead class="bg-gray-50 dark:bg-gray-800">
                             <tr class="text-left">
-                              <th
-                                class="px-4 py-2 font-medium text-gray-500 cursor-pointer hover:text-gray-700 align-middle leading-tight dark:text-gray-400 dark:hover:text-gray-200"
-                                (click)="
-                                  sortSeriesPenalties(
-                                    seriesGroup.seriesId,
-                                    'penaltyName'
-                                  )
-                                "
-                              >
-                                Penalty
-                                {{
-                                  getSortIcon(
-                                    "penaltyName",
-                                    getSeriesSortColumn(seriesGroup.seriesId),
-                                    getSeriesSortDirection(seriesGroup.seriesId)
-                                  )
-                                }}
-                              </th>
-                              <th
-                                class="px-4 py-2 font-medium text-gray-500 cursor-pointer hover:text-gray-700 align-middle leading-tight dark:text-gray-400 dark:hover:text-gray-200"
-                                (click)="
-                                  sortSeriesPenalties(
-                                    seriesGroup.seriesId,
-                                    'threshold'
-                                  )
-                                "
-                              >
-                                Threshold
-                                {{
-                                  getSortIcon(
-                                    "threshold",
-                                    getSeriesSortColumn(seriesGroup.seriesId),
-                                    getSeriesSortDirection(seriesGroup.seriesId)
-                                  )
-                                }}
-                              </th>
-                              <th
-                                class="px-4 py-2 font-medium text-gray-500 cursor-pointer hover:text-gray-700 align-middle leading-tight dark:text-gray-400 dark:hover:text-gray-200"
-                                (click)="
-                                  sortSeriesPenalties(
-                                    seriesGroup.seriesId,
-                                    'pointsAtAssignment'
-                                  )
-                                "
-                              >
-                                Points at Assignment
-                                {{
-                                  getSortIcon(
-                                    "pointsAtAssignment",
-                                    getSeriesSortColumn(seriesGroup.seriesId),
-                                    getSeriesSortDirection(seriesGroup.seriesId)
-                                  )
-                                }}
-                              </th>
-                              <th
-                                class="px-4 py-2 font-medium text-gray-500 cursor-pointer hover:text-gray-700 align-middle leading-tight dark:text-gray-400 dark:hover:text-gray-200"
-                                (click)="
-                                  sortSeriesPenalties(
-                                    seriesGroup.seriesId,
-                                    'assignedAt'
-                                  )
-                                "
-                              >
-                                Assigned Date
-                                {{
-                                  getSortIcon(
-                                    "assignedAt",
-                                    getSeriesSortColumn(seriesGroup.seriesId),
-                                    getSeriesSortDirection(seriesGroup.seriesId)
-                                  )
-                                }}
-                              </th>
-                              <th
-                                class="px-4 py-2 font-medium text-gray-500 cursor-pointer hover:text-gray-700 align-middle leading-tight dark:text-gray-400 dark:hover:text-gray-200"
-                                (click)="
-                                  sortSeriesPenalties(
-                                    seriesGroup.seriesId,
-                                    'isServed'
-                                  )
-                                "
-                              >
-                                Status
-                                {{
-                                  getSortIcon(
-                                    "isServed",
-                                    getSeriesSortColumn(seriesGroup.seriesId),
-                                    getSeriesSortDirection(seriesGroup.seriesId)
-                                  )
-                                }}
-                              </th>
+                              @for (column of penaltyColumns; track column.key) {
+                                <th
+                                  class="px-4 py-2 font-medium text-gray-500 cursor-pointer hover:text-gray-700 align-middle leading-tight dark:text-gray-400 dark:hover:text-gray-200"
+                                  (click)="sortSeriesPenalties(seriesGroup.seriesId, column.key)"
+                                >
+                                  {{ column.label }}
+                                  {{
+                                    getSortIcon(
+                                      column.key,
+                                      getSeriesSortColumn(seriesGroup.seriesId),
+                                      getSeriesSortDirection(seriesGroup.seriesId)
+                                    )
+                                  }}
+                                </th>
+                              }
                               <th
                                 class="px-4 py-2 font-medium text-gray-500 align-middle leading-tight dark:text-gray-400"
                               >
@@ -881,10 +798,8 @@ export class DriverUserDetailComponent implements OnInit {
   private readonly convex = inject(ConvexService);
   private readonly authService = inject(AuthService);
   private readonly toast = inject(ToastService);
-  private readonly destroyRef = inject(DestroyRef);
   private readonly route = inject(ActivatedRoute);
 
-  @Input() driverId?: string;
   @Input() userId?: string;
 
   private readonly _driverId = signal<string | undefined>(undefined);
@@ -898,9 +813,7 @@ export class DriverUserDetailComponent implements OnInit {
   seriesData = signal<Record<string, any>>({});
 
   classOptionsBySeries = signal<Record<string, any[]>>({});
-  classSelection = signal<Record<string, string>>({});
   pendingLicensePoints = signal<Record<string, number>>({});
-  adjustPointsOnClassChange = signal<Record<string, boolean>>({});
 
   editingDriverClass = signal<Record<string, boolean>>({});
   editingLicensePoints = signal<Record<string, boolean>>({});
@@ -1024,15 +937,6 @@ export class DriverUserDetailComponent implements OnInit {
     }
     return null;
   });
-  readonly showLinkedUserField = computed(() => this.isDriverMode());
-  readonly showLinkedDriversField = computed(() => {
-    if (!this.isUserMode()) return false;
-    return (this.profile()?.profiles?.length ?? 0) > 0;
-  });
-  readonly showStaffNotesSection = computed(
-    () => this.canViewStaffNotes(),
-  );
-  readonly showVisibleSeriesProfilesSection = computed(() => this.isUserMode());
   readonly showSeriesPenaltiesSection = computed(() => {
     if (!this.isDriverMode()) return false;
     return !this.driver()?.userId;
@@ -1053,21 +957,18 @@ export class DriverUserDetailComponent implements OnInit {
   penaltiesLoading = signal(false);
   selectedSeriesId = "";
   series = signal<any[]>([]);
-  driverClassOptions = signal<any[]>([]);
   allUsers = signal<any[]>([]);
   seriesFilterText = signal("");
+  readonly penaltyColumns = [
+    { key: "penaltyName", label: "Penalty" },
+    { key: "threshold", label: "Threshold" },
+    { key: "pointsAtAssignment", label: "Points at Assignment" },
+    { key: "assignedAt", label: "Assigned Date" },
+    { key: "isServed", label: "Status" },
+  ] as const;
   seriesSortColumn = signal<Record<string, keyof SeriesPenaltyRow>>({});
   seriesSortDirection = signal<Record<string, "asc" | "desc">>({});
-  private seriesFilterSubject = new Subject<string>();
   private unsubscribes: (() => void)[] = [];
-
-  private seriesFilterEffect = effect(
-    () => {
-      const filterText = this.seriesFilterText();
-      this.seriesFilterSubject.next(filterText);
-    },
-    { allowSignalWrites: true },
-  );
 
   visibleProfiles = computed(() => {
     const current = this.profile();
@@ -1097,10 +998,8 @@ export class DriverUserDetailComponent implements OnInit {
     return this.visibleProfiles();
   });
 
-  aggregatedStats = computed(() => this.profile()?.stats ?? null);
-
   statsToShow = computed(() => {
-    return this.isDriverMode() ? this.stats() : this.aggregatedStats();
+    return this.isDriverMode() ? this.stats() : (this.profile()?.stats ?? null);
   });
 
   groupedPenalties = computed((): SeriesPenaltyGroup[] => {
@@ -1174,7 +1073,6 @@ export class DriverUserDetailComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    this.setupFilterDebounce();
     this.route.params.subscribe((params) => {
       if (params["userId"]) {
         this._userId.set(params["userId"]);
@@ -1196,10 +1094,6 @@ export class DriverUserDetailComponent implements OnInit {
   canCreateMeetingThread(): boolean {
     return this.authService.hasRole("head_steward") ||
            this.authService.hasRole("league_manager");
-  }
-
-  setStaffNoteDraft(value: string): void {
-    this.staffNoteDraft.set(value);
   }
 
   private buildCombinedNote(userNote: string, profiles: any[]): string {
@@ -1228,45 +1122,31 @@ export class DriverUserDetailComponent implements OnInit {
     let currentDriverKey: string | null = null;
     let currentNote: string[] = [];
 
+    const flushNote = () => {
+      if (currentDriverKey) {
+        driverNotes.set(currentDriverKey, currentNote.join("\n").trim());
+      } else {
+        userNote.push(...currentNote);
+      }
+      currentNote = [];
+    };
+
     for (const line of lines) {
       const trimmedLine = line.trim();
-
-      if (trimmedLine === "[[USER_NOTE]]") {
-        if (currentDriverKey) {
-          driverNotes.set(currentDriverKey, currentNote.join("\n").trim());
-        } else if (currentNote.length > 0) {
-          userNote.push(...currentNote);
-        }
-        currentDriverKey = null;
-        currentNote = [];
-        continue;
-      }
-
       const driverIdMatch = trimmedLine.match(/^\[\[DRIVER_NOTE_ID:([^\]]+)\]\]$/);
-      const legacyDriverMatch = trimmedLine.match(
-        /^\[\[DRIVER_NOTE:(\d+):(.+)\]\]$/,
-      );
-      if (driverIdMatch || legacyDriverMatch) {
-        if (currentDriverKey) {
-          driverNotes.set(currentDriverKey, currentNote.join("\n").trim());
-        } else if (currentNote.length > 0) {
-          userNote.push(...currentNote);
-        }
+      const legacyDriverMatch = trimmedLine.match(/^\[\[DRIVER_NOTE:(\d+):(.+)\]\]$/);
+      if (trimmedLine === "[[USER_NOTE]]" || driverIdMatch || legacyDriverMatch) {
+        flushNote();
         currentDriverKey = driverIdMatch
           ? driverIdMatch[1]
-          : `${legacyDriverMatch![1]}-${legacyDriverMatch![2].trim()}`;
-        currentNote = [];
-        continue;
+          : legacyDriverMatch
+            ? `${legacyDriverMatch[1]}-${legacyDriverMatch[2].trim()}`
+            : null;
+      } else {
+        currentNote.push(line);
       }
-
-      currentNote.push(line);
     }
-
-    if (currentDriverKey) {
-      driverNotes.set(currentDriverKey, currentNote.join("\n").trim());
-    } else if (currentNote.length > 0) {
-      userNote.push(...currentNote);
-    }
+    flushNote();
 
     return {
       userNote: userNote.join("\n").trim(),
@@ -1281,7 +1161,6 @@ export class DriverUserDetailComponent implements OnInit {
     this.savingStaffNote.set(true);
     try {
       if (this.isDriverMode()) {
-        // Driver mode: save to driver note
         if (!this._driverId()) return;
 
         await this.convex.mutation(this.convex.api.drivers.updateNote, {
@@ -1291,7 +1170,6 @@ export class DriverUserDetailComponent implements OnInit {
         });
         this.toast.success("Driver note updated");
       } else {
-        // User mode: parse and save both user and driver notes
         if (!this.userId) return;
 
         const { userNote, driverNotes } = this.parseCombinedNote(
@@ -1423,7 +1301,6 @@ export class DriverUserDetailComponent implements OnInit {
     );
     this.profile.set(profile);
 
-    // Build combined note from user note + all linked driver notes
     const combinedNote = this.buildCombinedNote(
       profile?.user?.note || "",
       profile?.profiles || [],
@@ -1553,13 +1430,6 @@ export class DriverUserDetailComponent implements OnInit {
     });
   }
 
-  setClassSelection(driverId: string, classId: string): void {
-    this.classSelection.update((state) => ({
-      ...state,
-      [driverId]: classId,
-    }));
-  }
-
   setPendingLicensePoints(driverId: string, value: number | string): void {
     const parsed = Number(value);
     if (Number.isNaN(parsed)) return;
@@ -1568,71 +1438,6 @@ export class DriverUserDetailComponent implements OnInit {
       ...state,
       [driverId]: Math.max(0, parsed),
     }));
-  }
-
-  setAdjustPoints(driverId: string, value: boolean): void {
-    this.adjustPointsOnClassChange.update((state) => ({
-      ...state,
-      [driverId]: value,
-    }));
-  }
-
-  async saveDriverClass(driverId: string): Promise<void> {
-    const currentUserId = this.authService.getUserId();
-    if (!currentUserId) return;
-
-    const classId = this.classSelection()[driverId];
-    if (!classId) {
-      this.toast.warning("Pick a class first");
-      return;
-    }
-
-    const shouldAdjustPoints =
-      this.adjustPointsOnClassChange()[driverId] || false;
-    const points = this.pendingLicensePoints()[driverId];
-
-    try {
-      await this.convex.mutation(this.convex.api.drivers.updateDriverClass, {
-        driverId: driverId as any,
-        newDriverClassId: classId as any,
-        userId: currentUserId,
-        adjustLicensePoints: shouldAdjustPoints,
-        newLicensePoints: shouldAdjustPoints ? (points ?? 0) : undefined,
-      });
-
-      this.toast.success("Driver class updated");
-      await this.load();
-    } catch (error: any) {
-      console.error("Failed to update driver class:", error);
-      this.toast.error(error?.message || "Failed to update class");
-    }
-  }
-
-  async saveLicensePoints(driverId: string): Promise<void> {
-    const currentUserId = this.authService.getUserId();
-    if (!currentUserId) return;
-
-    const points = this.pendingLicensePoints()[driverId];
-    if (points === undefined) {
-      this.toast.warning("Enter a points value first");
-      return;
-    }
-
-    try {
-      await this.convex.mutation(
-        this.convex.api.drivers.updateDriverLicensePoints,
-        {
-          driverId: driverId as any,
-          newPoints: points,
-          userId: currentUserId,
-        },
-      );
-      this.toast.success("License points updated");
-      await this.load();
-    } catch (error: any) {
-      console.error("Failed to update license points:", error);
-      this.toast.error(error?.message || "Failed to update points");
-    }
   }
 
   formatDate(value: number): string {
@@ -1795,10 +1600,6 @@ export class DriverUserDetailComponent implements OnInit {
     this.pendingOfficialName.set("");
   }
 
-  setPendingOfficialName(value: string): void {
-    this.pendingOfficialName.set(value);
-  }
-
   async saveInlineOfficialName(): Promise<void> {
     const currentUserId = this.authService.getUserId();
     if (!currentUserId) return;
@@ -1843,10 +1644,6 @@ export class DriverUserDetailComponent implements OnInit {
   cancelEditLinkedUser(): void {
     this.editingLinkedUser.set(false);
     this.pendingLinkedUserId.set("");
-  }
-
-  setPendingLinkedUserId(value: string): void {
-    this.pendingLinkedUserId.set(value);
   }
 
   async saveInlineLinkedUser(): Promise<void> {
@@ -1970,12 +1767,6 @@ export class DriverUserDetailComponent implements OnInit {
     ];
   });
 
-  private setupFilterDebounce(): void {
-    this.seriesFilterSubject
-      .pipe(debounceTime(300), takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => {});
-  }
-
   getSeriesPenalties(seriesId: string): SeriesPenaltyRow[] {
     const group = this.filteredAndSortedSeriesPenalties().find(
       (g) => g.seriesId === seriesId,
@@ -2032,27 +1823,19 @@ export class DriverUserDetailComponent implements OnInit {
           : "asc"
         : "asc";
 
-    untracked(() => {
-      this.seriesSortColumn.update((state) => ({
-        ...state,
-        [seriesId]: column,
-      }));
+    this.seriesSortColumn.update((state) => ({
+      ...state,
+      [seriesId]: column,
+    }));
 
-      this.seriesSortDirection.update((state) => ({
-        ...state,
-        [seriesId]: newDirection,
-      }));
-    });
+    this.seriesSortDirection.update((state) => ({
+      ...state,
+      [seriesId]: newDirection,
+    }));
   }
 
   getSortIcon(column: string, activeColumn: string, direction: string): string {
     if (column !== activeColumn) return "→";
     return direction === "asc" ? "↑" : "↓";
-  }
-
-  getClassOptions(championshipId: any): any[] {
-    if (!championshipId) return [];
-    const options = this.classOptionsBySeries()[championshipId];
-    return options || [];
   }
 }

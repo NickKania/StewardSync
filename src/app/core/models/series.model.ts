@@ -66,24 +66,6 @@ export interface SeriesPenaltyThreshold {
   createdAt: number;
 }
 
-export interface DriverSeriesPenalty {
-  _id: Id<'driverSeriesPenalties'>;
-  driverId: Id<'drivers'>;
-  seriesId: Id<'series'>;
-  seriesPenaltyId: Id<'seriesPenalties'>;
-  seriesPenaltyThresholdId: Id<'seriesPenaltyThresholds'>;
-  isServed: boolean;
-  requiresReview?: boolean;
-  raceBanReviewId?: string;
-  pointsAtAssignment: number;
-  assignedAt: number;
-  servedAt?: number;
-  servedBy?: Id<'users'>;
-  seriesPenalty?: SeriesPenalty;
-  seriesPenaltyThreshold?: SeriesPenaltyThreshold;
-  servedByUser?: any;
-}
-
 export interface DriverSeriesPenaltyDetails {
   _id: Id<'driverSeriesPenalties'>;
   driverId: Id<'drivers'>;
@@ -105,14 +87,6 @@ export interface DriverSeriesPenaltyDetails {
   servedAt?: number;
   servedBy?: Id<'users'>;
   servedByUserName: string | null;
-}
-
-export interface SeriesLicensePointsWithPenalties {
-  driverId: string;
-  driverNumber?: number;
-  driverName: string;
-  totalLicensePoints: number;
-  seriesPenalties: DriverSeriesPenalty[];
 }
 
 export interface Penalty {

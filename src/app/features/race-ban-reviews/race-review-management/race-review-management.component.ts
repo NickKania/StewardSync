@@ -1,5 +1,4 @@
 import { Component, OnInit, computed, inject, signal } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { ActivatedRoute, RouterLink } from "@angular/router";
 import { ConvexService } from "@core/services/convex.service";
@@ -20,7 +19,6 @@ interface SlotOption {
   selector: "app-race-review-management",
   standalone: true,
   imports: [
-    CommonModule,
     FormsModule,
     RouterLink,
     CardComponent,
@@ -612,10 +610,6 @@ export class RaceReviewManagementComponent implements OnInit {
   }
 
   private parseLocalDateTime(value: string): number {
-    if (!value) {
-      return Number.NaN;
-    }
-    const timestamp = new Date(value).getTime();
-    return Number.isFinite(timestamp) ? timestamp : Number.NaN;
+    return new Date(value).getTime();
   }
 }

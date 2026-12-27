@@ -52,18 +52,6 @@ module.exports = {
           border: 'var(--color-info-border)',
           ring: 'var(--color-info-ring)',
         },
-        racing: {
-          red: '#dc2626',
-          green: '#16a34a',
-          yellow: '#eab308',
-          checkered: '#1f2937',
-        },
-        status: {
-          pending: '#f59e0b',
-          reviewed: '#3b82f6',
-          finalized: '#16a34a',
-          rejected: '#dc2626',
-        }
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],

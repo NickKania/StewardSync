@@ -4,16 +4,6 @@ import { getEffectiveLicensePoints } from "./licensePoints";
 
 export { getEffectiveLicensePoints } from "./licensePoints";
 
-const comparePenaltySeverity = (
-  left: { threshold: number; assignedAt?: number },
-  right: { threshold: number; assignedAt?: number },
-): number => {
-  if (left.threshold !== right.threshold) {
-    return right.threshold - left.threshold;
-  }
-  return (right.assignedAt ?? 0) - (left.assignedAt ?? 0);
-};
-
 export const sameId = (left: unknown, right: unknown): boolean =>
   left != null && right != null && String(left) === String(right);
 
@@ -49,10 +39,6 @@ export const getSeriesLicensePointTotals = async (
       }
 
       const driverId = report.atFaultDriverId || report.reportedDriverId;
-      if (!driverId) {
-        continue;
-      }
-
       const driver = await ctx.db.get(driverId);
       if (!driver || !sameId(driver.championshipId, seriesId)) {
         continue;
@@ -150,12 +136,7 @@ export const recalculateSeriesLicensePoints = async (
             isSeriesPenaltyThresholdMet(totalPoints, threshold.threshold)
           );
         })
-        .sort((a, b) =>
-          comparePenaltySeverity(
-            { threshold: a.threshold },
-            { threshold: b.threshold },
-          ),
-        );
+        .sort((a, b) => b.threshold - a.threshold);
 
       const existingPenalty = existingBySeriesPenalty.get(
         seriesPenalty._id.toString(),

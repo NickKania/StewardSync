@@ -768,4 +768,32 @@ describe('local test mode startup', () => {
     expect(stuckGroups.size).toBe(1);
     expect(isProcessGroupAlive(-1)).toBe(false);
   });
+
+  test('accepts legacy ports field in existing test-mode config.json', async () => {
+    write(TEST_MODE_CONFIG, JSON.stringify({
+      deploymentName: 'anonymous-stewardsync-test-mode',
+      instanceSecret: 'a'.repeat(64),
+      adminKey: 'anonymous-stewardsync-test-mode|test-admin-key',
+      ports: { cloud: 3212, site: 3213 },
+    }));
+    let backendExited!: (result: Result) => void;
+    let receivedPreferred: { cloud: number; site: number } | undefined;
+    deps.allocateLoopbackPorts = async (preferred) => {
+      receivedPreferred = preferred;
+      return preferred;
+    };
+    onCommand = ({ executable }) =>
+      executable === FAKE_BINARY ? new Promise(resolve => { backendExited = resolve; }) : '';
+    deps.fetchFn = async url => String(url).endsWith('/instance_name')
+      ? new Response('anonymous-stewardsync-test-mode')
+      : Response.json({ status: 'success', value: { enabled: true } });
+
+    const ready = Promise.withResolvers<string>();
+    deps.log = ready.resolve;
+    const run = startTestMode(deps, true);
+    expect(await Promise.race([ready.promise, run])).toContain('http://127.0.0.1:3212');
+    expect(receivedPreferred).toEqual({ cloud: 3212, site: 3213 });
+    backendExited({ code: 0, stdout: '' });
+    expect(await run).toBe(0);
+  });
 });

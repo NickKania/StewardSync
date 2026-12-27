@@ -1,5 +1,4 @@
 import { Component, effect, inject, input, signal } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { Id } from "@convex/_generated/dataModel";
 import { ConvexService } from "@core/services/convex.service";
 import { CardComponent } from "@shared/components/card/card.component";
@@ -16,7 +15,7 @@ interface DashboardReportStats {
   selector: "app-dashboard-report-statistics",
   standalone: true,
   host: { class: "block min-w-0" },
-  imports: [CommonModule, CardComponent],
+  imports: [CardComponent],
   template: `
     @if (loading()) {
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">

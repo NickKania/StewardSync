@@ -3,6 +3,7 @@ import { internalAction, type ActionCtx } from "./_generated/server";
 import { v } from "convex/values";
 import {
   addThreadMember,
+  getEnvOrThrow,
   sendDiscordMessage,
   type DiscordThread,
   createPrivateThread,
@@ -13,13 +14,10 @@ import {
 } from "./discord";
 import { Id } from "./_generated/dataModel";
 
-const getEnv = (key: string): string | undefined => process.env[key];
-
 type MeetingNotificationContext = {
   reviewId: string;
   selectedMeetingStartAt: number;
   selectedMeetingEndAt: number | null;
-  meetingTimeLabel: string;
   meetingThreadId: string | null;
   requesterDiscordId: string | null;
   schedulerDiscordId: string | null;
@@ -73,10 +71,7 @@ const createMeetingThread = async (
   openingMessage: string,
   onThreadCreated?: (threadId: string) => void,
 ): Promise<DiscordThread> => {
-  const parentChannelId = getEnv("DISCORD_RACE_REVIEW_CHANNEL_ID");
-  if (!parentChannelId) {
-    throw new Error("DISCORD_RACE_REVIEW_CHANNEL_ID is not configured.");
-  }
+  const parentChannelId = getEnvOrThrow("DISCORD_RACE_REVIEW_CHANNEL_ID");
 
   const threadName = buildThreadName(context);
 

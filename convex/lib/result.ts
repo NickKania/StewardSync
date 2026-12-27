@@ -15,9 +15,6 @@ export type Failure = {
 
 export type Result<T> = Success<T> | Failure;
 
-/**
- * Helper functions for creating Result objects
- */
 export const success = <T>(data: T): Success<T> => ({
   success: true,
   data,

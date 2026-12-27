@@ -405,43 +405,22 @@
             </div>
           }
 
-          @if (!isExportMode()) {
-            <div
-              class="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700"
-            >
-              <app-legend
-                [items]="legendItems()"
-                [title]="legendItems().length > 0 ? 'Legend' : ''"
-              />
-              @if (hideNoDriverAtFaultWithoutTicket()) {
-                <p
-                  class="mt-2 text-sm font-medium text-danger"
-                >
-                  Incidents with no at-fault driver and no ticket
-                  are hidden
-                </p>
-              }
-            </div>
-          }
-
-          @if (isExportMode()) {
-            <div
-              class="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700"
-            >
-              <app-legend
-                [items]="legendItems()"
-                [title]="legendItems().length > 0 ? 'Legend' : ''"
-              />
-              @if (hideNoDriverAtFaultWithoutTicket()) {
-                <p
-                  class="mt-2 text-sm font-medium text-danger"
-                >
-                  Incidents with no at-fault driver and no ticket
-                  are hidden
-                </p>
-              }
-            </div>
-          }
+          <div
+            class="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700"
+          >
+            <app-legend
+              [items]="legendItems()"
+              [title]="legendItems().length > 0 ? 'Legend' : ''"
+            />
+            @if (hideNoDriverAtFaultWithoutTicket()) {
+              <p
+                class="mt-2 text-sm font-medium text-danger"
+              >
+                Incidents with no at-fault driver and no ticket
+                are hidden
+              </p>
+            }
+          </div>
         </div>
       } @else if (selectedEventId()) {
         <p

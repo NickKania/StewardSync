@@ -14,7 +14,7 @@ import { ButtonComponent } from "@shared/components/button/button.component";
 import { BadgeComponent } from "@shared/components/badge/badge.component";
 import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { TruncateTextComponent } from "@shared/components/truncate-text/truncate-text.component";
-import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
+import { TimeAgoPipe } from "@shared/pipes/date-format.pipe";
 
 @Component({
   selector: "app-finalize-dashboard",
@@ -27,7 +27,6 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
     BadgeComponent,
     LoadingComponent,
     TruncateTextComponent,
-    DateFormatPipe,
     TimeAgoPipe,
   ],
   template: `
@@ -286,7 +285,6 @@ export class FinalizeDashboardComponent implements OnInit, OnDestroy {
   }
 
   private loadData(): void {
-    // Load reports ready for finalization
     const reportsQuery = this.convex.createReactiveQuery(
       this.convex.api.reports.getReadyForFinalization,
       {},
@@ -297,7 +295,6 @@ export class FinalizeDashboardComponent implements OnInit, OnDestroy {
     );
     this.unsubscribes.push(reportsQuery.unsubscribe);
 
-    // Load stats
     const statsQuery = this.convex.createReactiveQuery(
       this.convex.api.reports.getStats,
       {},
@@ -314,16 +311,11 @@ export class FinalizeDashboardComponent implements OnInit, OnDestroy {
     return "Session";
   }
 
-  getDriverClass(report: any): string {
-    const atFaultClass =
-      report.atFaultDriver?.driverClassObj?.displayName ||
-      report.atFaultDriver?.driverClass?.displayName ||
-      report.atFaultDriver?.driverClass;
-    const reportedClass =
-      report.reportedDriver?.driverClassObj?.displayName ||
-      report.reportedDriver?.driverClass?.displayName ||
-      report.reportedDriver?.driverClass;
-    return atFaultClass || reportedClass || "";
+  getDriverClass(report: {
+    atFaultDriver?: { driverClass: string | null } | null;
+    reportedDriver?: { driverClass: string | null } | null;
+  }): string {
+    return report.atFaultDriver?.driverClass || report.reportedDriver?.driverClass || "";
   }
 
   sortReportsBy(column: string): void {

@@ -30,72 +30,39 @@ export const seedRoles = internalMutation({
 export const seedDemoUsers = internalMutation({
   args: {},
   handler: async (ctx) => {
-    // Get head_steward role
-    const headStewardRole = await ctx.db
-      .query("roles")
-      .withIndex("by_name", (q) => q.eq("name", "head_steward"))
-      .first();
+    const roleId = async (name: string) => {
+      const role = await ctx.db
+        .query("roles")
+        .withIndex("by_name", (q) => q.eq("name", name))
+        .first();
+      if (!role) throw new Error(`${name} role not found. Run seedRoles first.`);
+      return role._id;
+    };
 
-    if (!headStewardRole) {
-      throw new Error("head_steward role not found. Run seedRoles first.");
-    }
-
-    // Get steward role
-    const stewardRole = await ctx.db
-      .query("roles")
-      .withIndex("by_name", (q) => q.eq("name", "steward"))
-      .first();
-
-    if (!stewardRole) {
-      throw new Error("steward role not found. Run seedRoles first.");
-    }
-
-    // Get event_manager role
-    const eventManagerRole = await ctx.db
-      .query("roles")
-      .withIndex("by_name", (q) => q.eq("name", "event_manager"))
-      .first();
-
-    if (!eventManagerRole) {
-      throw new Error("event_manager role not found. Run seedRoles first.");
-    }
-
-    // Get league_manager role
-    const leagueManagerRole = await ctx.db
-      .query("roles")
-      .withIndex("by_name", (q) => q.eq("name", "league_manager"))
-      .first();
-
-    if (!leagueManagerRole) {
-      throw new Error("league_manager role not found. Run seedRoles first.");
-    }
-
-    // Define demo users
     const demoUsers = [
       {
         name: "Demo Head Steward",
         discordId: "demo-head-steward-001",
-        roleId: headStewardRole._id,
+        roleId: await roleId("head_steward"),
       },
       {
         name: "Demo Steward",
         discordId: "demo-steward-001",
-        roleId: stewardRole._id,
+        roleId: await roleId("steward"),
       },
       {
         name: "Demo Event Manager",
         discordId: "demo-event-manager-001",
-        roleId: eventManagerRole._id,
+        roleId: await roleId("event_manager"),
       },
       {
         name: "Demo League Manager",
         discordId: "demo-league-manager-001",
-        roleId: leagueManagerRole._id,
+        roleId: await roleId("league_manager"),
       },
     ];
 
     for (const demoUser of demoUsers) {
-      // Check if demo user already exists
       const existing = await ctx.db
         .query("users")
         .withIndex("by_discord_id", (q) => q.eq("discordId", demoUser.discordId))
@@ -110,98 +77,6 @@ export const seedDemoUsers = internalMutation({
     }
 
     return "Demo users seeded successfully";
-  },
-});
-
-export const seedSampleData = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    // Seed sample drivers
-    const sampleDrivers = [
-      { driverNumber: 1, driverName: "Max Verstappen", driverClass: "Pro", externalId: "VER" },
-      { driverNumber: 11, driverName: "Sergio Perez", driverClass: "Pro", externalId: "PER" },
-      { driverNumber: 44, driverName: "Lewis Hamilton", driverClass: "Pro", externalId: "HAM" },
-      { driverNumber: 63, driverName: "George Russell", driverClass: "Pro", externalId: "RUS" },
-      { driverNumber: 16, driverName: "Charles Leclerc", driverClass: "Pro", externalId: "LEC" },
-      { driverNumber: 55, driverName: "Carlos Sainz", driverClass: "Pro", externalId: "SAI" },
-      { driverNumber: 4, driverName: "Lando Norris", driverClass: "Pro", externalId: "NOR" },
-      { driverNumber: 81, driverName: "Oscar Piastri", driverClass: "Pro", externalId: "PIA" },
-    ];
-
-    for (const driver of sampleDrivers) {
-      const existing = await ctx.db
-        .query("drivers")
-        .withIndex("by_number", (q) => q.eq("driverNumber", driver.driverNumber))
-        .first();
-
-      if (!existing) {
-        await ctx.db.insert("drivers", {
-          ...driver,
-          createdAt: Date.now(),
-        });
-      }
-    }
-
-    // Seed sample series first
-    let seriesId = await ctx.db
-      .query("series")
-      .withIndex("by_name", (q) => q.eq("name", "F1 Sim League"))
-      .first();
-
-    if (!seriesId) {
-      const newSeriesId = await ctx.db.insert("series", {
-        name: "F1 Sim League",
-        description: "Demo F1 racing series",
-        createdAt: Date.now(),
-      });
-      seriesId = await ctx.db.get(newSeriesId);
-    }
-
-    if (!seriesId) {
-      throw new Error("Failed to create or find series");
-    }
-
-    // Seed sample events
-    const sampleEvents = [
-      { seriesId: seriesId._id, eventNumber: 1, trackName: "Bahrain International Circuit", eventDate: Date.now() - 7 * 24 * 60 * 60 * 1000 },
-      { seriesId: seriesId._id, eventNumber: 2, trackName: "Jeddah Corniche Circuit", eventDate: Date.now() },
-      { seriesId: seriesId._id, eventNumber: 3, trackName: "Albert Park Circuit", eventDate: Date.now() + 7 * 24 * 60 * 60 * 1000 },
-    ];
-
-    for (const event of sampleEvents) {
-      const existing = await ctx.db
-        .query("events")
-        .filter((q) =>
-          q.and(
-            q.eq(q.field("seriesId"), event.seriesId),
-            q.eq(q.field("eventNumber"), event.eventNumber)
-          )
-        )
-        .first();
-
-      if (!existing) {
-        const eventId = await ctx.db.insert("events", {
-          ...event,
-          createdAt: Date.now(),
-        });
-
-        // Add sessions to each event
-        await ctx.db.insert("races", {
-          eventId,
-          raceNumber: 1,
-          sessionName: "Race 1",
-          createdAt: Date.now(),
-        });
-        await ctx.db.insert("races", {
-          eventId,
-          raceNumber: 2,
-          sessionName: "Race 2",
-          createdAt: Date.now(),
-        });
-      }
-    }
-
-    return "Sample data seeded successfully";
   },
 });
 

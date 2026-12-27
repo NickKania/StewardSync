@@ -1,6 +1,5 @@
 import { Component, inject, OnInit } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
-import { CommonModule } from '@angular/common';
 import { HeaderComponent } from '@app/layout/header/header.component';
 import { SidebarComponent } from '@app/layout/sidebar/sidebar.component';
 import { AuthService } from '@core/services/auth.service';
@@ -13,7 +12,6 @@ import { ToastComponent } from '@shared/components/toast/toast.component';
   selector: 'app-root',
   standalone: true,
   imports: [
-    CommonModule,
     RouterOutlet,
     HeaderComponent,
     SidebarComponent,

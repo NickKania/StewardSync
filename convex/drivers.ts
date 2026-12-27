@@ -139,18 +139,7 @@ export const getById = protectedQuery({
       throw new UserFacingError("Unauthorized");
     }
 
-    // Check if driver is linked to a user
-    let linkedUser = null;
-    if (driver.userId) {
-      const user = await ctx.db.get(driver.userId);
-      if (user) {
-        linkedUser = {
-          _id: user._id,
-          name: user.name,
-          officialName: user.officialName,
-        };
-      }
-    }
+    const linkedUser = driver.userId ? await ctx.db.get(driver.userId) : null;
 
     return {
       ...publicDriver(driver, hasMinimumRole(ctx.actor.role, "steward")),
@@ -159,10 +148,7 @@ export const getById = protectedQuery({
         ctx,
         driver,
       ),
-      displayName: getDriverDisplayName(
-        driver,
-        linkedUser ? { officialName: linkedUser.officialName } : undefined,
-      ),
+      displayName: getDriverDisplayName(driver, linkedUser ?? undefined),
     };
   },
 });
@@ -220,7 +206,6 @@ export const getByIdWithUser = protectedQuery({
             displayName: driverClassData.displayName,
           }
         : null,
-      ...(hasMinimumRole(ctx.actor.role, "steward") ? { note: driver.note } : {}),
     };
   },
 });
@@ -278,7 +263,6 @@ export const getByChampionship = protectedQuery({
       args.championshipId,
     );
 
-    // Enrich with display names and driver class data
     const enrichedDrivers = await Promise.all(
       drivers.map(async (driver) => {
         let linkedUser: {
@@ -344,13 +328,9 @@ export const getPenaltyHistory = protectedQuery({
     }
     const reports = await getReportsAgainstDriver(ctx, args.driverId);
 
-    const finalizedReports = reports.filter((report) => {
-      if (report.status !== "finalized") return false;
-      if (report.isNoDriverAtFault) return false;
-      if (report.atFaultDriverId)
-        return report.atFaultDriverId === args.driverId;
-      return report.reportedDriverId === args.driverId;
-    });
+    const finalizedReports = reports.filter(
+      (report) => report.status === "finalized" && !report.isNoDriverAtFault,
+    );
 
     const rows = await Promise.all(
       finalizedReports.map(async (report) => {
@@ -413,7 +393,6 @@ export const getUserProfile = protectedQuery({
     if (!user) return null;
     const canViewNotes = hasMinimumRole(ctx.actor.role, "steward");
 
-    const seriesRecency = new Map<string, number>();
     const [drivers, reportsFiled] = await Promise.all([
       ctx.db
         .query("drivers")
@@ -445,17 +424,16 @@ export const getUserProfile = protectedQuery({
         }
 
         const seriesId = driver.championshipId;
-        if (seriesId) {
+        let seriesLastEventDate = 0;
+        if (series) {
           const events = await ctx.db
             .query("events")
-            .withIndex("by_series", (q) => q.eq("seriesId", seriesId))
+            .withIndex("by_series", (q) => q.eq("seriesId", series._id))
             .collect();
-          const lastEventDate =
-            events.reduce(
-              (latest, evt) => Math.max(latest, evt.eventDate),
-              0,
-            ) || 0;
-          seriesRecency.set(seriesId.toString(), lastEventDate);
+          seriesLastEventDate = events.reduce(
+            (latest, evt) => Math.max(latest, evt.eventDate),
+            0,
+          );
         }
 
         const penaltyHistoryRows = await Promise.all(
@@ -521,9 +499,7 @@ export const getUserProfile = protectedQuery({
           driverId: driver._id,
           seriesId: series?._id ?? null,
           seriesName: series?.name ?? "No Series",
-          seriesLastEventDate: series
-            ? (seriesRecency.get(series._id.toString()) ?? 0)
-            : 0,
+          seriesLastEventDate,
           driverNumber: driver.driverNumber,
           driverName: driver.driverName,
           displayName: getDriverDisplayName(
@@ -1011,7 +987,6 @@ export const updateNote = protectedMutation("currentUserId")({
   handler: async (ctx, args) => {
     const { driverId, note, currentUserId } = args;
 
-    // Verify current user is steward or higher
     await requireRole(ctx, currentUserId, ["steward"]);
 
     const trimmed = note.trim();

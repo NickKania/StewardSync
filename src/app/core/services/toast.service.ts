@@ -6,7 +6,6 @@ export interface Toast {
   id: string;
   message: string;
   type: ToastType;
-  duration: number;
 }
 
 @Injectable({
@@ -25,7 +24,6 @@ export class ToastService {
       id: this.generateId(),
       message,
       type,
-      duration
     };
 
     this._toasts.update((toasts) => [...toasts, toast]);
@@ -53,9 +51,5 @@ export class ToastService {
 
   dismiss(id: string): void {
     this._toasts.update((toasts) => toasts.filter((t) => t.id !== id));
-  }
-
-  clear(): void {
-    this._toasts.set([]);
   }
 }

@@ -8,7 +8,6 @@ import {
   input,
   signal,
 } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { RouterLink } from "@angular/router";
 import { toPng } from "html-to-image";
 import { Id } from "@convex/_generated/dataModel";
@@ -64,7 +63,6 @@ interface DashboardPenaltyGroup {
   standalone: true,
   host: { class: "block min-w-0" },
   imports: [
-    CommonModule,
     RouterLink,
     CardComponent,
     ButtonComponent,

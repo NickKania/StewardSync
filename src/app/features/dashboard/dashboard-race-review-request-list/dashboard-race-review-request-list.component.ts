@@ -1,5 +1,4 @@
 import { Component, OnInit, inject, signal } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { RouterLink } from "@angular/router";
 import { ConvexService } from "@core/services/convex.service";
 import { AuthService } from "@core/services/auth.service";
@@ -27,7 +26,6 @@ interface PendingRaceReviewRow {
   standalone: true,
   host: { class: "block min-w-0" },
   imports: [
-    CommonModule,
     RouterLink,
     CardComponent,
     BadgeComponent,

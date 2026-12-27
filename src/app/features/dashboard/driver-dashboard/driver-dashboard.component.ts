@@ -1,4 +1,4 @@
-import { Component, inject, OnInit, OnDestroy, signal } from "@angular/core";
+import { Component, inject, OnInit, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { RouterLink } from "@angular/router";
 import { ConvexService } from "@core/services/convex.service";
@@ -10,7 +10,6 @@ import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { TruncateTextComponent } from "@shared/components/truncate-text/truncate-text.component";
 import { DateFormatPipe } from "@shared/pipes/date-format.pipe";
 import { Id } from "@convex/_generated/dataModel";
-import { Penalty } from "@app/core/models";
 import { getEffectiveLicensePoints } from "@core/utils/penalties";
 import {
   getLatestEventDate,
@@ -360,20 +359,15 @@ interface DriverDashboardSeriesGroup extends SortableSeriesGroup {
     </div>
   `,
 })
-export class DriverDashboardComponent implements OnInit, OnDestroy {
+export class DriverDashboardComponent implements OnInit {
   private convex = inject(ConvexService);
   authService = inject(AuthService);
 
   loading = signal(true);
   seriesGroups = signal<DriverDashboardSeriesGroup[]>([]);
-  private unsubscribes: (() => void)[] = [];
 
   ngOnInit(): void {
     this.loadDriverAndData();
-  }
-
-  ngOnDestroy(): void {
-    this.unsubscribes.forEach((unsub) => unsub());
   }
 
   private async loadDriverAndData(): Promise<void> {

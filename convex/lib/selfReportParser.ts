@@ -165,7 +165,7 @@ function parseBlock(lines: string[], blockIndex: number, authorId: string | unde
 }
 
 export function parseSelfReportMessages(content: string, authorId?: string, allowTestMode = false): ParseMessagesResult {
-  const lines = typeof content === "string" ? content.split(/\r?\n/) : [];
+  const lines = content.split(/\r?\n/);
   const starts = lines.flatMap((line, index) => LABELS[0].test(normalizedLine(line)) ? [index] : []);
   const data: ParsedSelfReport[] = [];
   const errors: string[] = [];
@@ -191,7 +191,7 @@ export function isSelfReportFormat(content: string): boolean {
 }
 
 export function testPatterns(content: string): { hasLine1: boolean; hasLine2: boolean } {
-  const lines = typeof content === "string" ? content.split(/\r?\n/).map(normalizedLine) : [];
+  const lines = content.split(/\r?\n/).map(normalizedLine);
   return {
     hasLine1: lines.some((line) => LABELS[0].test(line)),
     hasLine2: lines.some((line) => LABELS[1].test(line)),

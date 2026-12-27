@@ -8,7 +8,6 @@ import {
   type Signal,
   computed,
 } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { ActivatedRoute, Router, RouterLink } from "@angular/router";
 import { FormsModule } from "@angular/forms";
 import type { FunctionReturnType } from "convex/server";
@@ -32,7 +31,6 @@ import { DateFormatPipe } from "@shared/pipes/date-format.pipe";
   selector: "app-report-list",
   standalone: true,
   imports: [
-    CommonModule,
     RouterLink,
     FormsModule,
     CardComponent,
@@ -96,7 +94,7 @@ import { DateFormatPipe } from "@shared/pipes/date-format.pipe";
             label="Status"
             [options]="statusOptions"
             [(ngModel)]="selectedStatus"
-            (ngModelChange)="onStatusChange()"
+            (ngModelChange)="onFilterChange()"
             placeholder="All statuses"
           />
           <app-select
@@ -110,7 +108,7 @@ import { DateFormatPipe } from "@shared/pipes/date-format.pipe";
             label="Session"
             [options]="raceOptions()"
             [(ngModel)]="selectedRace"
-            (ngModelChange)="onRaceChange()"
+            (ngModelChange)="onFilterChange()"
             placeholder="All sessions"
           />
         </div>
@@ -511,25 +509,16 @@ export class ReportListComponent implements OnInit, OnDestroy {
 
   onSeriesChange(): void {
     this.selectedEvent = "";
-    this.selectedRace = "";
-    this.syncRaceQuery();
-    this.filterReports();
-    syncQueryParams(this.router, this.route, this.getFilterQueryParams(), this.reportFilterKeys);
+    this.onEventChange();
   }
 
   onEventChange(): void {
     this.selectedRace = "";
     this.syncRaceQuery();
-    this.filterReports();
-    syncQueryParams(this.router, this.route, this.getFilterQueryParams(), this.reportFilterKeys);
+    this.onFilterChange();
   }
 
-  onStatusChange(): void {
-    this.filterReports();
-    syncQueryParams(this.router, this.route, this.getFilterQueryParams(), this.reportFilterKeys);
-  }
-
-  onRaceChange(): void {
+  onFilterChange(): void {
     this.filterReports();
     syncQueryParams(this.router, this.route, this.getFilterQueryParams(), this.reportFilterKeys);
   }
@@ -559,12 +548,6 @@ export class ReportListComponent implements OnInit, OnDestroy {
       filtered = filtered.filter((report) => report.reportingUserId === currentUserId);
     } else if (this.activeTab() === REPORT_TABS.FINALIZED) {
       filtered = filtered.filter((report) => report.status === "finalized");
-    } else if (this.activeTab() === REPORT_TABS.ALL) {
-      // If user doesn't have access to all_reports, they'll see filtered results
-      // based on the access control above (driver role check)
-      if (!this.canViewAllReportsTab()) {
-        filtered = filtered.filter((report) => report.reportingUserId === currentUserId);
-      }
     }
 
     // Filter by series

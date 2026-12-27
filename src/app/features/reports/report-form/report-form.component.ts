@@ -7,8 +7,7 @@ import {
   Input,
   computed,
 } from "@angular/core";
-import { CommonModule } from "@angular/common";
-import { Router, ActivatedRoute } from "@angular/router";
+import { Router } from "@angular/router";
 import {
   FormBuilder,
   FormGroup,
@@ -22,11 +21,7 @@ import { AuthService } from "@core/services/auth.service";
 import { getReportingWindow } from "@core/utils/reporting-window";
 import { CardComponent } from "@shared/components/card/card.component";
 import { ButtonComponent } from "@shared/components/button/button.component";
-import { InputComponent } from "@shared/components/input/input.component";
-import {
-  SelectComponent,
-  SelectOption,
-} from "@shared/components/select/select.component";
+import { SelectOption } from "@shared/components/select/select.component";
 import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { SearchSelectComponent } from "@shared/components/search-select/search-select.component";
 
@@ -34,12 +29,9 @@ import { SearchSelectComponent } from "@shared/components/search-select/search-s
   selector: "app-report-form",
   standalone: true,
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     CardComponent,
     ButtonComponent,
-    InputComponent,
-    SelectComponent,
     LoadingComponent,
     SearchSelectComponent,
   ],
@@ -89,26 +81,6 @@ import { SearchSelectComponent } from "@shared/components/search-select/search-s
               Editing finalized incident details. Series, event, session, and reported driver are locked.
               To correct the at-fault driver or ruling, use the decision editor on the report.
             </p>
-          }
-          @if (reportingStatusMessage()) {
-            <div class="mb-4 p-3 rounded-lg bg-info-bg border border-info-border">
-              <p class="text-sm text-info-text flex items-center gap-2">
-                <svg
-                  class="w-4 h-4"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                  ></path>
-                </svg>
-                {{ reportingStatusMessage() }}
-              </p>
-            </div>
           }
 
           <app-card title="Incident Details">
@@ -380,7 +352,6 @@ export class ReportFormComponent implements OnInit, OnDestroy {
   private convex = inject(ConvexService);
   private toast = inject(ToastService);
   private router = inject(Router);
-  private route = inject(ActivatedRoute);
   private authService = inject(AuthService);
 
   form: FormGroup;
@@ -536,15 +507,15 @@ export class ReportFormComponent implements OnInit, OnDestroy {
 
       this.form.get("seriesId")?.valueChanges.subscribe((value) => {
         this.onSeriesChange(value);
-        this.saveSeriesSelection(value);
+        this.saveSelection("reportFormSeriesId", value);
       });
 
       this.form.get("eventId")?.valueChanges.subscribe((value) => {
-        this.saveEventSelection(value);
+        this.saveSelection("reportFormSelectedEventId", value);
       });
 
       this.form.get("raceId")?.valueChanges.subscribe((value) => {
-        this.saveRaceSelection(value);
+        this.saveSelection("reportFormSelectedRaceId", value);
       });
     }
   }
@@ -562,7 +533,7 @@ export class ReportFormComponent implements OnInit, OnDestroy {
         { userId: userId as any },
         (data) => {
           this.series.set(data);
-          this.applyVideoFieldValidators(this.selectedSeriesId());
+          this.applyVideoFieldValidators();
         }
       );
       this.unsubscribes.push(seriesQuery.unsubscribe);
@@ -605,7 +576,7 @@ export class ReportFormComponent implements OnInit, OnDestroy {
 
           if (event && event.seriesId) {
             this.selectedSeriesId.set(event.seriesId);
-            this.applyVideoFieldValidators(event.seriesId);
+            this.applyVideoFieldValidators();
             await this.loadDriversBySeries(event.seriesId);
           }
 
@@ -642,7 +613,7 @@ export class ReportFormComponent implements OnInit, OnDestroy {
 
   async onSeriesChange(seriesId: string): Promise<void> {
     this.selectedSeriesId.set(seriesId);
-    this.applyVideoFieldValidators(seriesId);
+    this.applyVideoFieldValidators();
     this.form.get("reportedDriverId")?.setValue("");
     this.form.get("eventId")?.setValue("");
     this.form.get("raceId")?.setValue("");
@@ -711,27 +682,11 @@ export class ReportFormComponent implements OnInit, OnDestroy {
     }
   }
 
-  private saveSeriesSelection(seriesId: string): void {
-    if (seriesId && this.form.get("createAnother")?.value) {
-      localStorage.setItem("reportFormSeriesId", seriesId);
-    } else if (!this.form.get("createAnother")?.value) {
-      localStorage.removeItem("reportFormSeriesId");
-    }
-  }
-
-  private saveEventSelection(eventId: string): void {
-    if (eventId && this.form.get("createAnother")?.value) {
-      localStorage.setItem("reportFormSelectedEventId", eventId);
-    } else if (!this.form.get("createAnother")?.value) {
-      localStorage.removeItem("reportFormSelectedEventId");
-    }
-  }
-
-  private saveRaceSelection(raceId: string): void {
-    if (raceId && this.form.get("createAnother")?.value) {
-      localStorage.setItem("reportFormSelectedRaceId", raceId);
-    } else if (!this.form.get("createAnother")?.value) {
-      localStorage.removeItem("reportFormSelectedRaceId");
+  private saveSelection(key: string, value: string): void {
+    if (!this.form.get("createAnother")?.value) {
+      localStorage.removeItem(key);
+    } else if (value) {
+      localStorage.setItem(key, value);
     }
   }
 
@@ -747,7 +702,7 @@ export class ReportFormComponent implements OnInit, OnDestroy {
       if (savedSeriesId) {
         this.form.patchValue({ seriesId: savedSeriesId });
         this.selectedSeriesId.set(savedSeriesId);
-        this.applyVideoFieldValidators(savedSeriesId);
+        this.applyVideoFieldValidators();
         this.loadDriversBySeries(savedSeriesId);
       }
 
@@ -868,27 +823,15 @@ export class ReportFormComponent implements OnInit, OnDestroy {
     this.router.navigate(["/reports", "my"]);
   }
 
-  private applyVideoFieldValidators(seriesId: string): void {
-    const selectedSeries = this.availableSeries().find(
-      (series) => String(series._id) === String(seriesId),
-    );
-    const videoLinkControl = this.form.get("videoLink");
-    const videoTimestampControl = this.form.get("videoTimestamp");
-
-    if (selectedSeries?.requireVideoEvidence) {
-      videoLinkControl?.setValidators([Validators.required, Validators.pattern(/\S/)]);
-    } else {
-      videoLinkControl?.clearValidators();
+  private applyVideoFieldValidators(): void {
+    const validators = this.isVideoEvidenceRequired()
+      ? [Validators.required, Validators.pattern(/\S/)]
+      : null;
+    for (const name of ["videoLink", "videoTimestamp"]) {
+      const control = this.form.get(name);
+      control?.setValidators(validators);
+      control?.updateValueAndValidity({ emitEvent: false });
     }
-
-    if (selectedSeries?.requireVideoEvidence) {
-      videoTimestampControl?.setValidators([Validators.required, Validators.pattern(/\S/)]);
-    } else {
-      videoTimestampControl?.clearValidators();
-    }
-
-    videoLinkControl?.updateValueAndValidity({ emitEvent: false });
-    videoTimestampControl?.updateValueAndValidity({ emitEvent: false });
   }
 
   getSessionName(race: { sessionName?: string; raceNumber?: number }): string {

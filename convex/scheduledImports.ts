@@ -1,9 +1,20 @@
-import { internalMutation, internalAction, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalAction, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { protectedQuery as query, protectedMutation } from "./lib/protected";
 import { v } from "convex/values";
 import { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { requireRole } from "./lib/auth";
+import { isValidTimeFormat } from "./series";
+import { extractChampionshipId } from "./events";
+
+async function cancelExistingJob(ctx: MutationCtx, jobId?: Id<"_scheduled_functions">) {
+  if (!jobId) return;
+  try {
+    await ctx.scheduler.cancel(jobId);
+  } catch {
+    // The job may have already completed.
+  }
+}
 
 function getNextOccurrence(dayOfWeek: number, timeStr: string, fromDate: Date): Date {
   const [hours, minutes] = timeStr.split(":").map(Number);
@@ -125,8 +136,7 @@ export const scheduleImport = protectedMutation("currentUserId")({
       throw new Error("At least one day must be selected");
     }
     
-    const timeRegex = /^([01]?[0-9]|2[0-3]):[0-5][0-9]$/;
-    if (!timeRegex.test(args.scheduledImportTime)) {
+    if (!isValidTimeFormat(args.scheduledImportTime)) {
       throw new Error("Invalid time format. Use HH:MM (24-hour format)");
     }
     
@@ -136,13 +146,7 @@ export const scheduleImport = protectedMutation("currentUserId")({
       }
     }
     
-    if (series.scheduledImportJobId) {
-      try {
-        await ctx.scheduler.cancel(series.scheduledImportJobId);
-      } catch (e) {
-        // Job may have already completed
-      }
-    }
+    await cancelExistingJob(ctx, series.scheduledImportJobId);
     
     const now = new Date();
     const nextRun = findNextScheduledRun(
@@ -187,13 +191,7 @@ export const cancelScheduledImport = protectedMutation("currentUserId")({
       throw new Error("Series not found");
     }
     
-    if (series.scheduledImportJobId) {
-      try {
-        await ctx.scheduler.cancel(series.scheduledImportJobId);
-      } catch (e) {
-        // Job may have already completed
-      }
-    }
+    await cancelExistingJob(ctx, series.scheduledImportJobId);
     
     const nextVersion = (series.scheduledImportVersion ?? 0) + 1;
     await ctx.db.patch(args.seriesId, {
@@ -217,13 +215,7 @@ export const updateScheduleWithNewDates = protectedMutation("currentUserId")({
     
     const dateRange = await getSeriesDateRange(ctx, args.seriesId);
     
-    if (series.scheduledImportJobId) {
-      try {
-        await ctx.scheduler.cancel(series.scheduledImportJobId);
-      } catch (e) {
-        // Job may have already completed
-      }
-    }
+    await cancelExistingJob(ctx, series.scheduledImportJobId);
     
     const now = new Date();
     const nextRun = findNextScheduledRun(
@@ -290,7 +282,7 @@ export const runScheduledImport = internalAction({
         simgridChampionshipId: championshipId,
       });
 
-      if (result && !result.success) {
+      if (!result.success) {
         console.error(
           `Scheduled import failed for series ${args.seriesId}: ${result.error ?? "Unknown error"}`,
         );
@@ -405,14 +397,3 @@ export const deactivateSchedule = internalMutation({
     });
   },
 });
-
-function extractChampionshipId(url: string): string | null {
-  const patterns = [/championship\/(\d+)/, /id=(\d+)/, /\/(\d+)\/?$/];
-  
-  for (const pattern of patterns) {
-    const match = url.match(pattern);
-    if (match) return match[1];
-  }
-  
-  return null;
-}

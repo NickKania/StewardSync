@@ -8,7 +8,6 @@
       <app-loading text="Loading..." />
     </div>
   } @else {
-    <!-- Normal Mode: Show Tabs -->
     @if (!isExportMode()) {
       <app-tabs
         [tabs]="visibleTabs()"
@@ -17,7 +16,6 @@
       />
     }
 
-    <!-- Export Mode: Show Header -->
     @if (isExportMode()) {
       <div
         class="export-header bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700"
@@ -34,7 +32,6 @@
       </div>
     }
 
-    <!-- Content Area -->
     <div
       [class]="
         isExportMode()
@@ -49,7 +46,7 @@
           [eventOptions]="eventOptions()"
           [selectedEventDetails]="selectedEventDetails()"
           [filteredAndSortedRaces]="filteredAndSortedRaces()"
-          [legendItems]="legendItems()"
+          [legendItems]="legendItems"
           [eventSortColumn]="eventSortColumn()"
           [eventSortDirection]="eventSortDirection()"
           [selectedEventId]="selectedEventId()"

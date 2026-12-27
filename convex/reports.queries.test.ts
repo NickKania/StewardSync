@@ -1,5 +1,5 @@
 import { expect, it, mock } from "bun:test";
-import { getQueueCounts, list } from "./reports";
+import { getById, getQueueCounts, list } from "./reports";
 import { getEventRundown, getEventTimePenaltySummary } from "./statistics";
 import { asActor } from "../tests/session";
 
@@ -59,7 +59,6 @@ it("reads event reports once and keeps each rundown row with its race", async ()
 });
 
 it("filters driver report access and never returns staff notes or reviews through nested records", async () => {
-  const { getById } = await import("./reports");
   const records = new Map<string, object>([
     ["mine", { _id: "mine", reportingUserId: "self", reportedDriverId: "rival",
       status: "pending", description: "My report", officialNotes: "internal", selfReportSnippet: "sensitive" }],

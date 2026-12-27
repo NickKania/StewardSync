@@ -11,7 +11,6 @@ export const list = query({
     const penalties = await ctx.db.query("penalties").collect();
     const get = cacheQueryDocuments(ctx.db);
 
-    // Populate series information
     return await Promise.all(
       penalties.map(async (penalty) => {
         const series = await get(penalty.seriesId);

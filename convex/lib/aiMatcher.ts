@@ -31,7 +31,6 @@ export interface AISelfReportInput extends MatchInput {
   candidateId?: string;
   messageId: string;
   raceMatchEligible?: boolean;
-  messageUrl: string;
   reportedDriverIds?: readonly string[];
   reportedDiscordIds?: readonly string[];
   reportedCarNumbers?: readonly number[];
@@ -77,7 +76,6 @@ interface AINoMatchChoice {
 type JevDecision = AIMatchChoice | AINoMatchChoice;
 
 interface JevChoiceAnswer {
-  type?: unknown;
   choice?: unknown;
   confidence?: unknown;
   probabilities?: Record<string, unknown>;

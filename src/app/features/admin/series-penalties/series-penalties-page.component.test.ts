@@ -44,7 +44,7 @@ const api = {
   series: { getById: "series", listActive: "active" },
   events: { list: "events" },
   statistics: { getSeriesOverview: "overview" },
-  driverClasses: { getDriverClassesWithUsage: "classes" },
+  driverClasses: { getDriverClassesWithUsage: "classes", listBySeries: "classOptions" },
   penalties: { getBySeries: "incidents", create: "createIncident", update: "updateIncident" },
   seriesPenalties: { listBySeries: "rules", create: "createRule", update: "updateRule" },
   seriesPenaltyThresholds: {
@@ -53,8 +53,6 @@ const api = {
     remove: "removeThreshold",
   },
 };
-
-const editorApi = { ...api, driverClasses: { ...api.driverClasses, listBySeries: "classOptions" } };
 
 let injector: EnvironmentInjector;
 afterEach(() => injector.destroy());
@@ -67,7 +65,6 @@ function setup(id = "s1") {
     if (name === "classOptions") return [{ _id: "class", className: "Pro" }];
     if (name === "series") return args.id === "missing" ? null : { ...series, _id: args.id };
     if (name === "overview") return { points: [], legend: [legendItem] };
-    if (name === "classes") return [{ _id: "class" }];
     return [];
   });
   const mutation = mock(async () => "rule");
@@ -85,7 +82,7 @@ function setup(id = "s1") {
       },
       { provide: Router, useValue: { navigate } },
       { provide: SidebarStateService, useValue: { setExportMode: mock() } },
-      { provide: ConvexService, useValue: { api: editorApi, query, mutation, createReactiveQuery } },
+      { provide: ConvexService, useValue: { api, query, mutation, createReactiveQuery } },
       { provide: AuthService, useValue: { getUserId: () => currentUserId } },
       { provide: ToastService, useValue: { success: mock(), error: mock() } },
     ],

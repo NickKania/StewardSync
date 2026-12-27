@@ -27,9 +27,8 @@ import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { ModalComponent } from "@shared/components/modal/modal.component";
 import { SearchSelectComponent } from "@shared/components/search-select/search-select.component";
 import { ToggleComponent } from "@shared/components/toggle/toggle.component";
-import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
+import { TimeAgoPipe } from "@shared/pipes/date-format.pipe";
 import { Penalty } from "@core/models/series.model";
-import { User } from "@app/core/models";
 import { currentSelfReportDecision } from "@core/utils/self-report-decision";
 import type { Id } from "@convex/_generated/dataModel";
 
@@ -51,7 +50,6 @@ import { LinkedSelfReportBannerComponent } from "../../reports/linked-self-repor
     ModalComponent,
     SearchSelectComponent,
     ToggleComponent,
-    DateFormatPipe,
     TimeAgoPipe,
   ],
   template: `
@@ -452,7 +450,7 @@ import { LinkedSelfReportBannerComponent } from "../../reports/linked-self-repor
             <app-button
               class="mt-4 inline-flex"
               variant="primary"
-              (onClick)="goBackToFinalization()"
+              (onClick)="cancel()"
             >
               Back to Finalization
             </app-button>
@@ -653,7 +651,7 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
     });
 
     this.form.get("isAdjusted")?.valueChanges.subscribe((isAdjusted) => {
-      this.updateAdjustedReasonValidation(isAdjusted);
+      this.setControlRequired("adjustedReason", isAdjusted);
     });
     this.form
       .get("appliedPenalty")
@@ -663,32 +661,18 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
     this.form
       .get("candidateForStandardization")
       ?.valueChanges.subscribe((candidate: boolean) => {
-        this.updateOfficialNotesValidation(candidate);
+        this.setControlRequired("officialNotes", candidate);
       });
   }
 
-  private updateOfficialNotesValidation(candidate: boolean): void {
-    const officialNotesControl = this.form.get("officialNotes");
-    if (!officialNotesControl) return;
-
-    if (candidate) {
-      officialNotesControl.setValidators([Validators.required]);
-    } else {
-      officialNotesControl.clearValidators();
-    }
-    officialNotesControl.updateValueAndValidity();
-  }
-
-  private updateAdjustedReasonValidation(isAdjusted: boolean): void {
-    const adjustedReasonControl = this.form.get("adjustedReason");
-    if (!adjustedReasonControl) return;
-
-    if (isAdjusted) {
-      adjustedReasonControl.setValidators([Validators.required]);
-    } else {
-      adjustedReasonControl.clearValidators();
-    }
-    adjustedReasonControl.updateValueAndValidity();
+  private setControlRequired(
+    name: "officialNotes" | "adjustedReason",
+    required: boolean,
+  ): void {
+    const control = this.form.get(name);
+    if (!control) return;
+    control.setValidators(required ? [Validators.required] : null);
+    control.updateValueAndValidity();
   }
 
   ngOnInit(): void {
@@ -817,7 +801,8 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
           }
 
           if (latestReview?.isAdjusted !== undefined) {
-            this.updateAdjustedReasonValidation(
+            this.setControlRequired(
+              "adjustedReason",
               Boolean(latestReview.isAdjusted),
             );
           }
@@ -1042,21 +1027,18 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
         reportData?.reviews,
         reportData?.reportedDriverId,
       );
-      if (latestReview) {
-
-        if (latestReview?._id) {
-          await this.convex.mutation(this.convex.api.reviews.update, {
-            reviewId: latestReview._id,
-            userId,
-            candidateForStandardization:
-              formValue.candidateForStandardization || false,
-            isAdjusted: formValue.isAdjusted || false,
-            adjustedReason:
-              formValue.isAdjusted && formValue.adjustedReason
-                ? formValue.adjustedReason
-                : undefined,
-          });
-        }
+      if (latestReview?._id) {
+        await this.convex.mutation(this.convex.api.reviews.update, {
+          reviewId: latestReview._id,
+          userId,
+          candidateForStandardization:
+            formValue.candidateForStandardization || false,
+          isAdjusted: formValue.isAdjusted || false,
+          adjustedReason:
+            formValue.isAdjusted && formValue.adjustedReason
+              ? formValue.adjustedReason
+              : undefined,
+        });
       }
 
       const result = await this.convex.mutation(
@@ -1094,28 +1076,6 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
     } finally {
       this.submitting.set(false);
     }
-  }
-
-  private extractUserFacingError(errorMessage: string): string {
-    if (!errorMessage) return "";
-    if (!errorMessage.includes("[CONVEX ")) return errorMessage;
-
-    // Try to extract UserFacingError message
-    const userFacingMatch = errorMessage.match(
-      /Uncaught UserFacingError:\s*(.+?)(?:\s+at\s+|$)/s,
-    );
-    if (userFacingMatch) {
-      return userFacingMatch[1].trim();
-    }
-
-    // Try to extract regular Error message as fallback
-    const errorMatch = errorMessage.match(/Error:\s*(.+?)(?:\s+at\s+|$)/s);
-    if (errorMatch) {
-      return errorMatch[1].trim();
-    }
-
-    // If no pattern matches, return original message
-    return errorMessage;
   }
 
   async rejectReport(): Promise<void> {
@@ -1160,13 +1120,4 @@ export class FinalizeFormComponent implements OnInit, OnDestroy {
     if (typeof race?.raceNumber === "number") return `Race ${race.raceNumber}`;
     return "Session";
   }
-
-  goBackToFinalization(): void {
-    this.navigationService.goBack(["/reviews", "finalization"]);
-  }
-}
-
-export interface MarkAsReviewedOption {
-  value: boolean;
-  label: string;
 }

@@ -20,9 +20,3 @@ export interface User {
   note?: string;
   createdAt: number;
 }
-
-export interface AuthState {
-  isAuthenticated: boolean;
-  isLoading: boolean;
-  user: User | null;
-}

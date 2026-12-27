@@ -610,7 +610,6 @@
     </app-card>
   }
 
-  <!-- Copy Series Modal -->
   @if (showCopySeriesModal) {
     <app-copy-series-modal
       [copyTargetSeries]="copyTargetSeries()"
@@ -626,7 +625,6 @@
     />
   }
 
-  <!-- Series Modal -->
   @if (showSeriesModal) {
     <app-series-form-modal
       [editingSeriesId]="editingSeriesId"
@@ -637,7 +635,6 @@
     />
   }
 
-  <!-- Penalty Modal -->
   @if (showPenaltyModal) {
     <app-penalty-form-modal
       [editingPenaltyId]="editingPenaltyId"
@@ -647,7 +644,6 @@
     />
   }
 
-  <!-- Series Penalty Modal -->
   @if (showSeriesPenaltyModal) {
     <app-series-penalty-form-modal
       [editingSeriesPenaltyId]="editingSeriesPenaltyId"
@@ -876,15 +872,9 @@
                   type="button"
                   (click)="toggleDay(day.value)"
                   class="px-3 py-2 rounded-md text-sm font-medium transition-colors"
-                  [class.bg-primary-600]="isDaySelected(day.value)"
-                  [class.text-white]="isDaySelected(day.value)"
-                  [class.bg-gray-100]="!isDaySelected(day.value)"
-                  [class.text-gray-700]="!isDaySelected(day.value)"
-                  [class.dark:bg-gray-700]="!isDaySelected(day.value)"
-                  [class.dark:text-gray-300]="!isDaySelected(day.value)"
-                  [class.hover:bg-primary-700]="isDaySelected(day.value)"
-                  [class.hover:bg-gray-200]="!isDaySelected(day.value)"
-                  [class.dark:hover:bg-gray-600]="!isDaySelected(day.value)"
+                  [class]="isDaySelected(day.value)
+                    ? 'bg-primary-600 text-white hover:bg-primary-700'
+                    : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'"
                 >
                   {{ day.label }}
                 </button>

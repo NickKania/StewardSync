@@ -6,7 +6,7 @@ import { UserFacingError } from "./lib/errors";
 
 type SeriesCopySessionPreview = {
   raceNumber?: number;
-  sessionName?: string;
+  sessionName: string;
 };
 
 function normalizeName(name: string): string {
@@ -371,7 +371,7 @@ export const execute = protectedMutation("currentUserId")({
 
       sessionsSkipped += eventPreview.alreadyExists.length;
       for (const session of eventPreview.toCreate) {
-        const sessionName = session.sessionName ?? buildSessionName(session);
+        const { sessionName } = session;
         const parsedRaceNumber = getRaceNumberFromSessionName(sessionName);
         const raceNumber =
           parsedRaceNumber !== undefined && !usedRaceNumbers.has(parsedRaceNumber)

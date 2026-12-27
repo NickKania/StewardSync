@@ -202,7 +202,6 @@ export const create = protectedMutation("userId")({
   },
   handler: async (ctx, args) => {
     await requireExactRole(ctx, args.userId, ["steward", "head_steward", "league_manager"]);
-    // Validate report exists and is not finalized
     const report = await ctx.db.get(args.reportId);
     if (!report) {
       throw new Error("Report not found");
@@ -213,7 +212,6 @@ export const create = protectedMutation("userId")({
       return failure("Cannot review a finalized report");
     }
 
-    // Check if primary steward has driver conflict
     const primaryConflict = await checkUserDriverConflict(
       ctx,
       args.userId,
@@ -230,7 +228,6 @@ export const create = protectedMutation("userId")({
       );
     }
 
-    // Check if second steward has driver conflict
     if (args.secondStewardId) {
       const secondConflict = await checkUserDriverConflict(
         ctx,
@@ -250,7 +247,6 @@ export const create = protectedMutation("userId")({
       }
     }
 
-    // Check if this user has already reviewed this report
     const existingReview = await ctx.db
       .query("reviews")
       .withIndex("by_report", (q) => q.eq("reportId", args.reportId))
@@ -261,7 +257,6 @@ export const create = protectedMutation("userId")({
       return failure("You have already submitted a review for this report");
     }
 
-    // If second steward is provided, check if they've also already reviewed
     if (args.secondStewardId) {
       const existingSecondReview = await ctx.db
         .query("reviews")
@@ -276,7 +271,6 @@ export const create = protectedMutation("userId")({
       }
     }
 
-    // Validate that adjustedReason is provided when isAdjusted is true
     if (
       args.isAdjusted &&
       (!args.adjustedReason || args.adjustedReason.trim() === "")
@@ -325,7 +319,6 @@ export const create = protectedMutation("userId")({
       await maybeMarkReportReviewed(ctx, report);
     };
 
-    // If second steward is provided, create two linked reviews
     if (args.secondStewardId) {
       const primaryReviewId = await ctx.db.insert("reviews", reviewData);
 
@@ -339,7 +332,7 @@ export const create = protectedMutation("userId")({
 
       const initialChanges: { fieldName: string; fromValue: unknown; toValue: unknown }[] = [];
       for (const field of REVIEW_AUDIT_FIELDS) {
-        const value = (reviewData as any)[field];
+        const value = reviewData[field];
         if (value !== undefined) {
           initialChanges.push({
             fieldName: field,
@@ -370,7 +363,6 @@ export const create = protectedMutation("userId")({
       return success(primaryReviewId);
     }
 
-    // Single review
     const reviewId = await ctx.db.insert("reviews", reviewData);
 
     const initialChanges: { fieldName: string; fromValue: unknown; toValue: unknown }[] = [];
@@ -517,7 +509,6 @@ export const update = protectedMutation("userId")({
       await requireExactRole(ctx, args.userId, ["head_steward", "league_manager"]);
     }
 
-    // Check if the report is finalized
     const report = await ctx.db.get(review.reportId);
     if (!report) {
       throw new Error("Report not found");
@@ -527,7 +518,6 @@ export const update = protectedMutation("userId")({
       throw new UserFacingError("Cannot update review for a finalized report");
     }
 
-    // Validate that adjustedReason is provided when isAdjusted is true
     if (
       updates.isAdjusted === true &&
       (!updates.adjustedReason || updates.adjustedReason.trim() === "")
@@ -728,90 +718,65 @@ export const updateWithSecondSteward = protectedMutation("userId")({
       });
     }
 
-    let linkedReviewId = review.linkedReviewId ?? null;
-    if (linkedReviewId) {
-      const linkedReview = await ctx.db.get(linkedReviewId);
-      if (linkedReview) {
-        // Linked reviews share the jointly submitted assessment (mirroring
-        // create-with-second-steward), so copy it before stamping freshness.
-        await ctx.db.patch(linkedReviewId, {
-          ...(isAssessment ? { ...cleanUpdates, ...selfReportStamp } : {}),
-          userId: args.secondStewardId,
-          ...assessmentStamp,
-          updatedAt: now,
-        });
-
-        // Update video timestamp on report if provided
-        if (updates.videoTimestamp) {
-          await ctx.db.patch(review.reportId, {
-            videoTimestamp: updates.videoTimestamp,
-          });
-        }
-
-        await maybeMarkReportReviewed(ctx, report);
-
-        return args.reviewId;
-      }
-      linkedReviewId = null;
-    }
-
-    const existingSecondReview = await ctx.db
-      .query("reviews")
-      .withIndex("by_report", (q) => q.eq("reportId", review.reportId))
-      .filter((q) => q.eq(q.field("userId"), args.secondStewardId))
-      .first();
-
-    if (existingSecondReview) {
-      await ctx.db.patch(existingSecondReview._id, {
+    const linkedReview = review.linkedReviewId
+      ? await ctx.db.get(review.linkedReviewId)
+      : null;
+    if (linkedReview) {
+      // Linked reviews share the jointly submitted assessment (mirroring
+      // create-with-second-steward), so copy it before stamping freshness.
+      await ctx.db.patch(linkedReview._id, {
         ...(isAssessment ? { ...cleanUpdates, ...selfReportStamp } : {}),
-        linkedReviewId: args.reviewId,
+        userId: args.secondStewardId,
         ...assessmentStamp,
         updatedAt: now,
       });
-      await ctx.db.patch(args.reviewId, {
-        linkedReviewId: existingSecondReview._id,
-        updatedAt: Date.now(),
-      });
+    } else {
+      const existingSecondReview = await ctx.db
+        .query("reviews")
+        .withIndex("by_report", (q) => q.eq("reportId", review.reportId))
+        .filter((q) => q.eq(q.field("userId"), args.secondStewardId))
+        .first();
 
-      // Update video timestamp on report if provided
-      if (updates.videoTimestamp) {
-        await ctx.db.patch(review.reportId, {
-          videoTimestamp: updates.videoTimestamp,
+      if (existingSecondReview) {
+        await ctx.db.patch(existingSecondReview._id, {
+          ...(isAssessment ? { ...cleanUpdates, ...selfReportStamp } : {}),
+          linkedReviewId: args.reviewId,
+          ...assessmentStamp,
+          updatedAt: now,
         });
+        await ctx.db.patch(args.reviewId, {
+          linkedReviewId: existingSecondReview._id,
+          updatedAt: Date.now(),
+        });
+      } else {
+        const secondReviewId = await ctx.db.insert("reviews", {
+          userId: args.secondStewardId,
+          reportId: review.reportId,
+          incidentDescription:
+            updates.incidentDescription ?? review.incidentDescription,
+          reviewNotes: updates.reviewNotes ?? review.reviewNotes,
+          candidateForStandardization: updates.candidateForStandardization,
+          recommendedPenalty: updates.recommendedPenalty,
+          atFaultDriverId: updates.atFaultDriverId,
+          assessedReportedDriverId: isAssessment
+            ? report.reportedDriverId
+            : review.assessedReportedDriverId,
+          isNoDriverAtFault: updates.isNoDriverAtFault,
+          videoTimestamp: updates.videoTimestamp,
+          isSelfReport: updates.isSelfReport,
+          ...selfReportStamp,
+          isAdjusted: updates.isAdjusted,
+          adjustedReason: updates.adjustedReason,
+          linkedReviewId: args.reviewId,
+          reviewDate: isAssessment ? now : review.reviewDate,
+          createdAt: review.createdAt,
+          updatedAt: Date.now(),
+        });
+
+        await ctx.db.patch(args.reviewId, { linkedReviewId: secondReviewId });
       }
-
-      await maybeMarkReportReviewed(ctx, report);
-
-      return args.reviewId;
     }
 
-    const secondReviewId = await ctx.db.insert("reviews", {
-      userId: args.secondStewardId,
-      reportId: review.reportId,
-      incidentDescription:
-        updates.incidentDescription ?? review.incidentDescription,
-      reviewNotes: updates.reviewNotes ?? review.reviewNotes,
-      candidateForStandardization: updates.candidateForStandardization,
-      recommendedPenalty: updates.recommendedPenalty,
-      atFaultDriverId: updates.atFaultDriverId,
-      assessedReportedDriverId: isAssessment
-        ? report.reportedDriverId
-        : (review as any).assessedReportedDriverId,
-      isNoDriverAtFault: updates.isNoDriverAtFault,
-      videoTimestamp: updates.videoTimestamp,
-      isSelfReport: updates.isSelfReport,
-      ...selfReportStamp,
-      isAdjusted: updates.isAdjusted,
-      adjustedReason: updates.adjustedReason,
-      linkedReviewId: args.reviewId,
-      reviewDate: isAssessment ? now : (review.reviewDate ?? now),
-      createdAt: review.createdAt ?? Date.now(),
-      updatedAt: Date.now(),
-    });
-
-    await ctx.db.patch(args.reviewId, { linkedReviewId: secondReviewId });
-
-    // Update video timestamp on report if provided
     if (updates.videoTimestamp) {
       await ctx.db.patch(review.reportId, {
         videoTimestamp: updates.videoTimestamp,
@@ -965,13 +930,10 @@ export const search = query({
 
     if (args.searchQuery) {
       const query = args.searchQuery.toLowerCase();
-      filteredReviews = filteredReviews.filter((review) => {
-        const descriptionMatch =
-          review.incidentDescription?.toLowerCase().includes(query) || false;
-        const notesMatch =
-          review.reviewNotes?.toLowerCase().includes(query) || false;
-        return descriptionMatch || notesMatch;
-      });
+      filteredReviews = filteredReviews.filter((review) =>
+        review.incidentDescription.toLowerCase().includes(query) ||
+        review.reviewNotes.toLowerCase().includes(query),
+      );
     }
 
     if (args.seriesId) {

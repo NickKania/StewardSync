@@ -33,7 +33,6 @@ export function getUserStorageKey(convexUrl: string | undefined = appRuntimeConf
 
 interface SessionSnapshot {
   user: User | null;
-  userId: Id<"users"> | null;
   sessionToken: string | null;
   expiresAt: number | null;
 }
@@ -513,7 +512,6 @@ export class AuthService implements OnDestroy {
   captureSessionSnapshot(): SessionSnapshot {
     return {
       user: this._user(),
-      userId: this._userId(),
       sessionToken: this.activeSession?.token ?? null,
       expiresAt: this.activeSession?.expiresAt ?? null,
     };

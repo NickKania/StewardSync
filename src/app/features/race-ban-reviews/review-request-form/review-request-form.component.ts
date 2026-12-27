@@ -1,5 +1,4 @@
 import { Component, OnInit, inject, signal } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { ActivatedRoute, Router, RouterLink } from "@angular/router";
 import { ConvexService } from "@core/services/convex.service";
@@ -20,7 +19,6 @@ interface AvailabilityRow {
   selector: "app-race-ban-review-request-form",
   standalone: true,
   imports: [
-    CommonModule,
     FormsModule,
     RouterLink,
     CardComponent,

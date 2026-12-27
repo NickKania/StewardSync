@@ -90,9 +90,7 @@ export const getById = query({
 export const getForImport = internalQuery({
   args: { id: v.id("series") },
   handler: async (ctx, args) => {
-    const series = await ctx.db.get(args.id);
-    if (!series) return null;
-    return series;
+    return ctx.db.get(args.id);
   },
 });
 
@@ -174,9 +172,7 @@ export const update = protectedMutation("currentUserId")({
       throw new UserFacingError("reportingCloseDuration must be a positive number");
     }
 
-    const cleanUpdates: any = {};
-    
-    if (updates.name !== undefined) cleanUpdates.name = updates.name;
+    const cleanUpdates: Partial<typeof updates> = { name: updates.name };
     if (updates.description !== undefined) cleanUpdates.description = updates.description;
     if (updates.simgridLink !== undefined) cleanUpdates.simgridLink = updates.simgridLink;
     if (updates.reportingOpenTime !== undefined) {
@@ -197,7 +193,6 @@ export const remove = protectedMutation("currentUserId")({
   args: { id: v.id("series"), currentUserId: v.id("users") },
   handler: async (ctx, args) => {
     await requireRole(ctx, args.currentUserId, ["event_manager", "league_manager"]);
-    // Check if any events are using this series
     const events = await ctx.db
       .query("events")
       .withIndex("by_series", (q) => q.eq("seriesId", args.id))
@@ -211,7 +206,7 @@ export const remove = protectedMutation("currentUserId")({
   },
 });
 
-function isValidTimeFormat(time: string): boolean {
+export function isValidTimeFormat(time: string): boolean {
   const timeRegex = /^([01]?[0-9]|2[0-3]):[0-5][0-9]$/;
   return timeRegex.test(time);
 }

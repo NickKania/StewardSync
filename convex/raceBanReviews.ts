@@ -107,20 +107,6 @@ const completeExistingReview = async (
 
 const canManageReview = (role: string) => REVIEW_MANAGER_ROLES.has(role);
 
-const formatMeetingWindow = (startAt: number, endAt?: number) => {
-  const meetingStartLabel = new Date(startAt).toLocaleString("en-US", {
-    dateStyle: "full",
-    timeStyle: "short",
-  });
-  if (!endAt) {
-    return meetingStartLabel;
-  }
-  const meetingEndLabel = new Date(endAt).toLocaleString("en-US", {
-    timeStyle: "short",
-  });
-  return `${meetingStartLabel} - ${meetingEndLabel}`;
-};
-
 export const getDriverRequirement = protectedQuery({
   args: {
     driverSeriesPenaltyId: v.id("driverSeriesPenalties"),
@@ -571,10 +557,6 @@ export const getMeetingNotificationContext = internalQuery({
       reviewId: request._id,
       selectedMeetingStartAt: request.selectedMeetingStartAt,
       selectedMeetingEndAt: request.selectedMeetingEndAt ?? null,
-      meetingTimeLabel: formatMeetingWindow(
-        request.selectedMeetingStartAt,
-        request.selectedMeetingEndAt,
-      ),
       meetingThreadId: request.meetingThreadId ?? null,
       requesterDiscordId: requester.discordId ?? null,
       schedulerDiscordId: scheduler.discordId ?? null,
@@ -772,22 +754,6 @@ export const forceCompleteForPenalty = protectedMutation("currentUserId")({
       requiresReview,
     });
     return reviewId;
-  },
-});
-
-export const recordNotificationResult = internalMutation({
-  args: {
-    id: v.id("raceBanReviews"),
-    sent: v.boolean(),
-    error: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    await ctx.db.patch(args.id, {
-      notificationSentAt: args.sent ? Date.now() : undefined,
-      notificationError: args.sent ? undefined : args.error ?? "Notification failed",
-      updatedAt: Date.now(),
-    });
-    return args.id;
   },
 });
 

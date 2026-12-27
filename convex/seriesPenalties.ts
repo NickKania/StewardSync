@@ -18,7 +18,6 @@ export const list = query({
           .withIndex("by_series_penalty", (q) => q.eq("seriesPenaltyId", sp._id))
           .collect();
 
-        // Populate driverClassObjects for each threshold
         const thresholdsWithDriverClasses = await Promise.all(
           thresholds.map(async (t) => {
             const driverClassObjects = await Promise.all(

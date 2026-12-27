@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, Input, output } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { ButtonComponent } from "@shared/components/button/button.component";
 import { LoadingComponent } from "@shared/components/loading/loading.component";
@@ -11,7 +10,7 @@ import type { SeriesPenaltyForm, PenaltyThresholdForm } from "./series-managemen
 @Component({
   selector: "app-series-penalty-form-modal",
   standalone: true,
-  imports: [CommonModule, FormsModule, ButtonComponent, LoadingComponent, MultiSelectComponent],
+  imports: [FormsModule, ButtonComponent, LoadingComponent, MultiSelectComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./series-penalty-form-modal.component.html",
 })

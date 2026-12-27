@@ -5,7 +5,7 @@ import {
   authenticateToken, create, getAccessPolicy, getMyAccess, insertToken, list, markRevoked,
   revoke, revokeAll, revokeAllTokens, saveAccessPolicy, touchLastUsed, updateAccessPolicy,
 } from "./agentTokens";
-import { hasScopeAndRole, hashAgentToken, isValidAgentTokenFormat, type AgentRole } from "./lib/agentTokens";
+import { hashAgentToken, isRoleAtLeast, isValidAgentTokenFormat, type AgentRole } from "./lib/agentTokens";
 import { generateSessionToken, hashToken } from "./lib/userSessions";
 
 type Row = Record<string, unknown>;
@@ -136,9 +136,10 @@ it("caps access at the token role and immediately applies demotions and scope mi
     mode: "read_only", scopes: ["read:reviews"],
   });
   rows.get(owner.roleId)!.name = "league_manager";
-  expect((await auth())?.effectiveRole).toBe("head_steward");
-  expect(hasScopeAndRole((await auth())!, "read:reviews")).toBeTrue();
-  expect(hasScopeAndRole((await auth())!, "read:series")).toBeFalse();
+  const capped = (await auth())!;
+  expect(capped.effectiveRole).toBe("head_steward");
+  expect(capped.scopes).toEqual(["read:reviews"]);
+  expect(capped.scopes).not.toContain("read:series");
   rows.get(owner.roleId)!.name = "driver";
   // Without an individual allowlist entry, demoting to a disallowed role blocks MCP auth.
   expect(await auth()).toBeNull();
@@ -147,8 +148,7 @@ it("caps access at the token role and immediately applies demotions and scope mi
   await admin.setPolicy(["head_steward", "event_manager", "league_manager"], [owner.userId]);
   const demoted = (await auth())!;
   expect(demoted.effectiveRole).toBe("driver");
-  expect(hasScopeAndRole(demoted, "read:reviews")).toBeFalse();
-  expect(hasScopeAndRole(demoted, null, "steward")).toBeFalse();
+  expect(isRoleAtLeast(demoted.effectiveRole, "steward")).toBeFalse();
   rows.get(owner.roleId)!.name = "unknown";
   expect(await auth()).toBeNull();
   rows.delete(owner.roleId);

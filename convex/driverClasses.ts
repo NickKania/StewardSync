@@ -1,4 +1,4 @@
-import { type MutationCtx, internalMutation } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
 import { protectedQuery as query, protectedMutation } from "./lib/protected";
 import { v } from "convex/values";
 import { UserFacingError } from "./lib/errors";
@@ -39,19 +39,10 @@ export const getBySeriesAndClassName = query({
   },
 });
 
-export const getOrCreate = internalMutation({
-  args: {
-    seriesId: v.id("series"),
-    className: v.string(),
-  },
-  handler: getOrCreateDriverClass,
-});
-
 export async function getOrCreateDriverClass(
   ctx: MutationCtx,
   args: { seriesId: Id<"series">; className: string },
 ) {
-  // First, try to find existing driver class
   const existing = await ctx.db
     .query("driverClasses")
     .withIndex("by_series_class", (q) =>
@@ -63,11 +54,10 @@ export async function getOrCreateDriverClass(
     return { action: "existing" as const, driverClassId: existing._id };
   }
 
-  // Create new driver class
   const driverClassId = await ctx.db.insert("driverClasses", {
     seriesId: args.seriesId,
     className: args.className,
-    displayName: args.className, // Initially same as className
+    displayName: args.className,
     createdAt: Date.now(),
   });
 
@@ -175,7 +165,6 @@ export const getDriverClassesWithUsage = query({
       .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
       .collect();
 
-    // Get usage counts for each class
     const classesWithUsage = await Promise.all(
       driverClasses.map(async (driverClass) => {
         const driversCount = await ctx.db

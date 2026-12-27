@@ -1,15 +1,11 @@
 import { internalMutation } from "./_generated/server";
 import { v } from "convex/values";
-import { internal } from "./_generated/api";
-import { UserFacingError } from "./lib/errors";
 import type { Id } from "./_generated/dataModel";
 import {
   getEffectiveLicensePoints,
   recalculateSeriesLicensePoints,
+  sameId,
 } from "./lib/penalties";
-
-const sameId = (left: unknown, right: unknown): boolean =>
-  left != null && right != null && String(left) === String(right);
 
 const normalizeMatchText = (value?: string): string =>
   (value ?? "").trim().toLowerCase();

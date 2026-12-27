@@ -181,7 +181,6 @@ describe("DriverUserDetailComponent", () => {
           };
         }
         if (endpoint === "drivers:getDriverClassesBySeries") return [];
-        if (endpoint === "series:getById") return null;
         return null;
       },
     });

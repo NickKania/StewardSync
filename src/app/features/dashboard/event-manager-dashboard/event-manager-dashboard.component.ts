@@ -1,5 +1,4 @@
 import { Component } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { DashboardSeriesPenaltyListComponent } from "../dashboard-series-penalty-list/dashboard-series-penalty-list.component";
 import { DashboardRaceReviewRequirementsComponent } from "../dashboard-race-review-requirements/dashboard-race-review-requirements.component";
 import { DashboardRaceReviewRequestListComponent } from "../dashboard-race-review-request-list/dashboard-race-review-request-list.component";
@@ -9,7 +8,6 @@ import { EventStatusCardComponent } from "../event-status-card/event-status-card
   selector: "app-event-manager-dashboard",
   standalone: true,
   imports: [
-    CommonModule,
     DashboardSeriesPenaltyListComponent,
     DashboardRaceReviewRequirementsComponent,
     DashboardRaceReviewRequestListComponent,

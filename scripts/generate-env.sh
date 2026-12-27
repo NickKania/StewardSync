@@ -3,7 +3,6 @@
 # Generate environment file from environment variables
 # This script is used during build to inject environment variables into Angular
 
-# Load from .env file if environment variables are not set
 if [ -z "${PUBLIC_CONVEX_URL}" ] && [ -f .env.staging ]; then
   export $(grep -v '^#' .env.staging | xargs)
 fi
@@ -30,7 +29,6 @@ EOF
 
 echo "Generated environment.staging.ts"
 
-# Also generate runtime-config.js for local builds
 cat > src/runtime-config.js <<EOF
 window.__STEWARDSYNC_CONFIG__ = {
   convexUrl: '${PUBLIC_CONVEX_URL}',

@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, Input, output } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { ButtonComponent } from "@shared/components/button/button.component";
 import { BadgeComponent } from "@shared/components/badge/badge.component";
@@ -10,7 +9,7 @@ import type { Id } from "@convex/_generated/dataModel";
 @Component({
   selector: "app-copy-series-modal",
   standalone: true,
-  imports: [CommonModule, FormsModule, ButtonComponent, BadgeComponent, LoadingComponent],
+  imports: [FormsModule, ButtonComponent, BadgeComponent, LoadingComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./copy-series-modal.component.html",
 })

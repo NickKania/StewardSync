@@ -62,11 +62,7 @@ const TRACK_ALIASES: Record<string, string[]> = {
 };
 
 export function normalizeTrackName(name: string): string {
-  return name
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
+  return normalizeLabel(name)
     .replace(/\b(?:circuit|track|speedway|international|raceway|autodromo|automotodrom|am|ams|pro|split|rookies?|r1|r2)\b/g, "")
     .replace(/\s+/g, " ")
     .trim();

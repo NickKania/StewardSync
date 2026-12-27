@@ -1,5 +1,4 @@
 import { Component } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { RouterLink } from "@angular/router";
 import { ButtonComponent } from "@shared/components/button/button.component";
 import { DashboardReportListComponent } from "../dashboard-report-list/dashboard-report-list.component";
@@ -9,7 +8,6 @@ import { DashboardReportStatisticsComponent } from "../dashboard-report-statisti
   selector: "app-steward-dashboard",
   standalone: true,
   imports: [
-    CommonModule,
     RouterLink,
     ButtonComponent,
     DashboardReportStatisticsComponent,

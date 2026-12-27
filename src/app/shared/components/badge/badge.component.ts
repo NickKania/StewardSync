@@ -1,5 +1,4 @@
 import { Component, ChangeDetectionStrategy, Input } from '@angular/core';
-import { CommonModule } from '@angular/common';
 
 export type BadgeVariant = 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'info';
 export type BadgeSize = 'sm' | 'md';
@@ -8,7 +7,6 @@ export type BadgeSize = 'sm' | 'md';
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-badge',
   standalone: true,
-  imports: [CommonModule],
   template: `
     <span [class]="getBadgeClasses()" class="align-middle">
       <ng-content></ng-content>

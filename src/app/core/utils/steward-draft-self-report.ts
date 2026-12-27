@@ -43,7 +43,6 @@ export function matchDraftIncidentSelfReports(
     const slot: AISelfReportInput = {
       candidateId: candidate.candidateId,
       messageId: candidate.messageId,
-      messageUrl: candidate.messageUrl,
       reportingDriverId: candidate.reportingDriver.driverId,
       reportingDriverName: candidate.reportingDriver.name,
       reportingDriverNumber: candidate.reportingDriver.carNumber ?? null,

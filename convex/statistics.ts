@@ -28,21 +28,6 @@ interface EventRundownRow {
   isFinalized: boolean;
 }
 
-interface DriverTimePenaltyRow {
-  driverId: string;
-  carNumber: number | null;
-  driverName: string;
-  driverClass: string;
-  totalTimePenaltySeconds: number;
-}
-
-interface RaceTimePenaltySummary {
-  raceId: string;
-  raceNumber: number;
-  raceName: string;
-  driverPenalties: DriverTimePenaltyRow[];
-}
-
 function resolveSessionName(race: { sessionName?: string; raceNumber?: number }): string {
   const explicit = race.sessionName?.trim();
   if (explicit) return explicit;
@@ -158,11 +143,6 @@ const getEventRundownHandler = async (ctx: QueryCtx, args: { eventId: Id<"events
               ? await get(atFaultDriverId)
               : null;
 
-            // Skip reports where the driver doesn't belong to this event's series
-            // This includes cases where:
-            // 1. Driver doesn't exist
-            // 2. Driver has no championship assigned
-            // 3. Driver belongs to a different series than the event
             if (
               reportedDriver &&
               (!reportedDriver.championshipId ||
@@ -260,7 +240,6 @@ const getEventRundownHandler = async (ctx: QueryCtx, args: { eventId: Id<"events
               incidentDescription = review?.incidentDescription ?? "";
             }
 
-            // Get driver class display name
             let driverClassDisplayName: string | null = null;
             if (reportedDriver?.driverClassId) {
               const driverClass = await get(reportedDriver.driverClassId);
@@ -565,7 +544,6 @@ async function loadSeriesStatistics(ctx: QueryCtx, args: { seriesId: Id<"series"
             );
 
             if (!alreadyAssigned) {
-              // Look up driver class display names for the threshold
               const driverClassDisplayNames = await Promise.all(
                 threshold.driverClassIds.map(async (id) => {
                   const dc = await get(id);
@@ -586,7 +564,6 @@ async function loadSeriesStatistics(ctx: QueryCtx, args: { seriesId: Id<"series"
         }
       }
 
-      // Get driver class display name for the result
       const driverClassResult = driver.driverClassId ? await get(driver.driverClassId) : null;
 
       return {

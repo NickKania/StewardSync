@@ -11,19 +11,16 @@ import {
   Output,
   EventEmitter,
 } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import {
   FormBuilder,
   FormGroup,
   Validators,
   ReactiveFormsModule,
-  FormsModule,
 } from "@angular/forms";
 import { ConvexService } from "@core/services/convex.service";
 import { AuthService } from "@core/services/auth.service";
 import { ToastService } from "@core/services/toast.service";
 import { ButtonComponent } from "@shared/components/button/button.component";
-import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { SearchSelectComponent } from "@shared/components/search-select/search-select.component";
 import { ToggleComponent } from "@shared/components/toggle/toggle.component";
 import { SelectOption } from "@shared/components/select/select.component";
@@ -34,11 +31,8 @@ import { LinkedSelfReportBannerComponent } from "../linked-self-report-banner/li
   selector: "app-edit-decision",
   standalone: true,
   imports: [
-    CommonModule,
     ReactiveFormsModule,
-    FormsModule,
     ButtonComponent,
-    LoadingComponent,
     SearchSelectComponent,
     ToggleComponent,
     LinkedSelfReportBannerComponent,
@@ -47,7 +41,6 @@ import { LinkedSelfReportBannerComponent } from "../linked-self-report-banner/li
     <div class="space-y-6 text-gray-900 dark:text-gray-100">
       <form [formGroup]="form" (ngSubmit)="onSubmit()">
         <div class="space-y-4">
-          <!-- Decision description -->
           <div>
             <label class="label">Decision *</label>
             <textarea
@@ -68,7 +61,6 @@ import { LinkedSelfReportBannerComponent } from "../linked-self-report-banner/li
             }
           </div>
 
-          <!-- Applied penalty -->
           <div>
             <label class="label">Applied Penalty *</label>
             <select
@@ -101,7 +93,6 @@ import { LinkedSelfReportBannerComponent } from "../linked-self-report-banner/li
             }
           </div>
 
-          <!-- At fault driver -->
           <div>
             <app-search-select
               formControlName="atFaultDriverId"
@@ -111,7 +102,6 @@ import { LinkedSelfReportBannerComponent } from "../linked-self-report-banner/li
             />
           </div>
 
-          <!-- Self report toggle -->
           <div>
             <app-toggle
               formControlName="isSelfReport"
@@ -121,7 +111,6 @@ import { LinkedSelfReportBannerComponent } from "../linked-self-report-banner/li
             <app-linked-self-report-banner [report]="report" [inline]="true" />
           </div>
 
-          <!-- Official notes -->
           <div>
             <label class="label">Official Notes *</label>
             <textarea
@@ -145,7 +134,6 @@ import { LinkedSelfReportBannerComponent } from "../linked-self-report-banner/li
           </div>
         </div>
 
-        <!-- Footer -->
         <div class="flex justify-end gap-3 pt-4">
           <app-button
             type="button"
@@ -183,7 +171,6 @@ export class EditDecisionComponent implements OnInit, OnDestroy, OnChanges {
   availablePenalties = signal<Penalty[]>([]);
   selectedAppliedPenaltyId = signal<string>("");
   drivers = signal<any[]>([]);
-  loading = signal(true);
   submitting = signal(false);
 
   driverOptions = computed(() => {
@@ -271,7 +258,6 @@ export class EditDecisionComponent implements OnInit, OnDestroy, OnChanges {
 
   private loadPenalties(): void {
     if (!this.report?.event?.seriesId) {
-      this.loading.set(false);
       return;
     }
 
@@ -303,7 +289,6 @@ export class EditDecisionComponent implements OnInit, OnDestroy, OnChanges {
       isSelfReport: this.report.isSelfReport || false,
     });
     this.enforceAtFaultDriverSelection();
-    this.loading.set(false);
   }
 
   private onAppliedPenaltyChange(penaltyId: string): void {

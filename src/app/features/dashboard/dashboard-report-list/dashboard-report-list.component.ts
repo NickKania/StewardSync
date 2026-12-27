@@ -1,5 +1,4 @@
-import { Component, computed, effect, inject, input, signal } from "@angular/core";
-import { CommonModule } from "@angular/common";
+import { Component, effect, inject, input, signal } from "@angular/core";
 import { RouterLink } from "@angular/router";
 import { Id } from "@convex/_generated/dataModel";
 import { ConvexService } from "@core/services/convex.service";
@@ -29,7 +28,6 @@ interface DashboardReportRow {
   standalone: true,
   host: { class: "block min-w-0" },
   imports: [
-    CommonModule,
     RouterLink,
     CardComponent,
     BadgeComponent,
@@ -74,8 +72,8 @@ interface DashboardReportRow {
                     {{ report.reportDate | dateFormat: "PP" }}
                   </td>
                   <td class="px-6 py-4">
-                    <app-badge [variant]="getStatusVariant(report.status)">
-                      {{ statusLabel(report.status) }}
+                    <app-badge [variant]="reportStatuses[report.status].variant">
+                      {{ reportStatuses[report.status].label }}
                     </app-badge>
                   </td>
                   <td class="px-6 py-4">
@@ -193,33 +191,10 @@ export class DashboardReportListComponent {
     return String(report.reportingUserId) === String(currentUserId);
   }
 
-  statusLabel(status: DashboardReportStatus): string {
-    switch (status) {
-      case "pending":
-        return "Pending Review";
-      case "reviewed":
-        return "Under Review";
-      case "finalized":
-        return "Finalized";
-      case "rejected":
-        return "Rejected";
-      default:
-        return status;
-    }
-  }
-
-  getStatusVariant(status: DashboardReportStatus): BadgeVariant {
-    switch (status) {
-      case "pending":
-        return "warning";
-      case "reviewed":
-        return "info";
-      case "finalized":
-        return "success";
-      case "rejected":
-        return "danger";
-      default:
-        return "info";
-    }
-  }
+  readonly reportStatuses: Record<DashboardReportStatus, { label: string; variant: BadgeVariant }> = {
+    pending: { label: "Pending Review", variant: "warning" },
+    reviewed: { label: "Under Review", variant: "info" },
+    finalized: { label: "Finalized", variant: "success" },
+    rejected: { label: "Rejected", variant: "danger" },
+  };
 }

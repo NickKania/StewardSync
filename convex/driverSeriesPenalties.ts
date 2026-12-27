@@ -4,10 +4,6 @@ import { protectedMutation, protectedQuery } from "./lib/protected";
 import { v } from "convex/values";
 import { UserFacingError } from "./lib/errors";
 import { getCurrentUserRole } from "./lib/auth";
-import {
-  getEffectiveLicensePoints,
-  isSeriesPenaltyThresholdMet,
-} from "./lib/penalties";
 
 const getLinkedRaceBanReview = async (ctx: QueryCtx, dsp: Doc<"driverSeriesPenalties">) => {
   if (dsp.raceBanReviewId) {
@@ -69,9 +65,6 @@ const isPenaltyStillActive = (dsp: any, linkedReview: any): boolean => {
   return linkedReview?.status !== "completed";
 };
 
-const getThresholdValue = (threshold: any): number =>
-  typeof threshold?.threshold === "number" ? threshold.threshold : 0;
-
 const comparePenaltySeverity = (
   left: { thresholdValue: number; assignedAt?: number },
   right: { thresholdValue: number; assignedAt?: number },
@@ -81,68 +74,6 @@ const comparePenaltySeverity = (
   }
   return (right.assignedAt ?? 0) - (left.assignedAt ?? 0);
 };
-
-export const assignPenalty = internalMutation({
-  args: {
-    driverId: v.id("drivers"),
-    seriesId: v.id("series"),
-    seriesPenaltyId: v.id("seriesPenalties"),
-    seriesPenaltyThresholdId: v.id("seriesPenaltyThresholds"),
-    pointsAtAssignment: v.number(),
-  },
-  handler: async (ctx, args) => {
-    const threshold = await ctx.db.get(args.seriesPenaltyThresholdId);
-    if (!threshold) {
-      throw new UserFacingError("Series penalty threshold not found");
-    }
-
-    const existingPenalties = await ctx.db
-      .query("driverSeriesPenalties")
-      .withIndex("by_driver_and_series", (q) =>
-        q.eq("driverId", args.driverId).eq("seriesId", args.seriesId),
-      )
-      .collect();
-
-    const existingForSeriesPenalty = existingPenalties
-      .filter(
-        (dsp) =>
-          dsp.seriesPenaltyId.toString() === args.seriesPenaltyId.toString(),
-      )
-      .sort((a, b) => {
-        if (a.isServed !== b.isServed) {
-          return a.isServed ? 1 : -1;
-        }
-        return b.assignedAt - a.assignedAt;
-      });
-
-    if (existingForSeriesPenalty.length > 0) {
-      const penaltyToUpdate = existingForSeriesPenalty[0];
-      if (penaltyToUpdate.isServed) {
-        return penaltyToUpdate._id;
-      }
-      await ctx.db.patch(penaltyToUpdate._id, {
-        seriesPenaltyId: args.seriesPenaltyId,
-        seriesPenaltyThresholdId: args.seriesPenaltyThresholdId,
-        requiresReview: threshold.requiresReview ?? false,
-        pointsAtAssignment: args.pointsAtAssignment,
-        assignedAt: Date.now(),
-      });
-      return penaltyToUpdate._id;
-    }
-
-    const driverSeriesPenaltyId = await ctx.db.insert("driverSeriesPenalties", {
-      driverId: args.driverId,
-      seriesId: args.seriesId,
-      seriesPenaltyId: args.seriesPenaltyId,
-      seriesPenaltyThresholdId: args.seriesPenaltyThresholdId,
-      isServed: false,
-      requiresReview: threshold.requiresReview ?? false,
-      pointsAtAssignment: args.pointsAtAssignment,
-      assignedAt: Date.now(),
-    });
-    return driverSeriesPenaltyId;
-  },
-});
 
 export const markAsServed = protectedMutation("servedBy")({
   args: {
@@ -163,189 +94,6 @@ export const markAsServed = protectedMutation("servedBy")({
       servedBy: args.servedBy,
     });
     return args.id;
-  },
-});
-
-export const checkAndAssignThresholds = internalMutation({
-  args: { seriesId: v.id("series") },
-  handler: async (ctx, args) => {
-    const events = await ctx.db
-      .query("events")
-      .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
-      .collect();
-
-    const drivers = await ctx.db
-      .query("drivers")
-      .withIndex("by_championship", (q) =>
-        q.eq("championshipId", args.seriesId),
-      )
-      .collect();
-
-    const penaltyAccumulator: Record<string, number> = {};
-
-    for (const event of events) {
-      const reports = await ctx.db
-        .query("reports")
-        .withIndex("by_event", (q) => q.eq("eventId", event._id))
-        .collect();
-
-      const finalizedReports = reports.filter((r) => r.status === "finalized");
-
-      for (const report of finalizedReports) {
-        if (report.isNoDriverAtFault) {
-          continue;
-        }
-
-        let penalty: any = null;
-        if (report.appliedPenalty) {
-          penalty = await ctx.db.get(report.appliedPenalty as any);
-        }
-
-        const points = getEffectiveLicensePoints(penalty, report.isSelfReport);
-        const driverId =
-          report.atFaultDriverId?.toString() ||
-          report.reportedDriverId.toString();
-
-        if (penaltyAccumulator[driverId]) {
-          penaltyAccumulator[driverId] += points;
-        } else {
-          penaltyAccumulator[driverId] = points;
-        }
-      }
-    }
-
-    const seriesPenalties = await ctx.db
-      .query("seriesPenalties")
-      .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
-      .collect();
-
-    const assignedPenalties: any[] = [];
-
-    for (const driver of drivers) {
-      const driverId = driver._id.toString();
-      const totalPoints = penaltyAccumulator[driverId] ?? 0;
-
-      // Get driver's class information
-      const driverClass = driver.driverClassId
-        ? await ctx.db.get(driver.driverClassId)
-        : null;
-      const driverClassId = driverClass?._id;
-
-      const existingDriverSeriesPenalties = await ctx.db
-        .query("driverSeriesPenalties")
-        .withIndex("by_driver_and_series", (q) =>
-          q.eq("driverId", driver._id).eq("seriesId", args.seriesId),
-        )
-        .collect();
-
-      const existingBySeriesPenalty = new Map<string, any>();
-      for (const dsp of existingDriverSeriesPenalties) {
-        const key = dsp.seriesPenaltyId.toString();
-        const existing = existingBySeriesPenalty.get(key);
-        if (!existing) {
-          existingBySeriesPenalty.set(key, dsp);
-          continue;
-        }
-
-        if (existing.isServed !== dsp.isServed) {
-          if (!dsp.isServed) {
-            existingBySeriesPenalty.set(key, dsp);
-          }
-          continue;
-        }
-
-        if (dsp.assignedAt > existing.assignedAt) {
-          existingBySeriesPenalty.set(key, dsp);
-        }
-      }
-
-      for (const seriesPenalty of seriesPenalties) {
-        const thresholds = await ctx.db
-          .query("seriesPenaltyThresholds")
-          .withIndex("by_series_penalty", (q) =>
-            q.eq("seriesPenaltyId", seriesPenalty._id),
-          )
-          .collect();
-
-        const matchedThresholds = thresholds
-          .filter((threshold) => {
-            const appliesToDriver = driverClassId
-              ? threshold.driverClassIds.includes(driverClassId)
-              : false;
-            return (
-              appliesToDriver &&
-              isSeriesPenaltyThresholdMet(totalPoints, threshold.threshold)
-            );
-          })
-          .sort((a, b) =>
-            comparePenaltySeverity(
-              { thresholdValue: getThresholdValue(a) },
-              { thresholdValue: getThresholdValue(b) },
-            ),
-          );
-
-        if (matchedThresholds.length === 0) {
-          continue;
-        }
-
-        // Keep one row per seriesPenalty; when multiple thresholds are matched,
-        // retain the strongest threshold for that penalty.
-        const strongestMatchedThreshold = matchedThresholds[0];
-        const existingPenalty = existingBySeriesPenalty.get(
-          seriesPenalty._id.toString(),
-        );
-        const assignmentTimestamp = Date.now();
-
-        if (!existingPenalty) {
-          const driverSeriesPenaltyId = await ctx.db.insert(
-            "driverSeriesPenalties",
-            {
-              driverId: driver._id,
-              seriesId: args.seriesId,
-              seriesPenaltyId: seriesPenalty._id,
-              seriesPenaltyThresholdId: strongestMatchedThreshold._id,
-              isServed: false,
-              requiresReview: strongestMatchedThreshold.requiresReview ?? false,
-              pointsAtAssignment: totalPoints,
-              assignedAt: assignmentTimestamp,
-            },
-          );
-
-          assignedPenalties.push({
-            driverSeriesPenaltyId,
-            driverName: driver.driverName,
-            driverClass: driverClass?.displayName || "",
-            penaltyName: seriesPenalty.penaltyName,
-            threshold: strongestMatchedThreshold.threshold,
-            pointsAtAssignment: totalPoints,
-          });
-          continue;
-        }
-
-        if (existingPenalty.isServed) {
-          continue;
-        }
-
-        const isDifferentThreshold =
-          existingPenalty.seriesPenaltyThresholdId.toString() !==
-          strongestMatchedThreshold._id.toString();
-        const isDifferentPoints =
-          existingPenalty.pointsAtAssignment !== totalPoints;
-
-        if (!isDifferentThreshold && !isDifferentPoints) {
-          continue;
-        }
-
-        await ctx.db.patch(existingPenalty._id, {
-          seriesPenaltyThresholdId: strongestMatchedThreshold._id,
-          requiresReview: strongestMatchedThreshold.requiresReview ?? false,
-          pointsAtAssignment: totalPoints,
-          assignedAt: assignmentTimestamp,
-        });
-      }
-    }
-
-    return assignedPenalties;
   },
 });
 
@@ -644,8 +392,7 @@ export const getUnservedPenaltiesBySeries = protectedQuery({
     const penaltiesBySeries: Record<string, any[]> = {};
 
     for (const penalty of penaltiesWithDetails) {
-      const seriesId = penalty.seriesId?.toString();
-      if (!seriesId) continue;
+      const seriesId = penalty.seriesId;
       if (!penaltiesBySeries[seriesId]) {
         penaltiesBySeries[seriesId] = [];
       }
@@ -658,8 +405,7 @@ export const getUnservedPenaltiesBySeries = protectedQuery({
       const penaltiesByDriver: Record<string, any[]> = {};
 
       for (const penalty of penalties) {
-        const driverId = penalty.driverId?.toString();
-        if (!driverId) continue;
+        const driverId = penalty.driverId;
         if (!penaltiesByDriver[driverId]) {
           penaltiesByDriver[driverId] = [];
         }
@@ -851,9 +597,6 @@ export const getDashboardPenaltyGroups = protectedQuery({
     // Enforce one displayed active penalty per driver/seriesPenalty.
     const strongestPenaltyBySeriesPenalty = new Map<string, any>();
     for (const penalty of activePenalties as any[]) {
-      if (!penalty.seriesId || !penalty.driverId || !penalty.seriesPenaltyId) {
-        continue;
-      }
       const key = `${penalty.seriesId.toString()}:${penalty.driverId.toString()}:${penalty.seriesPenaltyId.toString()}`;
       const existing = strongestPenaltyBySeriesPenalty.get(key);
       if (!existing) {
@@ -889,22 +632,17 @@ export const getDashboardPenaltyGroups = protectedQuery({
 
     const now = Date.now();
     for (const penalties of penaltiesByDriverInSeries.values()) {
-      const seriesId = penalties[0]?.seriesId;
-      if (!seriesId) {
-        continue;
-      }
+      const seriesId = penalties[0].seriesId;
 
       const seriesEvents = await getSeriesEvents(seriesId);
       const upcomingEvents = seriesEvents.filter((event) => event.eventDate >= now);
       const uniqueUpcomingEvents: any[] = [];
       const seenEventNumbers = new Set<number>();
       for (const event of upcomingEvents) {
-        if (typeof event.eventNumber === "number") {
-          if (seenEventNumbers.has(event.eventNumber)) {
-            continue;
-          }
-          seenEventNumbers.add(event.eventNumber);
+        if (seenEventNumbers.has(event.eventNumber)) {
+          continue;
         }
+        seenEventNumbers.add(event.eventNumber);
         uniqueUpcomingEvents.push(event);
       }
 
@@ -963,45 +701,6 @@ export const getDashboardPenaltyGroups = protectedQuery({
   },
 });
 
-export const cleanupOrphanedPenalties = internalMutation({
-  args: {},
-  handler: async (ctx: any) => {
-    const driverSeriesPenalties = await ctx.db
-      .query("driverSeriesPenalties")
-      .collect();
-
-    const toRemove: any[] = [];
-
-    for (const dsp of driverSeriesPenalties) {
-      const threshold = await ctx.db.get(dsp.seriesPenaltyThresholdId);
-
-      if (!threshold) {
-        toRemove.push({
-          _id: dsp._id,
-          seriesPenaltyThresholdId: dsp.seriesPenaltyThresholdId,
-          seriesPenaltyId: dsp.seriesPenaltyId,
-          driverId: dsp.driverId,
-        });
-      }
-    }
-
-    for (const dsp of toRemove) {
-      try {
-        await ctx.db.delete(dsp._id);
-      } catch (error) {
-        console.error(`Failed to delete orphaned penalty ${dsp._id}:`, error);
-      }
-    }
-
-    return {
-      totalPenalties: driverSeriesPenalties.length,
-      orphanedCount: toRemove.length,
-      removedCount: toRemove.length,
-      removed: toRemove,
-    };
-  },
-});
-
 export const cleanupDuplicateSeriesPenalties = internalMutation({
   args: {
     dryRun: v.optional(v.boolean()),
@@ -1032,7 +731,7 @@ export const cleanupDuplicateSeriesPenalties = internalMutation({
       const key = thresholdId.toString();
       if (!thresholdCache.has(key)) {
         const thresholdDoc = await ctx.db.get(thresholdId);
-        thresholdCache.set(key, getThresholdValue(thresholdDoc));
+        thresholdCache.set(key, thresholdDoc?.threshold ?? 0);
       }
       return thresholdCache.get(key) ?? 0;
     };

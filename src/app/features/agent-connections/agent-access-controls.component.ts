@@ -1,4 +1,4 @@
-import { CommonModule } from "@angular/common";
+import { TitleCasePipe } from "@angular/common";
 import { Component, computed, effect, inject, input, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import type { FunctionReturnType } from "convex/server";
@@ -23,7 +23,7 @@ type ListedUser = FunctionReturnType<typeof api.users.list>[number];
   standalone: true,
   host: { class: "block min-w-0" },
   imports: [
-    CommonModule,
+    TitleCasePipe,
     FormsModule,
     BadgeComponent,
     ButtonComponent,
@@ -68,7 +68,7 @@ type ListedUser = FunctionReturnType<typeof api.users.list>[number];
                     (change)="toggleRole(role)"
                   />
                   <span class="min-w-0 flex-1">
-                    <span class="block font-medium leading-snug text-gray-900 dark:text-gray-100">{{ roleLabel(role) }}</span>
+                    <span class="block font-medium leading-snug text-gray-900 dark:text-gray-100">{{ role.replaceAll("_", " ") | titlecase }}</span>
                     @if (role === 'league_manager') {
                       <span class="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">Always enabled</span>
                     }
@@ -281,10 +281,6 @@ export class AgentAccessControlsComponent {
         }
       },
     );
-  }
-
-  roleLabel(role: string): string {
-    return role.split("_").map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
   }
 
   formatUserOption(user: ListedUser): string {
