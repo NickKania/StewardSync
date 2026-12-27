@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { markAsReviewed, update } from "./reports";
+import { createBySteward, markAsReviewed, update } from "./reports";
 import { asActor } from "../tests/session";
 
 const actorRole = (userId: string): string => userId === "leagueManager" ? "league_manager" : userId === "stewardUser" ? "steward" : "driver";
@@ -49,7 +49,12 @@ const createCtx = (
         inserts.push({ table, doc });
         return `${table}-${inserts.length}`;
       },
-      query: (_table: string) => ({
+      query: (table: string) => table === "drivers" ? {
+        withIndex: (_name: string, filter: (q: { eq(field: string, value: string): string }) => string) => {
+          const userId = filter({ eq: (_, value) => value });
+          return { collect: async () => Object.values(docs).filter(doc => doc.userId === userId) };
+        },
+      } : ({
         withIndex: (_name: string, _fn: any) => ({
           collect: async () => reviews.map((review) => docs[review._id]),
         }),
@@ -336,4 +341,43 @@ it.each([
     fieldName: "selfReportLinked", fromValue: "true", toValue: "false",
   }));
   expect(JSON.stringify(inserts)).not.toContain("private");
+});
+
+describe("reports.createBySteward", () => {
+  const actor = asActor(createBySteward, "stewardUser", "steward");
+  const createIncident = (ctx: ReturnType<typeof createCtx>["ctx"], secondStewardId: string, isNoDriverAtFault = false) =>
+    actor._handler(ctx, {
+      reportingUserId: "stewardUser", secondStewardId, reportedDriverId: "dOld",
+      eventId: "e1", raceId: "r1", lap: "1", turn: "2", incidentDescription: "contact",
+      recommendedPenalty: "pen1", atFaultDriverId: "dNew", isNoDriverAtFault,
+    } as Parameters<typeof actor._handler>[1]);
+
+  for (const [secondId, role, reportedOwner, faultOwner, message] of [
+    ["stewardUser", "steward", "", "", "different reviewer"],
+    ["missing", "", "", "", "not found"],
+    ["second", "driver", "", "", "reviewer role"],
+    ["second", "event_manager", "", "", "reviewer role"],
+    ["second", "steward", "second", "", "reported driver"],
+    ["second", "steward", "", "second", "at-fault driver"],
+    ["second", "steward", "", "stewardUser", "at-fault driver"],
+  ]) {
+    it(`rejects ${secondId} (${role}) with reported owner ${reportedOwner} and fault owner ${faultOwner} before inserting`, async () => {
+      const { ctx, docs, inserts } = createCtx({ second: { roleId: "role" }, role: { name: role } });
+      docs["dOld"].userId = reportedOwner;
+      docs["dNew"].userId = faultOwner;
+      expect(await createIncident(ctx, secondId)).toMatchObject({
+        success: false, error: expect.stringContaining(message),
+      });
+      expect(inserts).toHaveLength(0);
+    });
+  }
+
+  it("ignores the second steward's driver when nobody is at fault", async () => {
+    const { ctx, docs, inserts } = createCtx({ second: { roleId: "role" }, role: { name: "steward" } });
+    docs["dNew"].userId = "second";
+    expect(await createIncident(ctx, "second", true)).toMatchObject({ success: true });
+    const reviews = inserts.filter(row => row.table === "reviews");
+    expect(reviews).toHaveLength(2);
+    for (const { doc } of reviews) expect(doc.atFaultDriverId).toBeUndefined();
+  });
 });

@@ -101,6 +101,7 @@ const baseReport = {
 const seedBase = (reviews: any[]) => ({
   users: [
     { _id: "stewardB", roleId: "steward" },
+    { _id: "stewardC", roleId: "steward" },
     { _id: "reporter", roleId: "steward" },
     { _id: "driverUser", roleId: "driver" },
     { _id: "eventManager", roleId: "event_manager" },
@@ -380,6 +381,48 @@ describe("second steward validation and relinking", () => {
     });
   }
 
+  it("requires elevated access to reassign a linked assessment to a new reviewer", async () => {
+    const { ctx, tables, byId } = makeDb(seedBase([
+      { ...primary, linkedReviewId: "b" },
+      { _id: "b", userId: "stewardB", reportId: "rep1", linkedReviewId: "a", reviewNotes: "original" },
+    ]));
+    const before = structuredClone(tables);
+    const args = { ...assessment, reviewId: "a", secondStewardId: "stewardC" };
+    await expect(updateSecondHandler(ctx, { ...args, userId: primary.userId })).rejects.toThrow("Unauthorized");
+    expect(tables).toEqual(before);
+    await updateSecondHandler(ctx, { ...args, userId: "headSteward" });
+    expect(byId.get("b")).toMatchObject({ ...assessment, userId: "stewardC", linkedReviewId: "a" });
+  });
+
+  it("keeps an existing no-fault assessment clear on partial single and joint updates", async () => {
+    const { ctx, byId } = makeDb(seedBase([
+      { ...primary, linkedReviewId: "b", isNoDriverAtFault: true },
+      { _id: "b", userId: "stewardB", reportId: "rep1", linkedReviewId: "a", isNoDriverAtFault: true },
+    ]));
+    const args = { userId: primary.userId, reviewId: "a", atFaultDriverId: "missing" };
+    expect(await updateHandler(ctx, args)).toBe("a");
+    expect(byId.get("a").atFaultDriverId).toBeUndefined();
+    expect(await updateSecondHandler(ctx, { ...args, secondStewardId: "stewardB" })).toBe("a");
+    for (const id of ["a", "b"]) {
+      expect(byId.get(id).isNoDriverAtFault).toBeTrue();
+      expect(byId.get(id).atFaultDriverId).toBeUndefined();
+    }
+  });
+
+  for (const noFaultId of ["a", "b"]) {
+    it(`respects review ${noFaultId}'s no-fault flag independently of its partner`, async () => {
+      const { ctx, byId } = makeDb(seedBase([
+        { ...primary, linkedReviewId: "b", isNoDriverAtFault: noFaultId === "a" },
+        { _id: "b", userId: "stewardB", reportId: "rep1", linkedReviewId: "a", isNoDriverAtFault: noFaultId === "b" },
+      ]));
+      await updateSecondHandler(ctx, {
+        userId: primary.userId, reviewId: "a", secondStewardId: "stewardB", atFaultDriverId: "dOld",
+      });
+      expect(byId.get(noFaultId).atFaultDriverId).toBeUndefined();
+      expect(byId.get(noFaultId === "a" ? "b" : "a").atFaultDriverId).toBe("dOld");
+    });
+  }
+
   it("checks a partner's retained driver before reassigning a joint review", async () => {
     const { ctx, tables, byId } = makeDb(seedBase([
       { ...primary, linkedReviewId: "b" },
@@ -388,7 +431,7 @@ describe("second steward validation and relinking", () => {
     byId.get("dOld").userId = "stewardB";
     const before = structuredClone(tables);
     const result = await updateSecondHandler(ctx, {
-      ...assessment, userId: primary.userId, reviewId: "a", secondStewardId: "stewardB",
+      ...assessment, userId: "headSteward", reviewId: "a", secondStewardId: "stewardB",
     });
     expect(result).toMatchObject({ success: false, error: expect.stringContaining("at-fault driver") });
     expect(tables).toEqual(before);

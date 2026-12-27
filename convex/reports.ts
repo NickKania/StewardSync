@@ -12,6 +12,9 @@ import {
   checkUserDriverConflict,
   getReportingWindow,
   latestReviewForCurrentTarget,
+  REVIEWER_ROLES,
+  validateReviewDriver,
+  validateSecondSteward,
 } from "./lib/reports";
 import { UserFacingError } from "./lib/errors";
 import { success, failure } from "./lib/result";
@@ -988,7 +991,7 @@ export const createBySteward = protectedMutation("reportingUserId")({
     reportNumber: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    await requireExactRole(ctx, args.reportingUserId, ["steward", "head_steward", "league_manager"]);
+    await requireExactRole(ctx, args.reportingUserId, REVIEWER_ROLES);
     if (
       args.isAdjusted &&
       (!args.adjustedReason || args.adjustedReason.trim() === "")
@@ -1029,31 +1032,15 @@ export const createBySteward = protectedMutation("reportingUserId")({
       );
     }
 
-    // Check if second steward has driver conflict
     if (args.secondStewardId) {
-      const secondStewardDrivers = await ctx.db
-        .query("drivers")
-        .withIndex("by_user_id", (q: any) =>
-          q.eq("userId", args.secondStewardId),
-        )
-        .collect();
-
-      const secondStewardDriverIds = secondStewardDrivers.map(
-        (d: any) => d._id,
-      );
-
-      if (
-        secondStewardDriverIds.some((id: any) => id === args.reportedDriverId)
-      ) {
-        const conflictDriver = secondStewardDrivers.find(
-          (d: any) => d._id === args.reportedDriverId,
-        );
-        const secondSteward = await ctx.db.get(args.secondStewardId);
-        return failure(
-          `${secondSteward?.name || "The second steward"} cannot review this report because they are the reported driver (${conflictDriver?.driverName}).`,
-        );
-      }
+      const error = await validateSecondSteward(ctx, args, args.reportingUserId, args.secondStewardId);
+      if (error) return failure(error);
     }
+    const atFaultDriverId = args.isNoDriverAtFault ? undefined : args.atFaultDriverId;
+    const driverError = await validateReviewDriver(
+      ctx, args, atFaultDriverId, args.reportingUserId, args.secondStewardId,
+    );
+    if (driverError) return failure(driverError);
 
     const reportId = await ctx.db.insert("reports", {
       reportingUserId: args.reportingUserId,
@@ -1081,9 +1068,7 @@ export const createBySteward = protectedMutation("reportingUserId")({
       incidentDescription: args.incidentDescription,
       reviewNotes: args.reviewNotes || "",
       recommendedPenalty: args.recommendedPenalty,
-      atFaultDriverId: args.isNoDriverAtFault
-        ? undefined
-        : args.atFaultDriverId,
+      atFaultDriverId,
       isNoDriverAtFault: args.isNoDriverAtFault ?? false,
       videoTimestamp: args.videoTimestamp,
       isSelfReport: args.isSelfReport,

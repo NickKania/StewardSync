@@ -95,7 +95,8 @@ function deployment(path, role) {
     refuse("the " + role + " env file could not be read");
   }
   const env = parse(contents);
-  const selectors = ["CONVEX_DEPLOY_KEY", "CONVEX_DEPLOYMENT", "CONVEX_URL", "CONVEX_SELF_HOSTED_URL"];
+  const keyNames = ["CONVEX_DEPLOY_KEY", "CONVEX_DEPLOYMENT_TOKEN"];
+  const selectors = [...keyNames, "CONVEX_DEPLOYMENT", "CONVEX_URL", "CONVEX_SELF_HOSTED_URL"];
   const targets = new Set(selectors.map(key => target(env[key])).filter(Boolean));
   // A self-hosted admin key is a credential, never a deployment identifier.
   if (!targets.size) {
@@ -109,21 +110,36 @@ function deployment(path, role) {
   if (role === "development") {
     // Give duplicate keys distinct names for a second full dotenv pass. This
     // preserves multiline quoting while exposing shadowed production values.
-    let index = 0;
-    const numbered = contents.replace(/\bCONVEX_DEPLOY(?:_KEY|MENT)\b/g, key => key + "_" + index++);
-    const shadowedProduction = Object.entries(parse(numbered)).some(([key, value]) =>
-      /^CONVEX_DEPLOY(?:_KEY|MENT)_\d+$/.test(key) && value.trim().startsWith("prod:")
-    );
-    if (shadowedProduction || selectors.some(key => env[key]?.trim().startsWith("prod:"))) {
+    const assignments = new Map();
+    const prefix = "SYNC_" + crypto.randomUUID() + "_";
+    const numbered = contents.replace(/\bCONVEX_DEPLOY(?:_KEY|MENT_TOKEN|MENT)\b(?=\s*(?:=|:\s))/g, key => {
+      const id = prefix + assignments.size;
+      assignments.set(id, key);
+      return id;
+    });
+    for (const [id, value] of Object.entries(parse(numbered))) {
+      const key = assignments.get(id);
+      if (!key || !value) continue;
+      if (value.trim().startsWith("prod:")) {
+        refuse("development selects a production deployment");
+      }
+      // Convex defaults legacy unprefixed keys to production. Project and
+      // preview-project credentials do not identify a single destination.
+      if (keyNames.includes(key) && !/^(dev|local|preview):[\w-]+\|[^\s|]+$/.test(value)) {
+        refuse("development has a deploy key without a verifiable non-production target");
+      }
+      targets.add(target(value));
+    }
+    if (selectors.some(key => env[key]?.trim().startsWith("prod:"))) {
       refuse("development selects a production deployment");
     }
   }
-  return { key: env.CONVEX_DEPLOY_KEY, targets };
+  return { keys: keyNames.map(key => env[key]).filter(Boolean), targets };
 }
 
 const production = deployment(process.argv[1], "production");
 const development = deployment(process.argv[2], "development");
-if (production.key && production.key === development.key) {
+if (production.keys.some(key => development.keys.includes(key))) {
   refuse("production and development use the same deploy key");
 }
 for (const name of development.targets) {

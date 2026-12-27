@@ -68,7 +68,7 @@ exit 1
   const prodEnv = join(root, "production.env");
   const devEnv = join(root, "development.env");
   await writeFile(prodEnv, "CONVEX_DEPLOY_KEY=prod:one|secret\nCONVEX_URL=https://one.convex.cloud\nPUBLIC_CONVEX_URL='https://example.org/#one'\n");
-  await writeFile(devEnv, "NOTES=\"first\nCONVEX_DEPLOY_KEY=prod:ignored|secret\nlast\"\nCONVEX_DEPLOY_KEY=dev:two|secret\nCONVEX_DEPLOYMENT=dev:two # team: bar\nPUBLIC_CONVEX_URL='https://example.org/#two'\n");
+  await writeFile(devEnv, "NOTES=\"first\nCONVEX_DEPLOY_KEY=prod:ignored|secret\nlast\"\nCONVEX_DEPLOYMENT_TOKEN=dev:two|secret\nPUBLIC_CONVEX_URL='https://example.org/#two'\n");
 
   const result = Bun.spawnSync(["bash", "scripts/sync-prod-data-to-dev.sh", "--yes"], {
     cwd: process.cwd(),
@@ -115,6 +115,20 @@ it("refuses production and development env files that resolve to the same deploy
 });
 
 it.each([
+  ["production token with dev name", "CONVEX_DEPLOYMENT=prod:one",
+    "CONVEX_DEPLOYMENT=dev:ok\nCONVEX_DEPLOYMENT_TOKEN=prod:sample|secret"],
+  ["colon production token", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOYMENT_TOKEN: prod:sample|secret"],
+  ["shadowed production token", "CONVEX_DEPLOYMENT=prod:one",
+    "CONVEX_DEPLOYMENT_TOKEN=prod:sample|secret\nCONVEX_DEPLOYMENT_TOKEN: dev:ok|secret"],
+  ["production token behind key", "CONVEX_DEPLOYMENT=prod:one",
+    "CONVEX_DEPLOY_KEY=dev:ok|secret\nCONVEX_DEPLOYMENT_TOKEN=prod:sample|secret"],
+  ["copied token", "CONVEX_DEPLOYMENT_TOKEN=dev:foo|secret", "CONVEX_DEPLOYMENT_TOKEN=dev:foo|secret"],
+  ["key and rotated token", "CONVEX_DEPLOY_KEY=prod:foo|secret", "CONVEX_DEPLOYMENT_TOKEN=dev:foo|rotated"],
+  ["token and URL", "CONVEX_DEPLOYMENT_TOKEN=prod:foo|secret", "CONVEX_URL=https://foo.convex.cloud"],
+  ["token and name", "CONVEX_DEPLOYMENT_TOKEN=prod:foo|secret", "CONVEX_DEPLOYMENT=dev:foo"],
+  ["opaque token", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOYMENT=dev:ok\nCONVEX_DEPLOYMENT_TOKEN=opaque-secret"],
+  ["legacy token", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOYMENT_TOKEN=sample|secret"],
+  ["project key", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOY_KEY=project:team:project|secret"],
   ["colon production key", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOY_KEY: prod:sample|example"],
   ["colon deployment", "CONVEX_URL=https://same.convex.cloud", "CONVEX_DEPLOYMENT: dev:same"],
   ["shadowed production key", "CONVEX_DEPLOYMENT=prod:one",

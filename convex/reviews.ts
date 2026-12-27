@@ -6,11 +6,13 @@ import { internal } from "./_generated/api";
 import { requireCorrectionActor } from "./lib/discordAuth";
 import { assertCorrectionActorAndTarget } from "./lib/testMode";
 import { v } from "convex/values";
-import type { QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   checkUserDriverConflict,
   maybeMarkReportReviewed,
+  REVIEWER_ROLES,
+  validateReviewDriver,
+  validateSecondSteward,
 } from "./lib/reports";
 import { UserFacingError } from "./lib/errors";
 import { Result, success, failure } from "./lib/result";
@@ -184,54 +186,12 @@ export const getById = query({
   },
 });
 
-const REVIEWER_ROLES = ["steward", "head_steward", "league_manager"];
-
 type FaultAssessment = Pick<Doc<"reviews">, "isNoDriverAtFault" | "atFaultDriverId">;
 
 function effectiveFaultDriver(updates: FaultAssessment, current?: FaultAssessment) {
   return (updates.isNoDriverAtFault ?? current?.isNoDriverAtFault)
     ? undefined
     : updates.atFaultDriverId ?? current?.atFaultDriverId;
-}
-
-async function validateReviewDriver(
-  ctx: QueryCtx,
-  report: Doc<"reports">,
-  driverId: Id<"drivers"> | undefined,
-  primaryId: Id<"users">,
-  secondId?: Id<"users">,
-) {
-  if (!driverId) return null;
-  const error = await validateAtFaultDriverForReport(ctx, report, driverId);
-  if (error) return error;
-  const owner = (await ctx.db.get(driverId))?.userId;
-  if (owner && (owner === primaryId || owner === secondId)) {
-    return "A reviewer cannot be the at-fault driver.";
-  }
-  return null;
-}
-
-async function validateSecondSteward(
-  ctx: QueryCtx,
-  report: Doc<"reports">,
-  primaryId: Id<"users">,
-  secondId: Id<"users">,
-) {
-  if (secondId === primaryId) return "The second steward must be a different reviewer.";
-  const steward = await ctx.db.get(secondId);
-  if (!steward) return "Second steward not found.";
-  const role = await ctx.db.get(steward.roleId);
-  if (!role || !REVIEWER_ROLES.includes(role.name)) {
-    return "The second steward must have a reviewer role.";
-  }
-
-  const conflict = await checkUserDriverConflict(ctx, secondId, report);
-  if (conflict.hasConflict) {
-    const involvement = conflict.conflictType?.replace("_", " ");
-    const name = conflict.driverName ? ` (${conflict.driverName})` : "";
-    return `${steward.name || "The second steward"} cannot review this report because they are involved as the ${involvement}${name}.`;
-  }
-  return null;
 }
 
 export const create = protectedMutation("userId")({
@@ -575,7 +535,7 @@ export const update = protectedMutation("userId")({
     const cleanUpdates = Object.fromEntries(
       Object.entries(updates).filter(([_, v]) => v !== undefined),
     ) as Record<string, any>;
-    if (updates.isNoDriverAtFault === true) {
+    if (updates.isNoDriverAtFault ?? review.isNoDriverAtFault) {
       cleanUpdates["atFaultDriverId"] = undefined;
     }
 
@@ -692,16 +652,17 @@ export const updateWithSecondSteward = protectedMutation("userId")({
       .collect()).filter((peer) => peer._id !== args.reviewId);
 
     const existingSecondReview = peers.find((peer) => peer.userId === args.secondStewardId);
-    if (existingSecondReview && (
-      existingSecondReview._id !== review.linkedReviewId ||
-      existingSecondReview.linkedReviewId !== args.reviewId
+    const partner = existingSecondReview ?? peers.find(
+      (peer) => peer._id === review.linkedReviewId && peer.linkedReviewId === args.reviewId,
+    );
+    if (partner && (
+      partner.userId !== args.secondStewardId ||
+      partner._id !== review.linkedReviewId ||
+      partner.linkedReviewId !== args.reviewId
     )) {
       await requireExactRole(ctx, args.userId, ["head_steward", "league_manager"]);
     }
 
-    const partner = existingSecondReview ?? peers.find(
-      (peer) => peer._id === review.linkedReviewId && peer.linkedReviewId === args.reviewId,
-    );
     const driverId = effectiveFaultDriver(updates, review);
     const atFaultDriverError = await validateReviewDriver(
       ctx, report, driverId, review.userId, args.secondStewardId,
@@ -720,7 +681,12 @@ export const updateWithSecondSteward = protectedMutation("userId")({
     const cleanUpdates = Object.fromEntries(
       Object.entries(updates).filter(([_, v]) => v !== undefined),
     ) as Record<string, any>;
-    if (args.isNoDriverAtFault === true) {
+    const isAssessment = hasAssessmentFields(updates);
+    const partnerUpdates = isAssessment ? { ...cleanUpdates } : {};
+    if (updates.isNoDriverAtFault ?? partner?.isNoDriverAtFault) {
+      partnerUpdates["atFaultDriverId"] = undefined;
+    }
+    if (updates.isNoDriverAtFault ?? review.isNoDriverAtFault) {
       cleanUpdates["atFaultDriverId"] = undefined;
     }
 
@@ -730,7 +696,6 @@ export const updateWithSecondSteward = protectedMutation("userId")({
       REVIEW_AUDIT_FIELDS as any,
     );
 
-    const isAssessment = hasAssessmentFields(updates);
     const now = Date.now();
     const assessmentStamp = isAssessment
       ? {
@@ -766,7 +731,8 @@ export const updateWithSecondSteward = protectedMutation("userId")({
 
     if (partner) {
       await ctx.db.patch(partner._id, {
-        ...(isAssessment ? { ...cleanUpdates, ...selfReportStamp } : {}),
+        ...partnerUpdates,
+        ...(isAssessment ? selfReportStamp : {}),
         userId: args.secondStewardId,
         linkedReviewId: args.reviewId,
         ...assessmentStamp,
