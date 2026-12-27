@@ -1,7 +1,7 @@
 import { handleSessionRequest } from "./lib/sessionHttp";
 import { httpRouter, type ApiFromModules, type FunctionArgs } from "convex/server";
 import { ConvexError } from "convex/values";
-import { api, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
 import { httpAction, type ActionCtx } from "./_generated/server";
 import {
   AGENT_TOKEN_LAST_USED_THROTTLE_MS,

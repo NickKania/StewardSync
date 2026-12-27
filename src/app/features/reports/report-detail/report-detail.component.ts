@@ -8,7 +8,6 @@ import {
   Input,
   viewChild,
 } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { RouterLink } from "@angular/router";
 import { ConvexService } from "@core/services/convex.service";
 import { AuthService } from "@core/services/auth.service";
@@ -32,7 +31,6 @@ import { LinkedSelfReportBannerComponent } from "../linked-self-report-banner/li
   selector: "app-report-detail",
   standalone: true,
   imports: [
-    CommonModule,
     LinkedSelfReportBannerComponent,
     RouterLink,
     CardComponent,
@@ -236,7 +234,7 @@ import { LinkedSelfReportBannerComponent } from "../linked-self-report-banner/li
                     <app-button
                       variant="secondary"
                       size="sm"
-                      (onClick)="openEditDecisionModal()"
+                      (onClick)="showEditDecisionModal.set(true)"
                     >
                       <svg
                         class="w-4 h-4 mr-1"
@@ -777,10 +775,6 @@ export class ReportDetailComponent implements OnInit, OnDestroy {
   editDecisionSuccess(): void {
     this.showEditDecisionModal.set(false);
     this.loadReport();
-  }
-
-  openEditDecisionModal(): void {
-    this.showEditDecisionModal.set(true);
   }
 
   getDecisionText(

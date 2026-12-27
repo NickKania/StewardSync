@@ -7,8 +7,4 @@ import { ConvexError } from "convex/values";
  */
 export class UserFacingError extends ConvexError<string> {
   override name = "UserFacingError";
-
-  constructor(message: string) {
-    super(message);
-  }
 }

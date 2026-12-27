@@ -1,5 +1,4 @@
 import { Component, inject } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { AuthService } from "@core/services/auth.service";
 import { CardComponent } from "@shared/components/card/card.component";
 import { StewardDashboardComponent } from "./steward-dashboard/steward-dashboard.component";
@@ -10,7 +9,6 @@ import { EventManagerDashboardComponent } from "./event-manager-dashboard/event-
   selector: "app-staff-dashboard",
   standalone: true,
   imports: [
-    CommonModule,
     CardComponent,
     StewardDashboardComponent,
     HeadStewardDashboardComponent,

@@ -3,13 +3,6 @@ import { Doc, Id } from "../_generated/dataModel";
 
 export { getReportingWindow } from "./reportingWindow";
 
-/**
- * Checks if a user is involved in a report
- * @param ctx - Convex context
- * @param userId - The user ID to check
- * @param report - The report document to check against
- * @returns Object with conflict information
- */
 export async function checkUserDriverConflict(
   ctx: QueryCtx,
   userId: Id<"users">,
@@ -21,7 +14,6 @@ export async function checkUserDriverConflict(
 }> {
   const userIdStr = String(userId);
 
-  // Check if user is the reporting user
   if (report.reportingUserId && String(report.reportingUserId) === userIdStr) {
     return {
       hasConflict: true,
@@ -29,7 +21,6 @@ export async function checkUserDriverConflict(
     };
   }
 
-  // Check if user is linked to the reporting driver
   if (report.reportingDriverId) {
     const reportingDriver = await ctx.db.get(report.reportingDriverId);
     if (reportingDriver?.userId && String(reportingDriver.userId) === userIdStr) {
@@ -41,20 +32,17 @@ export async function checkUserDriverConflict(
     }
   }
 
-  // Check if user is the reported driver
   const driversLinkedToUser = await ctx.db
     .query("drivers")
     .withIndex("by_user_id", (q) => q.eq("userId", userId))
     .collect();
 
-  const driverIds = driversLinkedToUser.map((d) => d._id);
-
-  if (driverIds.some((id) => String(id) === String(report.reportedDriverId))) {
-    const driver = driversLinkedToUser.find((d) => String(d._id) === String(report.reportedDriverId));
+  const driver = driversLinkedToUser.find((d) => String(d._id) === String(report.reportedDriverId));
+  if (driver) {
     return {
       hasConflict: true,
       conflictType: "reported_driver",
-      driverName: driver?.driverName,
+      driverName: driver.driverName,
     };
   }
 
@@ -92,19 +80,6 @@ export function latestReviewForCurrentTarget(
     const currentDate = review.reviewDate || review.createdAt || 0;
     return currentDate > latestDate ? review : latest;
   });
-}
-
-export async function listReviewsForCurrentTarget(
-  ctx: QueryCtx,
-  report: Doc<"reports">,
-): Promise<Doc<"reviews">[]> {
-  const reviews = await ctx.db
-    .query("reviews")
-    .withIndex("by_report", (q) => q.eq("reportId", report._id))
-    .collect();
-  return reviews.filter((review) =>
-    isReviewForCurrentTarget(review, report),
-  );
 }
 
 /**

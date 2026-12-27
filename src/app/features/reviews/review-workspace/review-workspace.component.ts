@@ -1,4 +1,3 @@
-import { CommonModule } from "@angular/common";
 import { Component, computed, inject, OnDestroy, OnInit, signal } from "@angular/core";
 import {
   ActivatedRoute,
@@ -17,7 +16,6 @@ type ReviewTabId = "queue" | "my-reviews" | "search" | "finalization";
   selector: "app-review-workspace",
   standalone: true,
   imports: [
-    CommonModule,
     TabsComponent,
     RouterOutlet,
   ],
@@ -139,7 +137,6 @@ export class ReviewWorkspaceComponent implements OnInit, OnDestroy {
     const validTab = this.isTabVisible(requestedTab) ? requestedTab : null;
     const fallbackTab = this.tabs()[0]?.id as ReviewTabId | undefined;
 
-    // If the requested tab is valid (user has access), use it
     if (validTab) {
       this.activeTab.set(validTab);
       return;

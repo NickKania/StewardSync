@@ -43,8 +43,7 @@ const FINALIZER_ROLES: RoleName[] = ["head_steward", "league_manager"];
 const RACE_BAN_STAFF: RoleName[] = ["head_steward", "event_manager", "league_manager"];
 
 function validateScenarioId(scenarioId: string): string {
-  if (scenarioId === USERS_SCENARIO || scenarioId !== scenarioId.trim() ||
-      !/^[A-Za-z0-9._-]{1,64}$/.test(scenarioId)) {
+  if (scenarioId === USERS_SCENARIO || !/^[A-Za-z0-9._-]{1,64}$/.test(scenarioId)) {
     throw new UserFacingError("Scenario ID must be 1–64 letters, numbers, dots, underscores, or hyphens and cannot be __users__");
   }
   return scenarioId;
@@ -76,8 +75,8 @@ async function insertFixture<Table extends TableNames>(
   return id;
 }
 
-async function readOwnedUsers(ctx: QueryCtx): Promise<Array<{ key: string | null; user: UserWithRole }>> {
-  const users: Array<{ key: string | null; user: UserWithRole }> = [];
+async function readOwnedUsers(ctx: QueryCtx): Promise<Array<{ key: TestUserKey | null; user: UserWithRole }>> {
+  const users: Array<{ key: TestUserKey | null; user: UserWithRole }> = [];
   for (const { fixtureKey, entityTable, entityId } of await ownershipForScenario(ctx, USERS_SCENARIO)) {
     const id = entityTable === "users" ? ctx.db.normalizeId("users", entityId) : null;
     const user = id ? await ctx.db.get(id) : null;
@@ -502,8 +501,7 @@ export const stageCustom = mutation({
       for (const { fixtureKey } of entries ?? []) {
         if (
           RESERVED_FIXTURE_KEYS.has(fixtureKey) ||
-          !/^[A-Za-z0-9._:-]{1,128}$/.test(fixtureKey) ||
-          fixtureKey !== fixtureKey.trim()
+          !/^[A-Za-z0-9._:-]{1,128}$/.test(fixtureKey)
         ) {
           throw new UserFacingError(`Invalid fixture key "${fixtureKey}"`);
         }
@@ -716,7 +714,7 @@ export const getState = query({
     }
     const users: Partial<Record<TestUserKey, UserManifest>> = {};
     for (const { key, user } of await readOwnedUsers(ctx)) {
-      if (key !== null && isTestUserKey(key)) users[key] = userManifest(user);
+      if (key !== null) users[key] = userManifest(user);
     }
     return { enabled: true as const, users, scenarios: Array.from(scenarios, ([scenarioId, entities]) => ({ scenarioId, entities })) };
   },

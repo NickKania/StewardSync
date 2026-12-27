@@ -51,17 +51,16 @@ export class ToastComponent {
   toastService = inject(ToastService);
 
   getToastClasses(toast: Toast): string {
-    const baseClasses = '';
     switch (toast.type) {
       case 'success':
-        return `${baseClasses} bg-success-bg text-success-text border border-success-border`;
+        return 'bg-success-bg text-success-text border border-success-border';
       case 'error':
-        return `${baseClasses} bg-danger-bg text-danger-text border border-danger-border`;
+        return 'bg-danger-bg text-danger-text border border-danger-border';
       case 'warning':
-        return `${baseClasses} bg-warning-bg text-warning-text border border-warning-border`;
+        return 'bg-warning-bg text-warning-text border border-warning-border';
       case 'info':
       default:
-        return `${baseClasses} bg-info-bg text-info-text border border-info-border`;
+        return 'bg-info-bg text-info-text border border-info-border';
     }
   }
 }

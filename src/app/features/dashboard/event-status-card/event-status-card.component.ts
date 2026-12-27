@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from "@angular/core";
+import { Component, OnInit, inject, signal } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { ConvexService } from "@core/services/convex.service";
 import { CardComponent } from "@shared/components/card/card.component";
@@ -146,7 +146,6 @@ interface LatestEventStatusRow {
 })
 export class EventStatusCardComponent implements OnInit {
   private readonly convex = inject(ConvexService);
-  private requestId = 0;
 
   readonly loading = signal(true);
   readonly rows = signal<LatestEventStatusRow[]>([]);
@@ -168,7 +167,6 @@ export class EventStatusCardComponent implements OnInit {
   }
 
   private async loadStatus(): Promise<void> {
-    const currentRequest = ++this.requestId;
     this.loading.set(true);
 
     try {
@@ -177,20 +175,12 @@ export class EventStatusCardComponent implements OnInit {
         {},
       );
 
-      if (currentRequest !== this.requestId) {
-        return;
-      }
-
       this.rows.set((response ?? []) as LatestEventStatusRow[]);
     } catch (error) {
       console.error("Failed to load previous week event status:", error);
-      if (currentRequest === this.requestId) {
-        this.rows.set([]);
-      }
+      this.rows.set([]);
     } finally {
-      if (currentRequest === this.requestId) {
-        this.loading.set(false);
-      }
+      this.loading.set(false);
     }
   }
 }

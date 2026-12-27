@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as net from 'node:net';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -119,14 +119,12 @@ function checkSelectors(env: Env, source: string) {
   };
 }
 
-class ConfigReadError extends Error {}
-
 function readConfig(files: FileSystem, path: string) {
   let config: unknown;
   try {
     config = JSON.parse(files.readFileSync(path, 'utf8'));
   } catch {
-    throw new ConfigReadError(`Could not read a valid Convex config at ${path}`);
+    throw new Error(`Could not read a valid Convex config at ${path}`);
   }
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
     throw new Error(`Invalid Convex config at ${path}`);
@@ -176,9 +174,8 @@ function readTestModeConfig(deps: StartupDependencies): TestModeBackendConfig | 
   const path = join(deps.cwd, TEST_MODE_CONFIG);
   if (!deps.fs.existsSync(path)) return undefined;
   const raw = readConfig(deps.fs, path);
-  const rawPorts = raw.preferredPorts ?? raw.ports;
-  const cloud = rawPorts?.cloud;
-  const site = rawPorts?.site;
+  const cloud = raw.preferredPorts?.cloud;
+  const site = raw.preferredPorts?.site;
   if (
     typeof raw.deploymentName !== 'string' ||
     !raw.deploymentName.startsWith('anonymous-') ||

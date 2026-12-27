@@ -11,7 +11,6 @@ export const list = query({
     const penalties = await ctx.db.query("penalties").collect();
     const get = cacheQueryDocuments(ctx.db);
 
-    // Populate series information
     return await Promise.all(
       penalties.map(async (penalty) => {
         const series = await get(penalty.seriesId);
@@ -28,17 +27,6 @@ export const getBySeries = query({
       .query("penalties")
       .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
       .collect();
-  },
-});
-
-export const getById = query({
-  args: { id: v.id("penalties") },
-  handler: async (ctx, args) => {
-    const penalty = await ctx.db.get(args.id);
-    if (!penalty) return null;
-
-    const series = await ctx.db.get(penalty.seriesId);
-    return { ...penalty, series };
   },
 });
 

@@ -1,14 +1,12 @@
 import {
   Component,
   DestroyRef,
-  OnDestroy,
   OnInit,
   computed,
   inject,
   signal,
 } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
-import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { ActivatedRoute, Params, Router, RouterLink } from "@angular/router";
 import { ConvexService } from "@core/services/convex.service";
@@ -23,7 +21,6 @@ import { TruncateTextComponent } from "@shared/components/truncate-text/truncate
   selector: "app-driver-list",
   standalone: true,
   imports: [
-    CommonModule,
     FormsModule,
     RouterLink,
     CardComponent,
@@ -186,11 +183,7 @@ import { TruncateTextComponent } from "@shared/components/truncate-text/truncate
                         class="font-semibold text-gray-900 dark:text-gray-100"
                       />
                       <app-truncate-text
-                        [text]="
-                          driver.driverClass?.displayName ||
-                          driver.driverClass ||
-                          'No class'
-                        "
+                        [text]="driver.driverClass?.displayName || 'No class'"
                         class="text-sm text-gray-500 dark:text-gray-400"
                       />
                       <app-truncate-text
@@ -219,7 +212,7 @@ import { TruncateTextComponent } from "@shared/components/truncate-text/truncate
     </div>
   `,
 })
-export class DriverListComponent implements OnInit, OnDestroy {
+export class DriverListComponent implements OnInit {
   private readonly convex = inject(ConvexService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -240,7 +233,7 @@ export class DriverListComponent implements OnInit, OnDestroy {
   availableSeriesClasses = computed(() => {
     const classes = new Set<string>();
     for (const driver of this.seriesDrivers()) {
-      const name = driver.driverClass?.displayName || driver.driverClass;
+      const name = driver.driverClass?.displayName;
       if (name) classes.add(name);
     }
     return [...classes].sort((a, b) => a.localeCompare(b));
@@ -273,10 +266,6 @@ export class DriverListComponent implements OnInit, OnDestroy {
       .subscribe((params) => this.applyQueryParams(params));
 
     void this.loadInitial();
-  }
-
-  ngOnDestroy(): void {
-    // No active subscriptions; data is loaded on demand.
   }
 
   private async loadInitial(): Promise<void> {
@@ -371,19 +360,14 @@ export class DriverListComponent implements OnInit, OnDestroy {
 
     if (this.selectedClassName()) {
       rows = rows.filter((driver) => {
-        const className =
-          driver.driverClass?.displayName || driver.driverClass || "";
+        const className = driver.driverClass?.displayName || "";
         return className === this.selectedClassName();
       });
     }
 
     if (term) {
       rows = rows.filter((driver) => {
-        const className = (
-          driver.driverClass?.displayName ||
-          driver.driverClass ||
-          ""
-        ).toLowerCase();
+        const className = (driver.driverClass?.displayName || "").toLowerCase();
         const linkedUser = (driver.linkedUser?.name || "").toLowerCase();
         return (
           (driver.driverName || "").toLowerCase().includes(term) ||

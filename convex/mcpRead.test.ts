@@ -444,8 +444,9 @@ it("serves every resource kind, verifies statistics IDs, and protects assessment
   const call = async (name: string, eventId: string) =>
     (await (await rpc("tools/call", { name, arguments: { eventId } })).json()).result;
   expect((await call("get_event_time_penalties", "bad")).content[0].text).toContain("Invalid event ID");
-  expect(calls).not.toContain("statistics:getEventTimePenaltySummary");
+  expect(calls).not.toContain("statistics:getEventTimePenaltySummaryInternal");
   expect((await call("get_event_time_penalties", "events_a")).isError).toBe(false);
+  expect(calls).toContain("statistics:getEventTimePenaltySummaryInternal");
   record.scopes = ["read:statistics"];
   const rundown = await call("get_event_rundown", "events_a");
   expect(rundown.isError).toBe(false);

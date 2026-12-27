@@ -19,18 +19,15 @@ export const createDriverMeetingThreadAction = internalAction({
   handler: async (_ctx, args) => {
     const parentChannelId = getEnvOrThrow("DISCORD_RACE_REVIEW_CHANNEL_ID");
 
-    // Build thread name
     const numberLabel =
       args.driverNumber === undefined ? "" : ` (#${args.driverNumber})`;
     const threadName = `Driver Meeting: ${args.driverLabel}${numberLabel}`;
 
-    // Collect unique participants
     const participants = [args.driverDiscordId];
     if (args.creatorDiscordId !== args.driverDiscordId) {
       participants.push(args.creatorDiscordId);
     }
 
-    // Create private thread
     const thread = await createPrivateThread({
       name: threadName,
       parentChannelId,
@@ -38,7 +35,6 @@ export const createDriverMeetingThreadAction = internalAction({
       reason: "Driver meeting requested",
     });
 
-    // Send formatted initial message
     const timestamp = new Date().toLocaleString();
     const content = `${args.initialMessage}\n\n_Created by ${args.creatorName} at ${timestamp}_`;
     await sendDiscordMessage(thread.id, content, participants);

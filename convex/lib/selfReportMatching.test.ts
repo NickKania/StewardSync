@@ -18,7 +18,7 @@ const shared = {
   reportedDriverName: null, reportedDriverNumber: null,
 };
 const input: AISelfReportInput = {
-  ...shared, candidateId: "slot-a", messageId: "123", messageUrl: "",
+  ...shared, candidateId: "slot-a", messageId: "123",
   reportingDriverId: "at-fault", reportedDriverId: "affected",
 };
 const report: AIReportInput = {
@@ -70,13 +70,25 @@ it("holds near-optimal swaps and competing candidates within 0.05 for a ticket",
   expect(unrelated[2].autoLinkEligible).toBe(true);
 });
 
-it("keeps AI suggestions manual when the at-fault identity is missing", async () => {
+function setupJevEnv() {
   const previousJevKey = process.env["JEV_API_KEY"];
   const previousTypesafeKey = process.env["TYPESAFE_API_KEY"];
   const previousMode = process.env["STEWARDSYNC_TEST_MODE"];
   process.env["JEV_API_KEY"] = "test";
   delete process.env["TYPESAFE_API_KEY"];
   process.env["STEWARDSYNC_TEST_MODE"] = "false";
+  return () => {
+    if (previousJevKey === undefined) delete process.env["JEV_API_KEY"];
+    else process.env["JEV_API_KEY"] = previousJevKey;
+    if (previousTypesafeKey === undefined) delete process.env["TYPESAFE_API_KEY"];
+    else process.env["TYPESAFE_API_KEY"] = previousTypesafeKey;
+    if (previousMode === undefined) delete process.env["STEWARDSYNC_TEST_MODE"];
+    else process.env["STEWARDSYNC_TEST_MODE"] = previousMode;
+  };
+}
+
+it("keeps AI suggestions manual when the at-fault identity is missing", async () => {
+  const restoreEnv = setupJevEnv();
   const fetchMock = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
     model: "jev-1.14.0",
     answers: {
@@ -101,12 +113,7 @@ it("keeps AI suggestions manual when the at-fault identity is missing", async ()
     expect(result.matchReason).toContain("at-fault identity requires confirmation");
   } finally {
     fetchMock.mockRestore();
-    if (previousJevKey === undefined) delete process.env["JEV_API_KEY"];
-    else process.env["JEV_API_KEY"] = previousJevKey;
-    if (previousTypesafeKey === undefined) delete process.env["TYPESAFE_API_KEY"];
-    else process.env["TYPESAFE_API_KEY"] = previousTypesafeKey;
-    if (previousMode === undefined) delete process.env["STEWARDSYNC_TEST_MODE"];
-    else process.env["STEWARDSYNC_TEST_MODE"] = previousMode;
+    restoreEnv();
   }
 });
 
@@ -198,12 +205,7 @@ it("keeps links attached to the same incident and driver after a reorder and fla
 });
 
 it("clears the suggestion and returns the reported user's in-window chat history on a confident Jev no_match", async () => {
-  const previousJevKey = process.env["JEV_API_KEY"];
-  const previousTypesafeKey = process.env["TYPESAFE_API_KEY"];
-  const previousMode = process.env["STEWARDSYNC_TEST_MODE"];
-  process.env["JEV_API_KEY"] = "test";
-  delete process.env["TYPESAFE_API_KEY"];
-  process.env["STEWARDSYNC_TEST_MODE"] = "false";
+  const restoreEnv = setupJevEnv();
   const fetchMock = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
     model: "jev-1.14.0",
     answers: {
@@ -317,12 +319,7 @@ it("clears the suggestion and returns the reported user's in-window chat history
     ]);
   } finally {
     fetchMock.mockRestore();
-    if (previousJevKey === undefined) delete process.env["JEV_API_KEY"];
-    else process.env["JEV_API_KEY"] = previousJevKey;
-    if (previousTypesafeKey === undefined) delete process.env["TYPESAFE_API_KEY"];
-    else process.env["TYPESAFE_API_KEY"] = previousTypesafeKey;
-    if (previousMode === undefined) delete process.env["STEWARDSYNC_TEST_MODE"];
-    else process.env["STEWARDSYNC_TEST_MODE"] = previousMode;
+    restoreEnv();
   }
 });
 

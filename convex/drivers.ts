@@ -97,27 +97,6 @@ const calculateDriverLicensePoints = async (
   return total;
 };
 
-export const list = protectedQuery({
-  args: {},
-  handler: async (ctx) => {
-    const drivers = hasMinimumRole(ctx.actor.role, "steward")
-      ? await ctx.db.query("drivers").collect()
-      : await ctx.db.query("drivers").withIndex("by_user_id", q => q.eq("userId", ctx.actor.userId)).collect();
-    return drivers.map((driver) => ({
-      _id: driver._id,
-      driverNumber: driver.driverNumber,
-      driverName: driver.driverName,
-      officialName: driver.officialName,
-      username: driver.username,
-      driverClassId: driver.driverClassId,
-      championshipId: driver.championshipId,
-      userId: driver.userId,
-      isActive: driver.isActive,
-      createdAt: driver.createdAt,
-    }));
-  },
-});
-
 export const listDashboardLinks = protectedQuery({
   args: {},
   handler: async (ctx) => {
@@ -139,18 +118,7 @@ export const getById = protectedQuery({
       throw new UserFacingError("Unauthorized");
     }
 
-    // Check if driver is linked to a user
-    let linkedUser = null;
-    if (driver.userId) {
-      const user = await ctx.db.get(driver.userId);
-      if (user) {
-        linkedUser = {
-          _id: user._id,
-          name: user.name,
-          officialName: user.officialName,
-        };
-      }
-    }
+    const linkedUser = driver.userId ? await ctx.db.get(driver.userId) : null;
 
     return {
       ...publicDriver(driver, hasMinimumRole(ctx.actor.role, "steward")),
@@ -159,10 +127,7 @@ export const getById = protectedQuery({
         ctx,
         driver,
       ),
-      displayName: getDriverDisplayName(
-        driver,
-        linkedUser ? { officialName: linkedUser.officialName } : undefined,
-      ),
+      displayName: getDriverDisplayName(driver, linkedUser ?? undefined),
     };
   },
 });
@@ -220,44 +185,7 @@ export const getByIdWithUser = protectedQuery({
             displayName: driverClassData.displayName,
           }
         : null,
-      ...(hasMinimumRole(ctx.actor.role, "steward") ? { note: driver.note } : {}),
     };
-  },
-});
-
-export const getByNumber = protectedQuery({
-  args: { driverNumber: v.number() },
-  handler: async (ctx, args) => {
-    if (!hasMinimumRole(ctx.actor.role, "steward")) throw new UserFacingError("Unauthorized");
-    const driver = await ctx.db
-      .query("drivers")
-      .withIndex("by_number", (q) => q.eq("driverNumber", args.driverNumber))
-      .first();
-    return driver ? publicDriver(driver, hasMinimumRole(ctx.actor.role, "steward")) : null;
-  },
-});
-
-export const getBySteamId = protectedQuery({
-  args: { steamId: v.string() },
-  handler: async (ctx, args) => {
-    if (!hasMinimumRole(ctx.actor.role, "steward")) throw new UserFacingError("Unauthorized");
-    return await ctx.db
-      .query("drivers")
-      .withIndex("by_steam_id", (q) => q.eq("steamId", args.steamId))
-      .first()
-      .then((driver) => driver ? publicDriver(driver, true) : null);
-  },
-});
-
-export const getByUsername = protectedQuery({
-  args: { username: v.string() },
-  handler: async (ctx, args) => {
-    if (!hasMinimumRole(ctx.actor.role, "steward")) throw new UserFacingError("Unauthorized");
-    const driver = await ctx.db
-      .query("drivers")
-      .withIndex("by_username", (q) => q.eq("username", args.username))
-      .first();
-    return driver ? publicDriver(driver, hasMinimumRole(ctx.actor.role, "steward")) : null;
   },
 });
 
@@ -278,7 +206,6 @@ export const getByChampionship = protectedQuery({
       args.championshipId,
     );
 
-    // Enrich with display names and driver class data
     const enrichedDrivers = await Promise.all(
       drivers.map(async (driver) => {
         let linkedUser: {
@@ -344,13 +271,9 @@ export const getPenaltyHistory = protectedQuery({
     }
     const reports = await getReportsAgainstDriver(ctx, args.driverId);
 
-    const finalizedReports = reports.filter((report) => {
-      if (report.status !== "finalized") return false;
-      if (report.isNoDriverAtFault) return false;
-      if (report.atFaultDriverId)
-        return report.atFaultDriverId === args.driverId;
-      return report.reportedDriverId === args.driverId;
-    });
+    const finalizedReports = reports.filter(
+      (report) => report.status === "finalized" && !report.isNoDriverAtFault,
+    );
 
     const rows = await Promise.all(
       finalizedReports.map(async (report) => {
@@ -413,7 +336,6 @@ export const getUserProfile = protectedQuery({
     if (!user) return null;
     const canViewNotes = hasMinimumRole(ctx.actor.role, "steward");
 
-    const seriesRecency = new Map<string, number>();
     const [drivers, reportsFiled] = await Promise.all([
       ctx.db
         .query("drivers")
@@ -445,17 +367,16 @@ export const getUserProfile = protectedQuery({
         }
 
         const seriesId = driver.championshipId;
-        if (seriesId) {
+        let seriesLastEventDate = 0;
+        if (series) {
           const events = await ctx.db
             .query("events")
-            .withIndex("by_series", (q) => q.eq("seriesId", seriesId))
+            .withIndex("by_series", (q) => q.eq("seriesId", series._id))
             .collect();
-          const lastEventDate =
-            events.reduce(
-              (latest, evt) => Math.max(latest, evt.eventDate),
-              0,
-            ) || 0;
-          seriesRecency.set(seriesId.toString(), lastEventDate);
+          seriesLastEventDate = events.reduce(
+            (latest, evt) => Math.max(latest, evt.eventDate),
+            0,
+          );
         }
 
         const penaltyHistoryRows = await Promise.all(
@@ -521,9 +442,7 @@ export const getUserProfile = protectedQuery({
           driverId: driver._id,
           seriesId: series?._id ?? null,
           seriesName: series?.name ?? "No Series",
-          seriesLastEventDate: series
-            ? (seriesRecency.get(series._id.toString()) ?? 0)
-            : 0,
+          seriesLastEventDate,
           driverNumber: driver.driverNumber,
           driverName: driver.driverName,
           displayName: getDriverDisplayName(
@@ -563,120 +482,6 @@ export const getUserProfile = protectedQuery({
         return a.seriesName.localeCompare(b.seriesName);
       }),
     };
-  },
-});
-
-export const create = protectedMutation("currentUserId")({
-  args: {
-    currentUserId: v.id("users"),
-    driverNumber: v.optional(v.number()),
-    driverName: v.string(),
-    username: v.optional(v.string()),
-    externalId: v.optional(v.string()),
-    driverClassId: v.id("driverClasses"),
-    steamId: v.optional(v.string()),
-    championshipId: v.optional(v.id("series")),
-  },
-  handler: async (ctx, args) => {
-    const { currentUserId, ...driver } = args;
-    await requireRole(ctx, currentUserId, ["event_manager", "league_manager"]);
-    if (args.driverNumber !== undefined) {
-      const existing = await ctx.db
-        .query("drivers")
-        .withIndex("by_number", (q) => q.eq("driverNumber", args.driverNumber))
-        .first();
-
-      if (existing) {
-        throw new UserFacingError(
-          `Driver with number ${args.driverNumber} already exists`,
-        );
-      }
-    }
-
-    // Auto-generate officialName using "F. Name" format
-    const officialName = formatDriverName(args.driverName);
-
-    const driverId = await ctx.db.insert("drivers", {
-      ...driver,
-      officialName,
-      accumulatedLicensePoints: 0,
-      isActive: true,
-      createdAt: Date.now(),
-    });
-
-    return driverId;
-  },
-});
-
-export const update = protectedMutation("currentUserId")({
-  args: {
-    currentUserId: v.id("users"),
-    driverId: v.id("drivers"),
-    driverNumber: v.optional(v.number()),
-    driverName: v.optional(v.string()),
-    officialName: v.optional(v.string()),
-    username: v.optional(v.string()),
-    externalId: v.optional(v.string()),
-    driverClassId: v.optional(v.id("driverClasses")),
-    steamId: v.optional(v.string()),
-    championshipId: v.optional(v.id("series")),
-  },
-  handler: async (ctx, args) => {
-    const { currentUserId, driverId, ...updates } = args;
-    await requireRole(ctx, currentUserId, ["event_manager", "league_manager"]);
-
-    // If updating driver number, check it's not taken
-    if (updates.driverNumber !== undefined) {
-      const existing = await ctx.db
-        .query("drivers")
-        .withIndex("by_number", (q) =>
-          q.eq("driverNumber", updates.driverNumber!),
-        )
-        .first();
-
-      if (existing && existing._id !== driverId) {
-        throw new Error(
-          `Driver with number ${updates.driverNumber} already exists`,
-        );
-      }
-    }
-
-    // If updating driverName, also regenerate officialName
-    if (updates.driverName !== undefined) {
-      updates.officialName = formatDriverName(updates.driverName);
-    }
-
-    // Remove undefined values
-    const cleanUpdates = Object.fromEntries(
-      Object.entries(updates).filter(([_, v]) => v !== undefined),
-    );
-
-    await ctx.db.patch(driverId, cleanUpdates);
-    return driverId;
-  },
-});
-
-export const updateOfficialName = protectedMutation("userId")({
-  args: {
-    driverId: v.id("drivers"),
-    officialName: v.string(),
-    userId: v.id("users"),
-  },
-  handler: async (ctx, args) => {
-    await requireRole(ctx, args.userId, ["event_manager", "league_manager"]);
-
-    // Check if driver exists
-    const driver = await ctx.db.get(args.driverId);
-    if (!driver) {
-      throw new UserFacingError("Driver not found");
-    }
-
-    // Update the official name
-    await ctx.db.patch(args.driverId, {
-      officialName: args.officialName,
-    });
-
-    return args.driverId;
   },
 });
 
@@ -1011,7 +816,6 @@ export const updateNote = protectedMutation("currentUserId")({
   handler: async (ctx, args) => {
     const { driverId, note, currentUserId } = args;
 
-    // Verify current user is steward or higher
     await requireRole(ctx, currentUserId, ["steward"]);
 
     const trimmed = note.trim();

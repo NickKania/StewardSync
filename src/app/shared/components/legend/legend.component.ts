@@ -1,5 +1,4 @@
 import { Component, ChangeDetectionStrategy, input } from '@angular/core';
-import { CommonModule } from '@angular/common';
 
 export interface LegendItem {
   label: string;
@@ -12,7 +11,6 @@ export interface LegendItem {
   selector: 'app-legend',
   standalone: true,
   host: { class: 'block min-w-0' },
-  imports: [CommonModule],
   template: `
     <div class="bg-gray-50 border border-gray-200 rounded-lg p-4 dark:bg-gray-800 dark:border-gray-700">
       @if (title()) {

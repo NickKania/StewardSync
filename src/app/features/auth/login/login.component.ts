@@ -1,16 +1,14 @@
 import { Component, inject } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { RouterLink } from "@angular/router";
 import { AuthService } from "@core/services/auth.service";
 import { ToastService } from "@core/services/toast.service";
 import { ThemeService } from "@core/services/theme.service";
-import { ButtonComponent } from "@shared/components/button/button.component";
 import { IS_LOCAL_TEST_MODE } from "@core/test-mode/test-mode.entry";
 
 @Component({
   selector: "app-login",
   standalone: true,
-  imports: [CommonModule, ButtonComponent, RouterLink],
+  imports: [RouterLink],
   template: `
     <div
       class="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-900 via-primary-800 to-gray-900 p-4"

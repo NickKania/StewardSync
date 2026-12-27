@@ -1,5 +1,4 @@
 import { Component } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { RouterLink } from "@angular/router";
 import { ButtonComponent } from "@shared/components/button/button.component";
 import { DashboardReportListComponent } from "../dashboard-report-list/dashboard-report-list.component";
@@ -12,7 +11,6 @@ import { EventStatusCardComponent } from "../event-status-card/event-status-card
   selector: "app-head-steward-dashboard",
   standalone: true,
   imports: [
-    CommonModule,
     RouterLink,
     ButtonComponent,
     DashboardReportListComponent,

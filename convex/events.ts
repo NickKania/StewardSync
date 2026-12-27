@@ -93,16 +93,10 @@ export const getWithRaces = query({
     const racesWithSessionNames = races
       .map((race) => ({
         ...race,
-        sessionName:
-          race.sessionName?.trim() ||
-          (typeof race.raceNumber === "number"
-            ? `Race ${race.raceNumber}`
-            : "Session"),
+        sessionName: race.sessionName?.trim() || `Race ${race.raceNumber}`,
       }))
       .sort((a, b) => {
-        const left = a.raceNumber ?? Number.MAX_SAFE_INTEGER;
-        const right = b.raceNumber ?? Number.MAX_SAFE_INTEGER;
-        if (left !== right) return left - right;
+        if (a.raceNumber !== b.raceNumber) return a.raceNumber - b.raceNumber;
         return a.sessionName.localeCompare(b.sessionName);
       });
 
@@ -158,7 +152,6 @@ export const update = protectedMutation("currentUserId")({
       throw new Error("Event not found");
     }
 
-    // Verify series exists if being updated
     if (updates.seriesId) {
       const series = await ctx.db.get(updates.seriesId);
       if (!series) {
@@ -204,13 +197,11 @@ export const importOrUpdateEvent = internalMutation({
     eventDate: v.number(),
   },
   handler: async (ctx, args) => {
-    // Verify series exists
     const series = await ctx.db.get(args.seriesId);
     if (!series) {
       throw new Error("Series not found");
     }
 
-    // Check if event with same seriesId and eventNumber exists
     const existing = await ctx.db
       .query("events")
       .withIndex("by_series_and_number", (q) =>
@@ -219,7 +210,6 @@ export const importOrUpdateEvent = internalMutation({
       .first();
 
     if (existing) {
-      // Update existing event
       const updates: {
         trackName?: string;
         eventDate?: number;
@@ -261,7 +251,6 @@ export const importOrUpdateEvent = internalMutation({
 
       return { action: "updated", eventId: existing._id };
     } else {
-      // Create new event
       const eventId = await ctx.db.insert("events", {
         seriesId: args.seriesId,
         eventNumber: args.eventNumber,
@@ -331,7 +320,7 @@ export const importFromSimGrid = action({
   },
 });
 
-function extractChampionshipId(url: string): string | null {
+export function extractChampionshipId(url: string): string | null {
   const patterns = [/championship\/(\d+)/, /id=(\d+)/, /\/(\d+)\/?$/];
 
   for (const pattern of patterns) {

@@ -15,7 +15,6 @@ import { CardComponent } from "@shared/components/card/card.component";
 import { ButtonComponent } from "@shared/components/button/button.component";
 import { BadgeComponent } from "@shared/components/badge/badge.component";
 import { LoadingComponent } from "@shared/components/loading/loading.component";
-import type { MultiSelectOption } from "@shared/components/multi-select/multi-select.component";
 import {
   Series,
   SeriesManagementRow,
@@ -74,18 +73,14 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   penalties = signal<Penalty[]>([]);
   seriesPenalties = signal<SeriesPenalty[]>([]);
   availableDriverClasses = signal<DriverClass[]>([]);
-  seriesPenaltyThresholds = signal<Map<string, any[]>>(new Map());
   loading = signal(true);
   showSeriesModal = false;
   showPenaltyModal = false;
   showSeriesPenaltyModal = false;
-  showSeriesPenaltyThresholdModal = false;
   showCopySeriesModal = false;
   editingSeriesId: Id<"series"> | null = null;
   editingPenaltyId: Id<"penalties"> | null = null;
   editingSeriesPenaltyId: Id<"seriesPenalties"> | null = null;
-  editingSeriesPenaltyThresholdId: Id<"seriesPenaltyThresholds"> | null = null;
-  isEditingThresholds = false;
 
   seriesForm: SeriesForm = {
     name: "",
@@ -116,13 +111,6 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     penaltyDescription: "",
   };
 
-  seriesPenaltyThresholdForm = {
-    driverClass: "",
-    threshold: 0,
-  };
-
-  selectedDriverClasses = signal<MultiSelectOption[]>([]);
-  classThresholds: Record<string, number> = {};
   loadingDriverClasses = false;
 
   // Driver Class Management
@@ -137,14 +125,6 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
   );
 
   thresholds: PenaltyThresholdForm[] = [];
-
-  selectedClassCount = computed(
-    () => this.selectedDriverClasses().filter((opt) => opt.selected).length,
-  );
-
-  selectedClasses = computed(() =>
-    this.selectedDriverClasses().filter((opt) => opt.selected),
-  );
 
   copySourceSeriesOptions = computed(() =>
     this.series().filter((series) => series._id !== this.copyTargetSeries()?._id),
@@ -161,7 +141,6 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
 
   private unsubscribes: (() => void)[] = [];
   importing = signal(false);
-  importResult = signal<{ created: number; skipped: number } | null>(null);
   copyLoading = signal(false);
   copyPreview = signal<SeriesCopyPreview | null>(null);
   copyResult = signal<SeriesCopyResult | null>(null);
@@ -486,7 +465,6 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
     // Show modal immediately, then fetch data
     this.showSeriesPenaltyModal = true;
 
-    // Fetch driver classes for this series asynchronously
     this.convex
       .query(this.convex.api.driverClasses.getDriverClassesWithUsage, {
         seriesId,
@@ -761,14 +739,12 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
 
   async importEvents(seriesId: Id<"series">): Promise<void> {
     this.importing.set(true);
-    this.importResult.set(null);
 
     try {
       const result = await this.convex.action(
         this.convex.api.events.importFromSimGrid,
         { seriesId, currentUserId: this.authService.requireUserId() },
       );
-      this.importResult.set(result);
 
       if (result.created > 0) {
         alert(
@@ -790,7 +766,6 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
 
   async importDrivers(seriesId: Id<"series">): Promise<void> {
     this.importing.set(true);
-    this.importResult.set(null);
 
     try {
       const series = await this.convex.query(this.convex.api.series.getById, {
@@ -984,7 +959,6 @@ export class SeriesManagementComponent implements OnInit, OnDestroy {
         },
       );
 
-      // Refresh the list
       if (this.editingDriverClassSeriesId) {
         await this.loadDriverClassesForManagement(
           this.editingDriverClassSeriesId,

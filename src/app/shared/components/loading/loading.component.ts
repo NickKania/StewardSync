@@ -1,12 +1,10 @@
 import { Component, ChangeDetectionStrategy, Input } from '@angular/core';
-import { CommonModule } from '@angular/common';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-loading',
   standalone: true,
   host: { class: 'block min-w-0' },
-  imports: [CommonModule],
   template: `
     <div [class]="getContainerClasses()">
       <svg

@@ -5,7 +5,6 @@ import {
   OnDestroy,
   signal,
 } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { RouterLink } from "@angular/router";
 import { ConvexService } from "@core/services/convex.service";
 import { AuthService } from "@core/services/auth.service";
@@ -18,7 +17,6 @@ import { TimeAgoPipe } from "@shared/pipes/date-format.pipe";
   selector: "app-my-reviews",
   standalone: true,
   imports: [
-    CommonModule,
     RouterLink,
     CardComponent,
     BadgeComponent,

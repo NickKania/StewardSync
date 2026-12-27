@@ -95,19 +95,17 @@ export const create = protectedMutation("currentUserId")({
     sessionName: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireRole(ctx, args.currentUserId as Id<"users">, ["event_manager", "league_manager"]);
-    const { currentUserId, ...data } = args;
-    // Verify event exists
-    const event = await ctx.db.get(data.eventId);
+    await requireRole(ctx, args.currentUserId, ["event_manager", "league_manager"]);
+    const event = await ctx.db.get(args.eventId);
     if (!event) {
       throw new Error("Event not found");
     }
 
     const normalizedProvidedSessionName =
-      data.sessionName && data.sessionName.trim()
-        ? normalizeSessionName(data.sessionName)
-        : typeof data.raceNumber === "number"
-          ? normalizeSessionName(`Race ${data.raceNumber}`)
+      args.sessionName && args.sessionName.trim()
+        ? normalizeSessionName(args.sessionName)
+        : typeof args.raceNumber === "number"
+          ? normalizeSessionName(`Race ${args.raceNumber}`)
           : "";
 
     if (!normalizedProvidedSessionName) {
@@ -115,15 +113,15 @@ export const create = protectedMutation("currentUserId")({
     }
 
     if (
-      data.raceNumber !== undefined &&
-      (!Number.isInteger(data.raceNumber) || data.raceNumber < 1)
+      args.raceNumber !== undefined &&
+      (!Number.isInteger(args.raceNumber) || args.raceNumber < 1)
     ) {
       throw new UserFacingError("Race number must be a positive whole number");
     }
 
     const existingRaces = await ctx.db
       .query("races")
-      .withIndex("by_event", (q) => q.eq("eventId", data.eventId))
+      .withIndex("by_event", (q) => q.eq("eventId", args.eventId))
       .collect();
 
     if (
@@ -134,27 +132,23 @@ export const create = protectedMutation("currentUserId")({
       )
     ) {
       throw new UserFacingError(
-        `Session "${buildSessionName(data)}" already exists for this event`,
+        `Session "${buildSessionName(args)}" already exists for this event`,
       );
     }
 
     if (
-      data.raceNumber !== undefined &&
-      existingRaces.some((r) => r.raceNumber === data.raceNumber)
+      args.raceNumber !== undefined &&
+      existingRaces.some((r) => r.raceNumber === args.raceNumber)
     ) {
       throw new UserFacingError(
-        `Race ${data.raceNumber} already exists for this event`,
+        `Race ${args.raceNumber} already exists for this event`,
       );
     }
 
-    const sessionName = data.sessionName?.trim() || buildSessionName(data);
+    const sessionName = buildSessionName(args);
     const raceId = await ctx.db.insert("races", {
-      eventId: data.eventId,
-      raceNumber:
-        data.raceNumber ??
-        (sessionName.match(/^race\s+(\d+)$/i)
-          ? Number(sessionName.match(/^race\s+(\d+)$/i)?.[1])
-          : 0),
+      eventId: args.eventId,
+      raceNumber: args.raceNumber ?? Number(sessionName.match(/^race\s+(\d+)$/i)?.[1] ?? 0),
       sessionName,
       createdAt: Date.now(),
     });

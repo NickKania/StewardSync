@@ -13,13 +13,9 @@ export class SidebarStateService {
   );
 
   constructor() {
-    // Load collapsed state from localStorage on initialization
     const savedState = localStorage.getItem('stewardsync:sidebar-collapsed');
     if (savedState !== null) {
       this.isCollapsed.set(savedState === 'true');
-    } else {
-      // Default to collapsed if no saved state
-      this.isCollapsed.set(true);
     }
   }
 

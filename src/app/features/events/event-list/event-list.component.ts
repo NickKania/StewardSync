@@ -174,7 +174,7 @@ export class EventListComponent implements OnInit, OnDestroy {
   onSeriesChange(seriesId: string, doSync = true): void {
     this.selectedSeries.set(seriesId || '');
     if (doSync) {
-      syncQueryParams(this.router, this.route, this.getFilterQueryParams(), new Set(['series']));
+      syncQueryParams(this.router, this.route, { series: this.selectedSeries() || undefined }, new Set(['series']));
     }
   }
 
@@ -183,12 +183,6 @@ export class EventListComponent implements OnInit, OnDestroy {
     if (nextSeries !== this.selectedSeries()) {
       this.onSeriesChange(nextSeries, false);
     }
-  }
-
-  private getFilterQueryParams(): Record<string, string | undefined> {
-    return {
-      series: this.selectedSeries() || undefined,
-    };
   }
 
   getEventStatus(eventDate: number): 'success' | 'warning' | 'info' {

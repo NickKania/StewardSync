@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { create, update, updateWithSecondSteward } from "./reviews";
 import { asActor } from "../tests/session";
 
-const roleFor = (id: string) => id === "headSteward" ? "head_steward" : id === "manager" ? "league_manager" : "steward";
+const roleFor = (id: string) => id === "headSteward" ? "head_steward" : "steward";
 const createHandler = (ctx: any, args: any) => asActor(create as any, args.userId, roleFor(args.userId))._handler(ctx, args);
 const updateHandler = (ctx: any, args: any) => asActor(update as any, args.userId, roleFor(args.userId))._handler(ctx, args);
 const updateSecondHandler = (ctx: any, args: any) => asActor(updateWithSecondSteward as any, args.userId, roleFor(args.userId))._handler(ctx, args);
@@ -60,7 +60,6 @@ const makeDb = (seed: Record<string, any[]>) => {
         });
         return builder;
       },
-      order: () => builder,
       collect: async () => rows,
       first: async () => rows[0] ?? null,
     };
@@ -84,9 +83,6 @@ const makeDb = (seed: Record<string, any[]>) => {
       byId.set(id, row);
       return id;
     },
-    delete: async (id: string) => {
-      byId.delete(id);
-    },
     query,
   };
   return { ctx: { db }, tables, byId };
@@ -103,15 +99,6 @@ const baseReport = {
 };
 
 const seedBase = (reviews: any[]) => ({
-  users: [
-    { _id: "stewardA", roleId: "stewardRole" },
-    { _id: "stewardB", roleId: "stewardRole" },
-    { _id: "headSteward", roleId: "headStewardRole" },
-  ],
-  roles: [
-    { _id: "stewardRole", name: "steward" },
-    { _id: "headStewardRole", name: "head_steward" },
-  ],
   reports: [{ ...baseReport }],
   reviews,
   drivers: [
@@ -208,7 +195,7 @@ describe("review provenance after a reported-driver change", () => {
       userId: "stewardB",
       atFaultDriverId: "dNew",
     });
-    expect(byId.get("rep1").status).toBe("reviewed");
+    expect(byId.get("revB").assessedReportedDriverId).toBe("dNew");
   });
 
   it("does not refresh provenance on metadata-only updates", async () => {

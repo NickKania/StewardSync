@@ -1,6 +1,6 @@
 import { expect, it, mock } from "bun:test";
 import { asActor } from "../tests/session";
-import { list, reportFilterOptions } from "./races";
+import { reportFilterOptions } from "./races";
 
 it("reads only the selected event's races and keeps creation order for ties", async () => {
   const events = Array.from({ length: 100 }, (_, i) => ({
@@ -25,11 +25,6 @@ it("reads only the selected event's races and keeps creation order for ties", as
     get: (id: string) => id === "actor" ? { _id: id } : getEvent(id),
     normalizeId: (table: string, id: string) => table === "events" ? id : null,
   };
-  const before = await asActor(list)._handler({ db }, {});
-  expect(before).toHaveLength(300);
-  expect(getEvent).toHaveBeenCalledTimes(300);
-  getEvent.mockClear();
-  collect.mockClear();
 
   const after = await asActor(reportFilterOptions)._handler({ db }, { eventId: "event-5" });
   expect(withIndex.mock.calls[0][0]).toBe("by_event");
@@ -41,8 +36,6 @@ it("reads only the selected event's races and keeps creation order for ties", as
     { value: "event-5-race-0", label: "Zulu" },
     { value: "event-5-race-2", label: "Alpha" },
   ]);
-  const bytes = (rows: unknown[]) => new TextEncoder().encode(JSON.stringify(rows)).length;
-  expect(bytes(after)).toBeLessThan(bytes(before));
 });
 
 it("rejects malformed event links before querying races", async () => {

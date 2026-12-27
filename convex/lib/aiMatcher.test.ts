@@ -8,7 +8,7 @@ const INCIDENT = {
   reportingDriverName: null, reportingDriverNumber: null, reportedDriverName: null, reportedDriverNumber: null,
 };
 const SELF_REPORT: AISelfReportInput = {
-  ...INCIDENT, candidateId: "candidate", messageId: "message", messageUrl: "",
+  ...INCIDENT, candidateId: "candidate", messageId: "message",
   reportingDriverId: "at-fault", reportedDriverId: "affected",
 };
 const TICKET: AIReportInput = {

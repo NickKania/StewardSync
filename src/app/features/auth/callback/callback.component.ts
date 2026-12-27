@@ -1,5 +1,4 @@
 import { Component, OnInit } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { ActivatedRoute } from '@angular/router';
 import { take } from 'rxjs';
 
@@ -9,7 +8,6 @@ const DISCORD_AUTH_ERROR = 'discord-auth-error';
 @Component({
   selector: 'app-callback',
   standalone: true,
-  imports: [CommonModule],
   template: `
     <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-900 via-primary-800 to-gray-900">
       <div class="bg-white rounded-2xl shadow-2xl p-8 text-center dark:bg-gray-900">
@@ -54,7 +52,6 @@ export class CallbackComponent implements OnInit {
           window.close();
         } else {
           this.handleAuthError('Authentication window was opened without a login page');
-          window.close();
         }
       } catch {
         this.handleAuthError('Failed to complete authentication');
@@ -72,9 +69,7 @@ export class CallbackComponent implements OnInit {
         },
         window.location.origin
       );
-      window.close();
-    } else {
-      window.close();
     }
+    window.close();
   }
 }

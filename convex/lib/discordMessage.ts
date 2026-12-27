@@ -3,8 +3,7 @@ const DISCORD_EPOCH = 1420070400000n;
 const TEST_MODE_DISCORD_ID = /^test-mode-[\w-]+$/;
 
 export function getDiscordMessageId(url: string): string | undefined {
-  const match = url.match(DISCORD_MESSAGE_URL);
-  return match?.[0] === url ? match[2] : undefined;
+  return url.match(DISCORD_MESSAGE_URL)?.[2];
 }
 
 export function isDiscordAuthorId(id: string, allowTestMode: boolean): boolean {

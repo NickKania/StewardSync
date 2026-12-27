@@ -28,29 +28,6 @@ export const list = protectedQuery({
   },
 });
 
-export const getById = protectedQuery({
-  args: { userId: v.id("users") },
-  handler: async (ctx, args) => {
-    if (ctx.actor.userId !== args.userId && ctx.actor.role !== "league_manager" &&
-        !["event_manager", "head_steward", "steward"].includes(ctx.actor.role)) {
-      throw new UserFacingError("Unauthorized");
-    }
-    const user = await ctx.db.get(args.userId);
-    if (!user) return null;
-
-    const role = await ctx.db.get(user.roleId);
-    return {
-      _id: user._id,
-      name: user.name,
-      avatarUrl: user.avatarUrl,
-      roleId: user.roleId,
-      officialName: user.officialName,
-      createdAt: user.createdAt,
-      role,
-    };
-  },
-});
-
 export const updateRole = protectedMutation("currentUserId")({
   args: {
     userId: v.id("users"),
@@ -60,15 +37,12 @@ export const updateRole = protectedMutation("currentUserId")({
   handler: async (ctx, args) => {
     const { userId, roleId, currentUserId } = args;
 
-    // Verify current user is league_manager
     await requireRole(ctx, currentUserId, ["league_manager"]);
 
-    // Prevent self-role changes
     if (userId === currentUserId) {
       throw new UserFacingError("Cannot change your own role");
     }
 
-    // Verify role exists
     const role = await ctx.db.get(roleId);
     if (!role) {
       throw new Error("Role not found");
@@ -128,10 +102,8 @@ export const updateOfficialName = protectedMutation("currentUserId")({
   handler: async (ctx, args) => {
     const { userId, officialName, currentUserId } = args;
 
-    // Verify current user is event_manager or higher
     await requireRole(ctx, currentUserId, ["event_manager", "league_manager"]);
 
-    // Trim whitespace, store undefined for empty string
     const trimmed = officialName.trim();
     await ctx.db.patch(userId, {
       officialName: trimmed || undefined,
@@ -150,7 +122,6 @@ export const updateNote = protectedMutation("currentUserId")({
   handler: async (ctx, args) => {
     const { userId, note, currentUserId } = args;
 
-    // Verify current user is steward or higher
     await requireRole(ctx, currentUserId, ["steward"]);
 
     const trimmed = note.trim();

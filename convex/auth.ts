@@ -18,7 +18,6 @@ const profileArgs = {
 };
 
 async function upsertUser(ctx: MutationCtx, args: ObjectType<typeof profileArgs>) {
-  // Check if user exists by Discord ID
   const existingUser = await ctx.db
     .query("users")
     .withIndex("by_discord_id", (q) => q.eq("discordId", args.discordId))
@@ -33,20 +32,16 @@ async function upsertUser(ctx: MutationCtx, args: ObjectType<typeof profileArgs>
       }).filter(([_, value]) => value !== undefined),
     );
 
-    if (Object.keys(updates).length > 0) {
-      await ctx.db.patch(existingUser._id, updates);
-    }
+    await ctx.db.patch(existingUser._id, updates);
 
     return existingUser._id;
   }
 
-  // Get default role (driver)
   let defaultRole = await ctx.db
     .query("roles")
     .withIndex("by_name", (q) => q.eq("name", "driver"))
     .first();
 
-  // Create default role if it doesn't exist
   if (!defaultRole) {
     const roleId = await ctx.db.insert("roles", {
       name: "driver",
@@ -55,7 +50,6 @@ async function upsertUser(ctx: MutationCtx, args: ObjectType<typeof profileArgs>
     defaultRole = await ctx.db.get(roleId);
   }
 
-  // Create new user
   const userId = await ctx.db.insert("users", {
     name: args.name,
     avatarUrl: args.avatarUrl,

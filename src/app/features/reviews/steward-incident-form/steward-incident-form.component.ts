@@ -37,7 +37,6 @@ import { BadgeComponent } from "@shared/components/badge/badge.component";
 import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { SearchSelectComponent } from "@shared/components/search-select/search-select.component";
 import { ToggleComponent } from "@shared/components/toggle/toggle.component";
-import { SelectOption } from "@shared/components/select/select.component";
 
 @Component({
   selector: "app-steward-incident-form",
@@ -54,9 +53,7 @@ import { SelectOption } from "@shared/components/select/select.component";
   ],
   template: `
     <div class="space-y-6">
-      @if (loading()) {
-        <app-loading text="Loading..." />
-      } @else if (!isReportingOpen() && reportingStatusMessage()) {
+      @if (!loading()) {
         <div>
           <h1 class="text-2xl font-bold text-gray-900 dark:text-gray-100">
             Create Steward Incident
@@ -66,6 +63,11 @@ import { SelectOption } from "@shared/components/select/select.component";
             recommendation
           </p>
         </div>
+      }
+
+      @if (loading()) {
+        <app-loading text="Loading..." />
+      } @else if (reportingStatusMessage()) {
         <app-card title="Reporting Unavailable">
           <div class="text-center py-8">
             <svg
@@ -87,37 +89,6 @@ import { SelectOption } from "@shared/components/select/select.component";
           </div>
         </app-card>
       } @else {
-        <div>
-          <h1 class="text-2xl font-bold text-gray-900 dark:text-gray-100">
-            Create Steward Incident
-          </h1>
-          <p class="text-gray-500 mt-1 dark:text-gray-400">
-            File an incident report and submit review with penalty
-            recommendation
-          </p>
-        </div>
-
-        @if (reportingStatusMessage()) {
-          <div class="mb-4 p-3 rounded-lg bg-info-bg border border-info-border">
-            <p class="text-sm text-info-text flex items-center gap-2">
-              <svg
-                class="w-4 h-4"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                ></path>
-              </svg>
-              {{ reportingStatusMessage() }}
-            </p>
-          </div>
-        }
-
         <div class="grid lg:grid-cols-3 gap-6">
           <div class="lg:col-span-2">
             <form [formGroup]="form" (ngSubmit)="onSubmit()">
@@ -712,7 +683,6 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
   selectedRecommendedPenaltyId = signal<string>("");
   loading = signal(true);
   submitting = signal(false);
-  secondStewardId = signal<string>("");
   eventId = signal<string>("");
   raceId = signal<string>("");
   reportedDriverId = signal<string>("");
@@ -824,15 +794,6 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
     );
   });
 
-  availableStewards = computed(() => {
-    const currentUserId = this.authService.getUserId();
-    if (!currentUserId) return this.stewards();
-
-    return this.stewards().filter(
-      (s) => String(s._id) !== String(currentUserId),
-    );
-  });
-
   stewardOptions = computed(() => {
     const currentUserId = this.authService.getUserId();
     const reportedDriverId = this.form.get("reportedDriverId")?.value;
@@ -864,32 +825,6 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
           label: `${steward.officialName || steward.name} (${steward.role?.name || "Unknown"})`,
         })),
     ];
-  });
-
-  isReportingOpen = computed(() => {
-    const event = this.eventWithSeries();
-    if (!event || !event.series) {
-      return true;
-    }
-
-    const series = event.series;
-
-    if (series.isReportingLocked === true) {
-      return false;
-    }
-
-    if (!series.reportingOpenTime || !series.reportingCloseDuration) {
-      return true;
-    }
-
-    const { openTime } = getReportingWindow(
-      event.eventDate,
-      series.reportingOpenTime,
-      series.reportingCloseDuration,
-    );
-    const now = new Date();
-
-    return now >= openTime;
   });
 
   reportingStatusMessage = computed(() => {
@@ -1022,11 +957,10 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
 
     this.form.get("seriesId")?.valueChanges.subscribe((value) => {
       this.onSeriesChange();
-      this.saveSeriesSelection(value);
+      this.saveSelection("stewardFormSeriesId", value);
     });
 
     this.form.get("secondStewardId")?.valueChanges.subscribe((value) => {
-      this.secondStewardId.set(value);
       this.saveStewardSelection(value);
     });
 
@@ -1038,12 +972,12 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
 
     this.form.get("eventId")?.valueChanges.subscribe((value) => {
       this.eventId.set(value);
-      this.saveEventSelection(value);
+      this.saveSelection("selectedEventId", value);
     });
 
     this.form.get("raceId")?.valueChanges.subscribe((value) => {
       this.raceId.set(value);
-      this.saveRaceSelection(value);
+      this.saveSelection("selectedRaceId", value);
     });
 
     this.form.get("createAnother")?.valueChanges.subscribe((value) => {
@@ -1398,11 +1332,9 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
     const savedStewardId = localStorage.getItem("selectedSecondSteward");
     if (savedStewardId) {
       this.form.patchValue({ secondStewardId: savedStewardId });
-      this.secondStewardId.set(savedStewardId);
     } else {
       // Default to "Reviewing alone" (empty string)
       this.form.patchValue({ secondStewardId: "" });
-      this.secondStewardId.set("");
     }
   }
 
@@ -1438,19 +1370,11 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
     }
   }
 
-  private saveEventSelection(eventId: string): void {
-    if (eventId && this.form.get("createAnother")?.value) {
-      localStorage.setItem("selectedEventId", eventId);
-    } else if (!this.form.get("createAnother")?.value) {
-      localStorage.removeItem("selectedEventId");
-    }
-  }
-
-  private saveRaceSelection(raceId: string): void {
-    if (raceId && this.form.get("createAnother")?.value) {
-      localStorage.setItem("selectedRaceId", raceId);
-    } else if (!this.form.get("createAnother")?.value) {
-      localStorage.removeItem("selectedRaceId");
+  private saveSelection(key: string, value: string): void {
+    if (!this.form.get("createAnother")?.value) {
+      localStorage.removeItem(key);
+    } else if (value) {
+      localStorage.setItem(key, value);
     }
   }
 
@@ -1542,14 +1466,6 @@ export class StewardIncidentFormComponent implements OnInit, OnDestroy {
     } catch (error) {
       console.error("Failed to load drivers by series:", error);
       this.drivers.set([]);
-    }
-  }
-
-  private saveSeriesSelection(seriesId: string): void {
-    if (seriesId && this.form.get("createAnother")?.value) {
-      localStorage.setItem("stewardFormSeriesId", seriesId);
-    } else if (!this.form.get("createAnother")?.value) {
-      localStorage.removeItem("stewardFormSeriesId");
     }
   }
 

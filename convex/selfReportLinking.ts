@@ -10,7 +10,7 @@ import { requireCorrectionActor } from "./lib/discordAuth";
 import { UserFacingError } from "./lib/errors";
 import { matchTrack, type EventWithRaces } from "./lib/raceMatcher";
 import { checkUserDriverConflict } from "./lib/reports";
-import { analyzeMessages, type EventMatchContext, type EventReport, type FetchedChannelBatch, type LinkingResult, type SelfReportLinkCandidate } from "./lib/selfReportAnalysis";
+import { analyzeMessages, type EventMatchContext, type EventReport, type FetchedChannelBatch, type LinkingResult } from "./lib/selfReportAnalysis";
 import { clearSelfReportEvidence, hasLinkedSelfReport, selfReportLinkChanges } from "./lib/selfReportEvidence";
 import { getSelfReportDateRange } from "./lib/selfReportWindow";
 import { assertCorrectionActorAndTarget, findTestModeOwnership } from "./lib/testMode";
@@ -356,12 +356,4 @@ export const analyzeSelfReportMessages = action({
   args: { ...analysisArgs, messages: v.array(discordMessageValidator), truncated: v.optional(v.boolean()) },
   handler: async (ctx, { messages, truncated = false, ...args }): Promise<LinkingResult> =>
     processMessages(ctx, args, { messages, truncated }),
-});
-
-export const analyzeManualSelfReports = analyzeSelfReportMessages;
-
-export const getLinkableCandidatesForEvent = action({
-  args: analysisArgs,
-  handler: async (ctx, args): Promise<SelfReportLinkCandidate[]> =>
-    (await processMessages(ctx, { ...args, autoLink: false })).candidates,
 });

@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, ElementRef, input, output, ViewChild } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { RouterModule } from "@angular/router";
 import { CardComponent } from "@shared/components/card/card.component";
@@ -11,7 +10,7 @@ import { getSortIcon, getStripedRowClasses } from "./statistics-table.utils";
 @Component({
   selector: "app-time-penalty-summary",
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, CardComponent, BadgeComponent, SelectComponent],
+  imports: [FormsModule, RouterModule, CardComponent, BadgeComponent, SelectComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./time-penalty-summary.component.html",
   styles: `

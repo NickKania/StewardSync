@@ -5,8 +5,8 @@ import {
   OnDestroy,
   signal,
   computed,
+  type WritableSignal,
 } from "@angular/core";
-import { CommonModule } from "@angular/common";
 import { RouterLink } from "@angular/router";
 import { ConvexService } from "@core/services/convex.service";
 import { AuthService } from "@core/services/auth.service";
@@ -15,20 +15,18 @@ import { ButtonComponent } from "@shared/components/button/button.component";
 import { BadgeComponent } from "@shared/components/badge/badge.component";
 import { LoadingComponent } from "@shared/components/loading/loading.component";
 import { TruncateTextComponent } from "@shared/components/truncate-text/truncate-text.component";
-import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
+import { TimeAgoPipe } from "@shared/pipes/date-format.pipe";
 
 @Component({
   selector: "app-review-dashboard",
   standalone: true,
   imports: [
-    CommonModule,
     RouterLink,
     CardComponent,
     ButtonComponent,
     BadgeComponent,
     LoadingComponent,
     TruncateTextComponent,
-    DateFormatPipe,
     TimeAgoPipe,
   ],
   template: `
@@ -456,18 +454,7 @@ import { DateFormatPipe, TimeAgoPipe } from "@shared/pipes/date-format.pipe";
                       )
                     }}
                   </th>
-                  <th
-                    class="px-6 py-3 font-medium cursor-pointer hover:text-gray-700 dark:hover:text-gray-300"
-                    (click)="sortReviewed('status')"
-                  >
-                    Status{{
-                      getSortArrow(
-                        "status",
-                        reviewedSortColumn(),
-                        reviewedSortDirection()
-                      )
-                    }}
-                  </th>
+                  <th class="px-6 py-3 font-medium">Status</th>
                   <th class="px-6 py-3 font-medium"></th>
                 </tr>
               </thead>
@@ -623,21 +610,13 @@ export class ReviewDashboardComponent implements OnInit, OnDestroy {
   reviewedSortColumn = signal<string | null>(null);
   reviewedSortDirection = signal<"asc" | "desc">("asc");
 
-  sortedPendingReports = computed(() => {
-    const reports = this.pendingReports();
-    const column = this.pendingSortColumn();
-    const direction = this.pendingSortDirection();
-    if (!column) return reports;
-    return this.sortReports([...reports], column, direction);
-  });
+  sortedPendingReports = computed(() =>
+    this.sortReports(this.pendingReports(), this.pendingSortColumn(), this.pendingSortDirection()),
+  );
 
-  sortedReviewedReports = computed(() => {
-    const reports = this.reviewedReports();
-    const column = this.reviewedSortColumn();
-    const direction = this.reviewedSortDirection();
-    if (!column) return reports;
-    return this.sortReports([...reports], column, direction);
-  });
+  sortedReviewedReports = computed(() =>
+    this.sortReports(this.reviewedReports(), this.reviewedSortColumn(), this.reviewedSortDirection()),
+  );
 
   private unsubscribes: (() => void)[] = [];
 
@@ -702,33 +681,33 @@ export class ReviewDashboardComponent implements OnInit, OnDestroy {
   }
 
   sortPending(column: string): void {
-    if (this.pendingSortColumn() === column) {
-      this.pendingSortDirection.set(
-        this.pendingSortDirection() === "asc" ? "desc" : "asc",
-      );
-    } else {
-      this.pendingSortColumn.set(column);
-      this.pendingSortDirection.set("asc");
-    }
+    this.toggleSort(column, this.pendingSortColumn, this.pendingSortDirection);
   }
 
   sortReviewed(column: string): void {
-    if (this.reviewedSortColumn() === column) {
-      this.reviewedSortDirection.set(
-        this.reviewedSortDirection() === "asc" ? "desc" : "asc",
-      );
+    this.toggleSort(column, this.reviewedSortColumn, this.reviewedSortDirection);
+  }
+
+  private toggleSort(
+    column: string,
+    current: WritableSignal<string | null>,
+    direction: WritableSignal<"asc" | "desc">,
+  ): void {
+    if (current() === column) {
+      direction.update((value) => value === "asc" ? "desc" : "asc");
     } else {
-      this.reviewedSortColumn.set(column);
-      this.reviewedSortDirection.set("asc");
+      current.set(column);
+      direction.set("asc");
     }
   }
 
   private sortReports(
     reports: any[],
-    column: string,
+    column: string | null,
     direction: "asc" | "desc",
   ): any[] {
-    return reports.sort((a, b) => {
+    if (!column) return reports;
+    return [...reports].sort((a, b) => {
       let comparison = 0;
       const aVal = this.getSortValue(a, column);
       const bVal = this.getSortValue(b, column);
@@ -756,8 +735,6 @@ export class ReviewDashboardComponent implements OnInit, OnDestroy {
         return new Date(report.reportDate || 0);
       case "reviews":
         return report.reviewCount || 0;
-      case "status":
-        return "Reviewed";
       default:
         return "";
     }

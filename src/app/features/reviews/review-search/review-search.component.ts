@@ -4,7 +4,6 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Params, Router, RouterLink } from '@angular/router';
 import { ConvexService } from '@core/services/convex.service';
-import { AuthService } from '@core/services/auth.service';
 import { getStringParam, getBooleanParam, syncQueryParams } from '@core/utils/query-params.utils';
 import { CardComponent } from '@shared/components/card/card.component';
 import { LoadingComponent } from '@shared/components/loading/loading.component';
@@ -292,7 +291,6 @@ const FILTER_QUERY_PARAM_KEYS = new Set([
 })
 export class ReviewSearchComponent {
   private convex = inject(ConvexService);
-  private authService = inject(AuthService);
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private destroyRef = inject(DestroyRef);

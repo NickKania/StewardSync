@@ -488,7 +488,7 @@ import { LinkedSelfReportBannerComponent } from "../../reports/linked-self-repor
             <app-button
               class="mt-4 inline-flex"
               variant="primary"
-              (onClick)="goBackToReviews()"
+              (onClick)="cancel()"
             >
               Back to Reviews
             </app-button>
@@ -549,7 +549,6 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
   form: FormGroup;
   report = signal<any>(null);
   currentUserReview = signal<any>(null);
-  isReportingUser = signal(false);
   availablePenalties = signal<Penalty[]>([]);
   selectedRecommendedPenaltyId = signal<string>("");
   existingReviews = signal<any[]>([]);
@@ -559,7 +558,6 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
   submitting = signal(false);
   showRejectModal = false;
   rejectionReason = "";
-  secondStewardUnsubscribe: (() => void) | null = null;
   primaryActionLabel = computed(() =>
     this.currentUserReview() ? "Save Changes" : "Submit Review",
   );
@@ -573,15 +571,6 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
       (penalty) => String(penalty._id) === String(selectedPenaltyId),
     );
     return Boolean(selectedPenalty?.allowNoDriverAtFault);
-  });
-
-  availableStewards = computed(() => {
-    const currentUserId = this.authService.getUserId();
-    if (!currentUserId) return this.stewards();
-
-    return this.stewards().filter(
-      (s) => String(s._id) !== String(currentUserId),
-    );
   });
 
   canRejectReport(): boolean {
@@ -648,7 +637,7 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
     });
 
     this.form.get("isAdjusted")?.valueChanges.subscribe((isAdjusted) => {
-      this.updateAdjustedReasonValidation(isAdjusted);
+      this.setControlRequired("adjustedReason", isAdjusted);
     });
     this.form
       .get("recommendedPenalty")
@@ -658,7 +647,7 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
     this.form
       .get("candidateForStandardization")
       ?.valueChanges.subscribe((candidate: boolean) => {
-        this.updateReviewNotesValidation(candidate);
+        this.setControlRequired("reviewNotes", candidate);
       });
   }
 
@@ -668,28 +657,14 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
     this.loadSavedSteward();
   }
 
-  private updateReviewNotesValidation(candidate: boolean): void {
-    const reviewNotesControl = this.form.get("reviewNotes");
-    if (!reviewNotesControl) return;
-
-    if (candidate) {
-      reviewNotesControl.setValidators([Validators.required]);
-    } else {
-      reviewNotesControl.clearValidators();
-    }
-    reviewNotesControl.updateValueAndValidity();
-  }
-
-  private updateAdjustedReasonValidation(isAdjusted: boolean): void {
-    const adjustedReasonControl = this.form.get("adjustedReason");
-    if (!adjustedReasonControl) return;
-
-    if (isAdjusted) {
-      adjustedReasonControl.setValidators([Validators.required]);
-    } else {
-      adjustedReasonControl.clearValidators();
-    }
-    adjustedReasonControl.updateValueAndValidity();
+  private setControlRequired(
+    name: "reviewNotes" | "adjustedReason",
+    required: boolean,
+  ): void {
+    const control = this.form.get(name);
+    if (!control) return;
+    control.setValidators(required ? [Validators.required] : null);
+    control.updateValueAndValidity();
   }
 
   private loadDrivers(seriesId?: Id<"series">): void {
@@ -760,11 +735,6 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
         // Pre-fill incident description (only if control is pristine and value has changed)
         if (data) {
           const currentUserId = this.authService.getUserId();
-          const isReportingUser =
-            currentUserId &&
-            String(currentUserId) === String(data.reportingUserId);
-          this.isReportingUser.set(Boolean(isReportingUser));
-
           const currentUserReview = currentUserId
             ? (data.reviews || []).find(
                 (review: any) =>
@@ -830,7 +800,8 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
               currentUserReview.isAdjusted !== undefined &&
               this.form.get("isAdjusted")?.pristine
             ) {
-              this.updateAdjustedReasonValidation(
+              this.setControlRequired(
+                "adjustedReason",
                 Boolean(currentUserReview.isAdjusted),
               );
             }
@@ -942,10 +913,6 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
     const currentUserId = this.authService.getUserId();
     const report = this.report();
 
-    // Don't load saved steward if:
-    // 1. No saved steward exists
-    // 2. Current user is not authenticated
-    // 3. No report data available yet
     if (!savedStewardId || !currentUserId || !report) {
       localStorage.removeItem("selectedSecondSteward");
       return;
@@ -990,7 +957,6 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
       return;
     }
 
-    // Disconnects valueChanges subscription before patching to prevent re-saving
     const secondStewardControl = this.form.get("secondStewardId");
     if (secondStewardControl) {
       const subscription = secondStewardControl.valueChanges.subscribe(
@@ -1005,26 +971,8 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
   }
 
   private saveStewardSelection(stewardId: string): void {
-    const report = this.report();
-    const currentUserId = this.authService.getUserId();
-
     if (!stewardId) {
       localStorage.removeItem("selectedSecondSteward");
-      return;
-    }
-
-    if (!currentUserId) {
-      localStorage.setItem("selectedSecondSteward", stewardId);
-      return;
-    }
-
-    const reportedDriver = report.reportedDriver
-      ? this.drivers().find((d) => d._id === report.reportedDriver)
-      : null;
-    const reportedDriverUserId = reportedDriver?.userId;
-
-    if (String(stewardId) === String(reportedDriverUserId)) {
-      localStorage.setItem("selectedSecondSteward", stewardId);
       return;
     }
 
@@ -1032,13 +980,6 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
   }
 
   async onSubmit(): Promise<void> {
-    await this.submitReview({ redirectTo: ["/reviews", "queue"] });
-  }
-
-  private async submitReview(options: {
-    redirectTo: readonly string[];
-    queryParams?: Record<string, string>;
-  }): Promise<void> {
     if (this.form.invalid) {
       this.form.markAllAsTouched();
       return;
@@ -1128,9 +1069,7 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
           : "Review submitted successfully",
       );
 
-      await this.router.navigate([...options.redirectTo], {
-        queryParams: options.queryParams,
-      });
+      await this.router.navigate(["/reviews", "queue"]);
     } catch (error: any) {
       this.toast.error(error.message || "Failed to submit review");
     } finally {
@@ -1221,9 +1160,5 @@ export class ReviewFormComponent implements OnInit, OnDestroy {
     if (race?.sessionName?.trim()) return race.sessionName.trim();
     if (typeof race?.raceNumber === "number") return `Race ${race.raceNumber}`;
     return "Session";
-  }
-
-  goBackToReviews(): void {
-    this.navigationService.goBack(["/reviews", "queue"]);
   }
 }

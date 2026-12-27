@@ -191,7 +191,6 @@ export class HeaderComponent {
   }
 
   toggleMenu(): void {
-    // Check screen size
     const isMobile = window.innerWidth < 1024; // lg breakpoint
 
     if (isMobile) {

@@ -9,11 +9,6 @@ const EXCLUDED_TABLES = new Set([
   "testModeSessions",
   "testModeOwnership",
 ]);
-const ROOT_TABLES = new Set([
-  "roles", "users", "steamUserMappings", "driverClasses", "drivers", "series",
-  "penalties", "events", "races", "changeHistory", "seriesPenalties",
-  "seriesPenaltyThresholds", "driverSeriesPenalties", "raceBanReviews", "reports", "reviews",
-]);
 
 // Keep this list explicit. A schema change must update this sanitizer before a
 // production snapshot can be copied to a development deployment.
@@ -35,6 +30,7 @@ const TABLE_FIELDS: Record<string, Set<string>> = {
   reports: new Set(["reportDate", "reportingDriverId", "reportingUserId", "reportedDriverId", "eventId", "raceId", "lap", "turn", "description", "status", "isFinalized", "finalDecision", "appliedPenalty", "atFaultDriverId", "isNoDriverAtFault", "officialNotes", "finalizedBy", "finalizedAt", "editedBy", "editedAt", "isSelfReport", "isStewardReported", "isEdited", "videoLink", "videoTimestamp", "reportId", "selfReportMessageId", "selfReportMessageUrl", "selfReportParsedAt", "selfReportMatchConfidence", "selfReportMatchReason", "selfReportSnippet", "selfReportCandidateId", "selfReportPriorIsSelfReport", "incidentChangedAt", "createdAt", "updatedAt"]),
   reviews: new Set(["reviewDate", "userId", "reportId", "incidentDescription", "reviewNotes", "candidateForStandardization", "recommendedPenalty", "atFaultDriverId", "assessedReportedDriverId", "isNoDriverAtFault", "videoTimestamp", "linkedReviewId", "isSelfReport", "selfReportAssessedAt", "isAdjusted", "adjustedReason", "createdAt", "updatedAt"]),
 };
+const ROOT_TABLES = new Set(Object.keys(TABLE_FIELDS));
 
 const COMPONENT_TABLE_FIELDS: Record<string, Set<string>> = {
   "_components/shardedCounter/counters": new Set(["name", "value", "shard"]),
@@ -154,8 +150,9 @@ async function collectEntries(sourceDir: string, destinationDir: string): Promis
       if (entry.isSymbolicLink()) fail("unexpected symbolic link");
       if (entry.isDirectory()) {
         if (rel === "_storage" || rel.startsWith("_storage/")) continue;
-        const topLevel = rel.split("/")[0];
-        if (partsForPath(rel).length === 1 && topLevel !== "_tables" && topLevel !== "_components" && !ROOT_TABLES.has(topLevel) && !EXCLUDED_TABLES.has(topLevel)) {
+        const parts = rel.split("/");
+        const topLevel = parts[0];
+        if (parts.length === 1 && topLevel !== "_tables" && topLevel !== "_components" && !ROOT_TABLES.has(topLevel) && !EXCLUDED_TABLES.has(topLevel)) {
           fail(`unknown export directory ${rel}`);
         }
         if (topLevel === "_components" && rel !== "_components" && !rel.startsWith("_components/shardedCounter")) {
@@ -164,18 +161,15 @@ async function collectEntries(sourceDir: string, destinationDir: string): Promis
         await walk(absolute);
         continue;
       }
-      if (rel === "README.md" || rel === "generated_schema.jsonl") continue;
-      if (rel.startsWith("_storage/")) continue;
-      if (entry.name === "generated_schema.jsonl") continue;
+      if (rel === "README.md" || entry.name === "generated_schema.jsonl") continue;
       if (entry.name !== "documents.jsonl") fail(`unknown export file ${rel}`);
       const parts = rel.split("/");
       if (parts.length === 2 && ROOT_TABLES.has(parts[0])) {
-        if (EXCLUDED_TABLES.has(parts[0])) continue;
         entries.push({ key: parts[0], source: absolute, destination: join(destinationDir, parts[0]) });
         continue;
       }
       if (parts.length === 2 && EXCLUDED_TABLES.has(parts[0])) continue;
-      if (rel === "_tables/documents.jsonl" || (parts[0] === "_components" && parts.at(-2) === "_tables" && entry.name === "documents.jsonl")) continue;
+      if (rel === "_tables/documents.jsonl" || (parts[0] === "_components" && parts.at(-2) === "_tables")) continue;
       if (rel === "_components/shardedCounter/counters/documents.jsonl") {
         entries.push({ key: "_components/shardedCounter/counters", source: absolute, destination: join(destinationDir, ...parts.slice(0, -1)) });
         continue;
@@ -185,10 +179,6 @@ async function collectEntries(sourceDir: string, destinationDir: string): Promis
   }
   await walk(sourceDir);
   return entries;
-}
-
-function partsForPath(path: string): string[] {
-  return path.split("/").filter(Boolean);
 }
 
 async function sanitizeTableMetadata(sourceDir: string, destinationDir: string, included: Set<string>): Promise<void> {

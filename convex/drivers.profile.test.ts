@@ -1,140 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import type { Doc, Id, TableNames } from "./_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import type { Doc } from "./_generated/dataModel";
+import { createInMemoryDb, useTestMode } from "./testUtils/inMemoryDb";
 import { getDriverStats, getUserProfile, getById } from "./drivers";
-import { reportCounter } from "./reportCounter";
 import { stageScenario } from "./testMode";
 import { asActor } from "../tests/session";
 
-type Row = { _id: string; _creationTime: number } & Record<string, unknown>;
-type Predicate = (row: Row) => boolean;
-
-function createInMemoryDb() {
-  let nextId = 0;
-  let reportNumber = 0;
-  const rows = new Map<string, Row>();
-  const tableOf = (id: string) => id.split(":")[0];
-
-  const get = async (id: string) => rows.get(id) ?? null;
-  const insert = async (table: string, data: Record<string, unknown>) => {
-    const _creationTime = ++nextId;
-    const _id = `${table}:${nextId}`;
-    rows.set(_id, { ...data, _id, _creationTime });
-    return _id;
-  };
-  const patch = async (id: string, changes: Record<string, unknown>) => {
-    Object.assign(rows.get(id)!, changes);
-  };
-  const remove = async (id: string) => {
-    rows.delete(id);
-  };
-
-  const query = (table: string) => {
-    const predicates: Predicate[] = [];
-    let direction = "asc";
-    const current = () => {
-      const matching = Array.from(rows.values()).filter(
-        (row) =>
-          tableOf(row._id) === table &&
-          predicates.every((predicate) => predicate(row)),
-      );
-      return direction === "desc" ? matching.reverse() : matching;
-    };
-    const selection = {
-      withIndex(_index: string, configure: (index: unknown) => void) {
-        const index = {
-          eq(field: string, value: unknown) {
-            predicates.push((row) => row[field] === value);
-            return index;
-          },
-        };
-        configure(index);
-        return selection;
-      },
-      filter(configure: (filter: unknown) => Predicate) {
-        predicates.push(
-          configure({
-            field: (key: string) => (row: Row) => row[key],
-            eq:
-              (field: (row: Row) => unknown, value: unknown) => (row: Row) =>
-                field(row) === value,
-            lte:
-              (field: (row: Row) => number, value: number) => (row: Row) =>
-                field(row) <= value,
-            or:
-              (...options: Predicate[]) =>
-              (row: Row) =>
-                options.some((predicate) => predicate(row)),
-          }),
-        );
-        return selection;
-      },
-      order(sort: string) {
-        direction = sort;
-        return selection;
-      },
-      collect: async () => current(),
-      first: async () => current()[0] ?? null,
-      unique: async () => {
-        const matches = current();
-        if (matches.length > 1) throw new Error("Expected unique index");
-        return matches[0] ?? null;
-      },
-    };
-    return selection;
-  };
-
-  const ctx = {
-    db: {
-      get,
-      insert,
-      patch,
-      delete: remove,
-      query,
-      normalizeId: (table: string, id: string) =>
-        tableOf(id) === table ? id : null,
-      system: { get: (_table: string, id: string) => get(id) },
-    },
-    scheduler: { cancel: async () => {} },
-  } as unknown as MutationCtx & QueryCtx;
-
-  spyOn(reportCounter, "inc").mockImplementation(async () => {
-    reportNumber++;
-  });
-  spyOn(reportCounter, "count").mockImplementation(async () => reportNumber);
-
-  return {
-    ctx,
-    insert: insert as <Table extends TableNames>(
-      table: Table,
-      data: Omit<Doc<Table>, "_id" | "_creationTime">,
-    ) => Promise<Id<Table>>,
-  };
-}
-
-const originalTestMode = process.env["STEWARDSYNC_TEST_MODE"];
-const originalCloudUrl = process.env["CONVEX_CLOUD_URL"];
-
 describe("grouped driver profile report counts", () => {
-  beforeEach(() => {
-    process.env["STEWARDSYNC_TEST_MODE"] = "true";
-    process.env["CONVEX_CLOUD_URL"] = "http://127.0.0.1:3210";
-  });
-
-  afterEach(() => {
-    if (originalTestMode === undefined) {
-      delete process.env["STEWARDSYNC_TEST_MODE"];
-    } else {
-      process.env["STEWARDSYNC_TEST_MODE"] = originalTestMode;
-    }
-    if (originalCloudUrl === undefined) {
-      delete process.env["CONVEX_CLOUD_URL"];
-    } else {
-      process.env["CONVEX_CLOUD_URL"] = originalCloudUrl;
-    }
-    spyOn(reportCounter, "inc").mockRestore();
-    spyOn(reportCounter, "count").mockRestore();
-  });
+  useTestMode(beforeEach, afterEach);
 
   it("aggregates multi-series report counts once per user without double-counting", async () => {
     const state = createInMemoryDb();
@@ -247,152 +119,64 @@ describe("grouped driver profile report counts", () => {
       createdAt: now,
     });
 
-    // 3 reports filed by multiSeriesUserId across both series:
-    // 1) Filed against rivalA (pending)
-    await state.insert("reports", {
-      reportDate: now,
-      reportingUserId: multiSeriesUserId,
-      reportingDriverId: driverA,
-      reportedDriverId: rivalA,
-      eventId: eventA,
-      raceId: raceA,
-      lap: "1",
-      turn: "1",
-      description: "Filed in Series A against rival.",
-      status: "pending",
-      isFinalized: false,
-      createdAt: now,
-      updatedAt: now,
-    });
-    // 2) Filed against rivalB (finalized)
-    await state.insert("reports", {
-      reportDate: now,
-      reportingUserId: multiSeriesUserId,
-      reportingDriverId: driverB,
-      reportedDriverId: rivalB,
-      atFaultDriverId: rivalB,
-      appliedPenalty: penaltyB,
-      eventId: eventB,
-      raceId: raceB,
-      lap: "2",
-      turn: "4",
-      description: "Filed in Series B against rival.",
-      status: "finalized",
-      isFinalized: true,
-      finalizedAt: now,
-      createdAt: now,
-      updatedAt: now,
-    });
-    // 3) Self-report in Series A (counts once in filed AND once in against/finalized)
-    await state.insert("reports", {
-      reportDate: now,
-      reportingUserId: multiSeriesUserId,
-      reportingDriverId: driverA,
-      reportedDriverId: driverA,
-      atFaultDriverId: driverA,
-      appliedPenalty: penaltyA,
-      isSelfReport: true,
-      eventId: eventA,
-      raceId: raceA,
-      lap: "3",
-      turn: "2",
-      description: "Self-report in Series A.",
-      status: "finalized",
-      isFinalized: true,
-      finalizedAt: now,
-      createdAt: now,
-      updatedAt: now,
-    });
+    type ReportFixture = Pick<Doc<"reports">,
+      | "reportingUserId" | "reportingDriverId" | "reportedDriverId"
+      | "eventId" | "raceId" | "status" | "atFaultDriverId"
+      | "appliedPenalty" | "isSelfReport" | "description"
+    >;
+    const insertReport = (report: ReportFixture) =>
+      state.insert("reports", {
+        ...report,
+        reportDate: now,
+        lap: "1",
+        turn: "1",
+        isFinalized: report.status === "finalized",
+        ...(report.status === "finalized" ? { finalizedAt: now } : {}),
+        createdAt: now,
+        updatedAt: now,
+      });
 
-    // Reports filed by rival against multiSeriesUserId:
-    // 4) Pending report against driverA (no atFaultDriverId yet)
-    await state.insert("reports", {
-      reportDate: now,
-      reportingUserId: rivalUserId,
-      reportingDriverId: rivalA,
-      reportedDriverId: driverA,
-      eventId: eventA,
-      raceId: raceA,
-      lap: "4",
-      turn: "5",
+    const alexA = { reportingUserId: multiSeriesUserId, reportingDriverId: driverA, eventId: eventA, raceId: raceA };
+    const alexB = { reportingUserId: multiSeriesUserId, reportingDriverId: driverB, eventId: eventB, raceId: raceB };
+    const opponentA = { reportingUserId: rivalUserId, reportingDriverId: rivalA, eventId: eventA, raceId: raceA };
+    const opponentB = { reportingUserId: rivalUserId, reportingDriverId: rivalB, eventId: eventB, raceId: raceB };
+
+    await insertReport({
+      ...alexA, reportedDriverId: rivalA, status: "pending",
+      description: "Filed in Series A against rival.",
+    });
+    await insertReport({
+      ...alexB, reportedDriverId: rivalB, status: "finalized",
+      atFaultDriverId: rivalB, appliedPenalty: penaltyB,
+      description: "Filed in Series B against rival.",
+    });
+    await insertReport({
+      ...alexA, reportedDriverId: driverA, status: "finalized",
+      atFaultDriverId: driverA, appliedPenalty: penaltyA, isSelfReport: true,
+      description: "Self-report in Series A.",
+    });
+    await insertReport({
+      ...opponentA, reportedDriverId: driverA, status: "pending",
       description: "Pending report against driverA.",
-      status: "pending",
-      isFinalized: false,
-      createdAt: now,
-      updatedAt: now,
     });
-    // 5) Reviewed report against driverB (counts in against, not pending/finalized)
-    await state.insert("reports", {
-      reportDate: now,
-      reportingUserId: rivalUserId,
-      reportingDriverId: rivalB,
-      reportedDriverId: driverB,
-      eventId: eventB,
-      raceId: raceB,
-      lap: "5",
-      turn: "6",
+    await insertReport({
+      ...opponentB, reportedDriverId: driverB, status: "reviewed",
       description: "Reviewed report against driverB.",
-      status: "reviewed",
-      isFinalized: false,
-      createdAt: now,
-      updatedAt: now,
     });
-    // 6) Finalized report against driverB with atFaultDriverId === driverB
-    await state.insert("reports", {
-      reportDate: now,
-      reportingUserId: rivalUserId,
-      reportingDriverId: rivalB,
-      reportedDriverId: driverB,
-      atFaultDriverId: driverB,
-      appliedPenalty: penaltyB,
-      eventId: eventB,
-      raceId: raceB,
-      lap: "6",
-      turn: "7",
+    await insertReport({
+      ...opponentB, reportedDriverId: driverB, status: "finalized",
+      atFaultDriverId: driverB, appliedPenalty: penaltyB,
       description: "Finalized report against driverB.",
-      status: "finalized",
-      isFinalized: true,
-      finalizedAt: now,
-      createdAt: now,
-      updatedAt: now,
     });
-    // 7) Report initially against driverA but reassigned at-fault to rivalA (must NOT count against driverA)
-    await state.insert("reports", {
-      reportDate: now,
-      reportingUserId: rivalUserId,
-      reportingDriverId: rivalA,
-      reportedDriverId: driverA,
-      atFaultDriverId: rivalA,
-      appliedPenalty: penaltyA,
-      eventId: eventA,
-      raceId: raceA,
-      lap: "7",
-      turn: "8",
+    await insertReport({
+      ...opponentA, reportedDriverId: driverA, status: "finalized",
+      atFaultDriverId: rivalA, appliedPenalty: penaltyA,
       description: "Reassigned fault away from driverA.",
-      status: "finalized",
-      isFinalized: true,
-      finalizedAt: now,
-      createdAt: now,
-      updatedAt: now,
     });
-    // 8) Report initially against driverA, reassigned at-fault to driverB (both linked to same user -> count ONCE)
-    await state.insert("reports", {
-      reportDate: now,
-      reportingUserId: rivalUserId,
-      reportingDriverId: rivalB,
-      reportedDriverId: driverA,
-      atFaultDriverId: driverB,
-      appliedPenalty: penaltyB,
-      eventId: eventB,
-      raceId: raceB,
-      lap: "8",
-      turn: "9",
+    await insertReport({
+      ...opponentB, reportedDriverId: driverA, status: "finalized",
+      atFaultDriverId: driverB, appliedPenalty: penaltyB,
       description: "Reassigned fault between linked profiles of the same user.",
-      status: "finalized",
-      isFinalized: true,
-      finalizedAt: now,
-      createdAt: now,
-      updatedAt: now,
     });
 
     const [groupedProfile, statsA, statsB] = await Promise.all([

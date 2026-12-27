@@ -10,7 +10,6 @@ import {
   ElementRef,
   inject,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TruncateTextComponent } from '../truncate-text/truncate-text.component';
 import {
@@ -29,7 +28,7 @@ export interface MultiSelectOption {
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-multi-select',
   standalone: true,
-  imports: [CommonModule, FormsModule, TruncateTextComponent],
+  imports: [FormsModule, TruncateTextComponent],
   template: `
     <div class="relative w-full">
       @if (label()) {
@@ -82,7 +81,7 @@ export interface MultiSelectOption {
               <input
                 type="checkbox"
                 [(ngModel)]="option.selected"
-                (ngModelChange)="onOptionChange()"
+                (ngModelChange)="emitSelection()"
                 class="rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:bg-gray-700 dark:border-gray-600"
               />
               <span class="text-sm text-gray-700 dark:text-gray-200">{{ option.label }}</span>
@@ -148,16 +147,6 @@ export class MultiSelectComponent implements OnDestroy {
     return this.options().filter((opt) => opt.selected).length;
   }
 
-  getDropdownText() {
-    if (this.selectedCount() > 0) {
-      return `${this.selectedCount()} ${this.selectedCount() === 1 ? 'option' : 'options'} selected`;
-    } else if (this.placeholder()) {
-      return this.placeholder();
-    } else {
-      return 'Select options';
-    }
-  }
-
   toggleDropdown() {
     if (this.disabled()) return;
     this.setOpen(!this.isOpen());
@@ -167,10 +156,6 @@ export class MultiSelectComponent implements OnDestroy {
     this.options().forEach((opt) => {
       opt.selected = selected;
     });
-    this.emitSelection();
-  }
-
-  onOptionChange() {
     this.emitSelection();
   }
 

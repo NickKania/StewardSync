@@ -108,11 +108,9 @@ it("requires a verified staff identity and hides evidence in public reports, rev
     if (args["sessionToken"] === STAFF_SESSION_TOKEN) return "staff";
     return evidence(ctx, args);
   };
-  try {
-    await expect((getLinkedEvidenceForReport as any)._handler({ runQuery }, {
-      ...staffArgs, sessionToken: DRIVER_SESSION_TOKEN,
-    })).rejects.toThrow("Unauthorized");
-  } finally { /* no external Discord request is expected */ }
+  await expect((getLinkedEvidenceForReport as any)._handler({ runQuery }, {
+    ...staffArgs, sessionToken: DRIVER_SESSION_TOKEN,
+  })).rejects.toThrow("Unauthorized");
 });
 
 it("rejects driver scans, linking and unlinking through the public actions before accessing evidence", async () => {
@@ -160,22 +158,20 @@ it("returns the fetched batch on request and preserves truncation when re-analyz
     runAction, runMutation,
   } as unknown as ActionCtx;
   const args = { eventId, sessionToken: STAFF_SESSION_TOKEN, useAI: false };
-  try {
-    const withMessages = await processSelfReportsForEvent._handler(actionCtx, { ...args, includeMessages: true });
-    expect(withMessages.fetchedChannelBatch).toEqual({ messages, truncated: true, startDate, endDate });
-    expect(withMessages.truncated).toBe(true);
-    const withoutMessages = await processSelfReportsForEvent._handler(actionCtx, args);
-    expect(withoutMessages.fetchedChannelBatch).toBeUndefined();
+  const withMessages = await processSelfReportsForEvent._handler(actionCtx, { ...args, includeMessages: true });
+  expect(withMessages.fetchedChannelBatch).toEqual({ messages, truncated: true, startDate, endDate });
+  expect(withMessages.truncated).toBe(true);
+  const withoutMessages = await processSelfReportsForEvent._handler(actionCtx, args);
+  expect(withoutMessages.fetchedChannelBatch).toBeUndefined();
 
-    const reanalyzed = await analyzeSelfReportMessages._handler(actionCtx, {
-      ...args, messages, truncated: true, autoLink: true, minConfidence: 2,
-    });
-    expect(reanalyzed).toMatchObject({ totalMessages: 1, truncated: true, linked: [] });
-    expect(runAction).toHaveBeenCalledTimes(2);
-    expect(runMutation).not.toHaveBeenCalled();
-    const pasted = await analyzeSelfReportMessages._handler(actionCtx, { ...args, messages });
-    expect(pasted.truncated).toBe(false);
-  } finally { /* no external Discord request is expected */ }
+  const reanalyzed = await analyzeSelfReportMessages._handler(actionCtx, {
+    ...args, messages, truncated: true, autoLink: true, minConfidence: 2,
+  });
+  expect(reanalyzed).toMatchObject({ totalMessages: 1, truncated: true, linked: [] });
+  expect(runAction).toHaveBeenCalledTimes(2);
+  expect(runMutation).not.toHaveBeenCalled();
+  const pasted = await analyzeSelfReportMessages._handler(actionCtx, { ...args, messages });
+  expect(pasted.truncated).toBe(false);
 });
 
 it("validates the link destination and rejects selections from before a report correction", async () => {

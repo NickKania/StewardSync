@@ -351,7 +351,6 @@ export function assignDeterministicMatches(
 export function matchSelfReportsDeterministic(
   selfReports: AISelfReportInput[],
   existingReports: AIReportInput[],
-  _debug = false,
 ): AIMatchResult[] {
   const slots = expandSelfReportInputs(selfReports);
   return assignDeterministicMatches(slots, scoreSelfReportPairs(slots, existingReports));

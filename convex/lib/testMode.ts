@@ -22,7 +22,7 @@ export function assertTestModeEnabled(): void {
 }
 
 export function isTestSessionToken(token: string): boolean {
-  return SESSION_TOKEN.test(token) && !/\s/.test(token);
+  return SESSION_TOKEN.test(token);
 }
 
 export function findTestModeOwnership(ctx: QueryCtx, entityTable: string, entityId: string) {

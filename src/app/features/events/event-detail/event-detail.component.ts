@@ -2,7 +2,6 @@ import {
   Component,
   inject,
   OnInit,
-  OnDestroy,
   signal,
   Input,
 } from "@angular/core";
@@ -346,7 +345,7 @@ import { SelfReportAutoDetectPanelComponent } from "../self-report-auto-detect-p
     </div>
   `,
 })
-export class EventDetailComponent implements OnInit, OnDestroy {
+export class EventDetailComponent implements OnInit {
   @Input() id!: string;
 
   private convex = inject(ConvexService);
@@ -364,14 +363,8 @@ export class EventDetailComponent implements OnInit, OnDestroy {
     sessionName: "",
   };
 
-  private unsubscribes: (() => void)[] = [];
-
   ngOnInit(): void {
     this.loadEvent();
-  }
-
-  ngOnDestroy(): void {
-    this.unsubscribes.forEach((unsub) => unsub());
   }
 
   private async loadEvent(): Promise<void> {

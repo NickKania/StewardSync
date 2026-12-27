@@ -7,7 +7,6 @@ import { normalizePath, resolveAuthorizedDestination, validateRedirectPath } fro
 import type { TestModeBridge, TestModeReadiness } from "./test-mode.types";
 
 export function isLoopbackConvexUrl(url: string): boolean {
-  if (url !== url.trim()) return false;
   const port = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)\/?$/i.exec(url)?.[1];
   return port !== undefined && Number(port) > 0 && Number(port) <= 65535;
 }
@@ -101,7 +100,7 @@ export class TestModeService implements TestModeBridge {
       }
       const previousUrl = this.router.url;
       const role = user.role.name;
-      const isLandingPage = ["", "login", "dev-login", "auth", "test-mode"].includes(topLevelRoute(previousUrl));
+      const isLandingPage = ["", "login", "auth", "test-mode"].includes(topLevelRoute(previousUrl));
       const landingPage = role === "driver" ? "/driver-dashboard" : "/staff-dashboard";
       const desiredUrl = options?.navigate === false
         ? previousUrl

@@ -8,7 +8,6 @@ export interface Tab {
   badge?: string | number;
   routeCommands?: unknown[] | string[];
   queryParams?: Record<string, string | number | boolean | undefined>;
-  exact?: boolean;
 }
 
 @Component({

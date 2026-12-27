@@ -419,7 +419,7 @@ export async function analyzeMessages(
           match: null, ticket: null, linked: false, warnings,
         };
         const input: AISelfReportInput = {
-          candidateId, messageId: message.id, messageUrl: message.url,
+          candidateId, messageId: message.id,
           reportingDriverId: atFault.driverId, reportingDiscordId: atFault.discordId,
           reportingUsername: atFault.username, reportingDriverName: atFault.name ?? null,
           reportingDriverNumber: atFault.carNumber ?? null,

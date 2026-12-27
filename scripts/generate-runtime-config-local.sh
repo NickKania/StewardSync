@@ -24,7 +24,6 @@ CONVEX_URL=$(grep "convexUrl:" "$ENV_FILE" | sed -E "s/.*convexUrl:[[:space:]]*[
 ENABLE_DEV_LOGIN=$(grep "enableDevLogin:" "$ENV_FILE" | sed -E "s/.*enableDevLogin:[[:space:]]*(true|false).*/\1/")
 DISCORD_CLIENT_ID=$(grep "discordClientId:" "$ENV_FILE" | sed -E "s/.*discordClientId:[[:space:]]*['\"]([^'\"]*)['\"].*/\1/")
 
-# Generate runtime-config.js
 cat > src/runtime-config.js <<EOF
 window.__STEWARDSYNC_CONFIG__ = {
   convexUrl: '$CONVEX_URL',

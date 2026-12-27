@@ -1,5 +1,4 @@
 import { Component, inject, OnInit, OnDestroy, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@convex/_generated/api";
@@ -20,7 +19,6 @@ type ManagedUser = FunctionReturnType<typeof api.users.list>[number];
   selector: 'app-user-management',
   standalone: true,
   imports: [
-    CommonModule,
     FormsModule,
     CardComponent,
     ButtonComponent,
