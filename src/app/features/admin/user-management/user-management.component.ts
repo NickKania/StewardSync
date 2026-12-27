@@ -153,6 +153,8 @@ type ManagedUser = FunctionReturnType<typeof api.users.list>[number];
       title="Edit User"
       size="md"
       [fullscreenOnMobile]="true"
+      [showClose]="!saving()"
+      [closeOnBackdrop]="!saving()"
       (close)="closeEditModal()"
     >
       @if (selectedUser) {
@@ -178,7 +180,7 @@ type ManagedUser = FunctionReturnType<typeof api.users.list>[number];
 
           <div>
             <label class="label">New Role</label>
-            <select class="input" [(ngModel)]="selectedRoleId">
+            <select class="input" [disabled]="saving()" [(ngModel)]="selectedRoleId">
               @for (role of roles(); track role._id) {
                 <option [value]="role._id">{{ role.displayName }}</option>
               }
@@ -191,6 +193,7 @@ type ManagedUser = FunctionReturnType<typeof api.users.list>[number];
               type="text"
               class="input"
               placeholder="Enter official name"
+              [disabled]="saving()"
               [(ngModel)]="selectedOfficialName"
             />
           </div>
@@ -216,7 +219,7 @@ type ManagedUser = FunctionReturnType<typeof api.users.list>[number];
 
       @if (selectedUser) {
         <div modal-footer class="px-6 py-4 bg-gray-50 border-t border-gray-200 flex justify-end gap-3 dark:bg-gray-800 dark:border-gray-700">
-          <app-button variant="secondary" (onClick)="closeEditModal()">
+          <app-button variant="secondary" [disabled]="saving()" (onClick)="closeEditModal()">
             Cancel
           </app-button>
           <app-button
@@ -313,6 +316,7 @@ export class UserManagementComponent implements OnInit, OnDestroy {
   }
 
   openEditModal(user: ManagedUser): void {
+    if (this.saving()) return;
     this.confirmRevocation.set(false);
     this.selectedUser = user;
     this.selectedRoleId = user.roleId;
@@ -321,6 +325,7 @@ export class UserManagementComponent implements OnInit, OnDestroy {
   }
 
   closeEditModal(): void {
+    if (this.saving()) return;
     this.showEditModal = false;
     this.selectedUser = null;
     this.selectedRoleId = '';
@@ -328,7 +333,7 @@ export class UserManagementComponent implements OnInit, OnDestroy {
   }
 
   async saveChanges(): Promise<void> {
-    if (!this.selectedUser || !this.selectedRoleId || this.revoking()) return;
+    if (!this.selectedUser || !this.selectedRoleId || this.revoking() || this.saving()) return;
 
     const currentUserId = this.authService.getUserId();
     if (!currentUserId) {
@@ -336,50 +341,43 @@ export class UserManagementComponent implements OnInit, OnDestroy {
       return;
     }
 
+    const { _id: userId, roleId: originalRoleId, officialName: originalName } = this.selectedUser;
+    const roleId = this.selectedRoleId;
+    const officialName = this.selectedOfficialName;
+    const roleChanged = roleId !== originalRoleId;
+    const officialNameChanged = officialName.trim() !== (originalName ?? '').trim();
+
+    if (!roleChanged && !officialNameChanged) {
+      this.toast.info('No changes to save');
+      this.closeEditModal();
+      return;
+    }
+
     this.saving.set(true);
-
     try {
-      const roleChanged = this.selectedRoleId !== this.selectedUser.roleId;
-      const originalOfficialName = (this.selectedUser.officialName ?? '').trim();
-      const nextOfficialName = this.selectedOfficialName.trim();
-      const officialNameChanged = nextOfficialName !== originalOfficialName;
-
-      if (!roleChanged && !officialNameChanged) {
-        this.toast.info('No changes to save');
-        this.closeEditModal();
-        return;
-      }
-
       if (roleChanged) {
         await this.convex.mutation(
           this.convex.api.users.updateRole,
-          {
-            userId: this.selectedUser._id,
-            roleId: this.selectedRoleId,
-            currentUserId: currentUserId
-          }
+          { userId, roleId, currentUserId }
         );
       }
 
       if (officialNameChanged) {
         await this.convex.mutation(
           this.convex.api.users.updateOfficialName,
-          {
-            userId: this.selectedUser._id,
-            officialName: this.selectedOfficialName,
-            currentUserId: currentUserId
-          }
+          { userId, officialName, currentUserId }
         );
       }
 
       this.toast.success('User updated successfully');
-      this.closeEditModal();
     } catch (error) {
       const errorMessage = this.extractUserFacingError(error instanceof Error ? error.message : "");
       this.toast.error(errorMessage || 'Failed to update user');
+      return;
     } finally {
       this.saving.set(false);
     }
+    this.closeEditModal();
   }
 
   private extractUserFacingError(errorMessage: string): string {

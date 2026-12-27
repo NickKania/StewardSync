@@ -3,7 +3,7 @@ import type { RegisteredQuery } from "convex/server";
 import { asActor } from "../tests/session";
 import type { Id } from "./_generated/dataModel";
 import { listBySeries } from "./seriesPenalties";
-import { getSeriesLicensePointsWithPenalties, getSeriesOverview } from "./statistics";
+import { getEventRundown, getEventTimePenaltySummary, getSeriesLicensePointsWithPenalties, getSeriesOverview } from "./statistics";
 
 const seriesId = "winter" as Id<"series">;
 const tables = {
@@ -29,11 +29,14 @@ const tables = {
   ],
 };
 
-function fixture(role = "steward") {
+function fixture(role = "steward", overrides: Record<string, Record<string, unknown>[]> = {}) {
+  const data: Record<string, Record<string, unknown>[]> = { ...tables, ...overrides };
   const metrics = { calls: 0, collects: 0, gets: 0, documents: 0, bytes: 0 };
-  const documents = Object.values(tables).flat();
+  const documents = Object.values(data).flat();
   const db = {
+    normalizeId: (table: string, id: string) => data[table].some((doc) => doc._id === id) ? id : null,
     async get(id: string) {
+      if (id === "legacy text" || id === "foreign") throw new Error("Invalid penalty lookup");
       // Exclude session fixture lookups from domain read counts.
       if (id === "actor") return null;
       metrics.gets++;
@@ -41,8 +44,8 @@ function fixture(role = "steward") {
       if (doc) metrics.documents++;
       return doc ?? null;
     },
-    query(table: keyof typeof tables) {
-      let rows: Record<string, unknown>[] = tables[table];
+    query(table: string) {
+      let rows: Record<string, unknown>[] = data[table];
       const range = {
         eq(field: string, value: string) {
           rows = rows.filter((row) => row[field] === value);
@@ -68,7 +71,7 @@ function fixture(role = "steward") {
     metrics.bytes += Buffer.byteLength(JSON.stringify(result));
     return result;
   }
-  return { run, metrics };
+  return { run, metrics, db };
 }
 
 it("shares definitions and class reads while preserving points and legend order", async () => {
@@ -100,4 +103,51 @@ it("denies drivers access to both statistics queries before reading series data"
   await expect(run(getSeriesLicensePointsWithPenalties)).rejects.toThrow("Staff access required");
   await expect(run(getSeriesOverview)).rejects.toThrow("Staff access required");
   expect(metrics).toMatchObject({ collects: 0, gets: 0 });
+});
+
+const eventArgs = { eventId: "event" as Id<"events"> };
+const race = { _id: "race", eventId: "event", raceNumber: 1 };
+
+it("ignores legacy and foreign penalty strings in points, rundown and time totals", async () => {
+  const values = ["contact", "legacy text", "foreign"];
+  const finalized = values.map((appliedPenalty, index) => ({
+    ...tables.reports[0], raceId: race._id, _id: "final" + index, appliedPenalty,
+  }));
+  const reviewed = values.map((_, index) => ({
+    _id: "reviewed" + index, eventId: "event", raceId: race._id, status: "reviewed", reportedDriverId: "pro-driver",
+  }));
+  const { run, db } = fixture("steward", {
+    races: [race],
+    users: [{ _id: "foreign", name: "Private name" }],
+    reports: [...finalized, ...reviewed],
+    reviews: reviewed.map((report, i) => ({ reportId: report._id, recommendedPenalty: values[i] })),
+    penalties: [{ ...tables.penalties[0], name: "Contact", timePenalty: 10 }],
+  });
+  const points = await run(getSeriesLicensePointsWithPenalties);
+  expect(points.map((row) => row.totalLicensePoints)).toEqual([5, 0]);
+  const [rundown] = await asActor(getEventRundown)._handler({ db }, eventArgs);
+  expect(rundown.reports.map((row) => row.penaltyName)).toEqual(["Contact", null, null, "Contact", null, null]);
+  const [summary] = await asActor(getEventTimePenaltySummary)._handler({ db }, eventArgs);
+  expect(summary.driverPenalties).toMatchObject([{ driverId: "pro-driver", totalTimePenaltySeconds: 10 }]);
+});
+
+it("uses review fault before report fallbacks and filters mismatched series", async () => {
+  const reports = ["review", "report", "reported", "none", "mismatch"].map((_id, index) => ({
+    _id, eventId: "event", raceId: race._id, status: "reviewed", reportedDriverId: "am-driver",
+    atFaultDriverId: index === 0 ? "am-driver" : index === 1 ? "pro-driver" : undefined,
+  }));
+  const { db } = fixture("steward", {
+    races: [race], reports,
+    drivers: [
+      ...tables.drivers.map((driver) => ({ ...driver, driverNumber: 42 })),
+      { _id: "outside", championshipId: "summer" },
+    ],
+    reviews: reports.map(({ _id }) => ({
+      reportId: _id, recommendedPenalty: "contact", isNoDriverAtFault: _id === "none",
+      atFaultDriverId: _id === "mismatch" ? "outside" : _id === "review" ? "pro-driver" : undefined,
+    })),
+  });
+  const [rundown] = await asActor(getEventRundown)._handler({ db }, eventArgs);
+  expect(rundown.reports.map((row) => row.driverId)).toEqual(["pro-driver", "pro-driver", "am-driver", null]);
+  expect(rundown.reports[0]).toMatchObject({ carNumber: 42, driverName: "pro", driverClass: "Pro" });
 });

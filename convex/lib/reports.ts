@@ -1,12 +1,57 @@
 import type { QueryCtx, MutationCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
+import { validateAtFaultDriverForReport } from "./reportValidation";
 
 export { getReportingWindow } from "./reportingWindow";
+
+type ReportParticipants = Pick<Doc<"reports">, "reportingUserId" | "reportingDriverId" | "reportedDriverId">;
+
+export const REVIEWER_ROLES = ["steward", "head_steward", "league_manager"];
+
+export async function validateReviewDriver(
+  ctx: QueryCtx,
+  report: Pick<Doc<"reports">, "eventId">,
+  driverId: Id<"drivers"> | undefined,
+  primaryId: Id<"users">,
+  secondId?: Id<"users">,
+) {
+  if (!driverId) return null;
+  const error = await validateAtFaultDriverForReport(ctx, report, driverId);
+  if (error) return error;
+  const owner = (await ctx.db.get(driverId))?.userId;
+  if (owner && (owner === primaryId || owner === secondId)) {
+    return "A reviewer cannot be the at-fault driver.";
+  }
+  return null;
+}
+
+export async function validateSecondSteward(
+  ctx: QueryCtx,
+  report: ReportParticipants,
+  primaryId: Id<"users">,
+  secondId: Id<"users">,
+) {
+  if (secondId === primaryId) return "The second steward must be a different reviewer.";
+  const steward = await ctx.db.get(secondId);
+  if (!steward) return "Second steward not found.";
+  const role = await ctx.db.get(steward.roleId);
+  if (!role || !REVIEWER_ROLES.includes(role.name)) {
+    return "The second steward must have a reviewer role.";
+  }
+
+  const conflict = await checkUserDriverConflict(ctx, secondId, report);
+  if (conflict.hasConflict) {
+    const involvement = conflict.conflictType?.replace("_", " ");
+    const name = conflict.driverName ? ` (${conflict.driverName})` : "";
+    return `${steward.name || "The second steward"} cannot review this report because they are involved as the ${involvement}${name}.`;
+  }
+  return null;
+}
 
 export async function checkUserDriverConflict(
   ctx: QueryCtx,
   userId: Id<"users">,
-  report: Doc<"reports">
+  report: ReportParticipants
 ): Promise<{
   hasConflict: boolean;
   conflictType: "reporting_user" | "reporting_driver" | "reported_driver" | null;

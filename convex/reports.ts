@@ -12,6 +12,9 @@ import {
   checkUserDriverConflict,
   getReportingWindow,
   latestReviewForCurrentTarget,
+  REVIEWER_ROLES,
+  validateReviewDriver,
+  validateSecondSteward,
 } from "./lib/reports";
 import { UserFacingError } from "./lib/errors";
 import { success, failure } from "./lib/result";
@@ -734,6 +737,10 @@ export const markAsReviewed = protectedMutation("currentUserId")({
       throw new Error("Report not found");
     }
 
+    if (report.isFinalized || report.status === "finalized" || report.status === "rejected") {
+      throw new UserFacingError("Cannot mark a finalized or rejected report as reviewed");
+    }
+
     // Check if there's at least one review
     const reviews = await ctx.db
       .query("reviews")
@@ -902,6 +909,21 @@ export const updateFinalizedDecision = protectedMutation("userId")({
       isSelfReport: args.isSelfReport,
     };
 
+    const conflict = await checkUserDriverConflict(ctx, args.userId, report);
+    if (conflict.hasConflict) {
+      return failure("You cannot edit this decision because you are involved in the incident.");
+    }
+
+    // Fault can be assigned to a third driver, including one being cleared by this edit.
+    for (const driverId of new Set([report.atFaultDriverId, updates.atFaultDriverId])) {
+      if (!driverId || driverId === report.reportingDriverId || driverId === report.reportedDriverId) {
+        continue;
+      }
+      if ((await ctx.db.get(driverId))?.userId === args.userId) {
+        return failure("You cannot edit this decision because you are involved as an at-fault driver.");
+      }
+    }
+
     const atFaultDriverError = await validateAtFaultDriverForReport(
       ctx,
       report,
@@ -969,7 +991,16 @@ export const createBySteward = protectedMutation("reportingUserId")({
     reportNumber: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    await requireExactRole(ctx, args.reportingUserId, ["steward", "head_steward", "league_manager"]);
+    await requireExactRole(ctx, args.reportingUserId, REVIEWER_ROLES);
+    if (
+      args.isAdjusted &&
+      (!args.adjustedReason || args.adjustedReason.trim() === "")
+    ) {
+      return failure(
+        "Adjusted reason is required when the incident is marked as adjusted",
+      );
+    }
+
     const now = Date.now();
 
     const event = await ctx.db.get(args.eventId);
@@ -1001,31 +1032,15 @@ export const createBySteward = protectedMutation("reportingUserId")({
       );
     }
 
-    // Check if second steward has driver conflict
     if (args.secondStewardId) {
-      const secondStewardDrivers = await ctx.db
-        .query("drivers")
-        .withIndex("by_user_id", (q: any) =>
-          q.eq("userId", args.secondStewardId),
-        )
-        .collect();
-
-      const secondStewardDriverIds = secondStewardDrivers.map(
-        (d: any) => d._id,
-      );
-
-      if (
-        secondStewardDriverIds.some((id: any) => id === args.reportedDriverId)
-      ) {
-        const conflictDriver = secondStewardDrivers.find(
-          (d: any) => d._id === args.reportedDriverId,
-        );
-        const secondSteward = await ctx.db.get(args.secondStewardId);
-        return failure(
-          `${secondSteward?.name || "The second steward"} cannot review this report because they are the reported driver (${conflictDriver?.driverName}).`,
-        );
-      }
+      const error = await validateSecondSteward(ctx, args, args.reportingUserId, args.secondStewardId);
+      if (error) return failure(error);
     }
+    const atFaultDriverId = args.isNoDriverAtFault ? undefined : args.atFaultDriverId;
+    const driverError = await validateReviewDriver(
+      ctx, args, atFaultDriverId, args.reportingUserId, args.secondStewardId,
+    );
+    if (driverError) return failure(driverError);
 
     const reportId = await ctx.db.insert("reports", {
       reportingUserId: args.reportingUserId,
@@ -1047,24 +1062,13 @@ export const createBySteward = protectedMutation("reportingUserId")({
       updatedAt: now,
     });
 
-    if (
-      args.isAdjusted &&
-      (!args.adjustedReason || args.adjustedReason.trim() === "")
-    ) {
-      return failure(
-        "Adjusted reason is required when the incident is marked as adjusted",
-      );
-    }
-
     const reviewData = {
       userId: args.reportingUserId,
       reportId: reportId,
       incidentDescription: args.incidentDescription,
       reviewNotes: args.reviewNotes || "",
       recommendedPenalty: args.recommendedPenalty,
-      atFaultDriverId: args.isNoDriverAtFault
-        ? undefined
-        : args.atFaultDriverId,
+      atFaultDriverId,
       isNoDriverAtFault: args.isNoDriverAtFault ?? false,
       videoTimestamp: args.videoTimestamp,
       isSelfReport: args.isSelfReport,
@@ -1112,6 +1116,11 @@ export const reject = protectedMutation("currentUserId")({
 
     if (report.isFinalized) {
       return failure("Report is already finalized");
+    }
+
+    const conflict = await checkUserDriverConflict(ctx, args.currentUserId, report);
+    if (conflict.hasConflict) {
+      return failure("You cannot reject this report because you are involved in the incident.");
     }
 
     await ctx.db.patch(args.reportId, {
@@ -1477,6 +1486,7 @@ export const getEventExportData = query({
         }
 
         const atFaultDriverId =
+          (report.status === "reviewed" && review?.atFaultDriverId) ||
           report.atFaultDriverId || report.reportedDriverId;
         const atFaultDriver = await ctx.db.get(atFaultDriverId);
 

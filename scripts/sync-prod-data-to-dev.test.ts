@@ -52,7 +52,7 @@ if [ "\${1:-}" = "x" ] && [ "\${2:-}" = "convex" ] && [ "\${3:-}" = "export" ]; 
   cp "$FIXTURE_ZIP" "$path"
   exit 0
 fi
-if [ "\${1:-}" = "scripts/sanitize-convex-export.ts" ]; then
+if [ "\${1:-}" = "-e" ] || [ "\${1:-}" = "scripts/sanitize-convex-export.ts" ]; then
   exec "$REAL_BUN" "$@"
 fi
 if [ "\${1:-}" = "x" ] && [ "\${2:-}" = "convex" ] && [ "\${3:-}" = "import" ]; then
@@ -67,14 +67,14 @@ exit 1
   await chmod(fakeBun, 0o755);
   const prodEnv = join(root, "production.env");
   const devEnv = join(root, "development.env");
-  await writeFile(prodEnv, "CONVEX_DEPLOYMENT=prod/stewardsync\n");
-  await writeFile(devEnv, "CONVEX_DEPLOYMENT=dev/stewardsync\n");
+  await writeFile(prodEnv, "CONVEX_DEPLOY_KEY=prod:one|secret\nCONVEX_URL=https://one.convex.cloud\nPUBLIC_CONVEX_URL='https://prod.example.org/#one'\n");
+  await writeFile(devEnv, "NOTES=\"first\nCONVEX_DEPLOY_KEY=prod:ignored|secret\nlast\"\nCONVEX_DEPLOYMENT_TOKEN=dev:two|secret\nPUBLIC_CONVEX_URL='https://dev.example.org/#two'\n");
 
   const result = Bun.spawnSync(["bash", "scripts/sync-prod-data-to-dev.sh", "--yes"], {
     cwd: process.cwd(),
     env: {
       ...process.env,
-      PATH: `${fakeBin}:${process.env.PATH}`,
+      PATH: `${fakeBin}:${process.env["PATH"]}`,
       FIXTURE_ZIP: fixtureZip,
       IMPORT_LIST: importList,
       IMPORTED_USERS: importedUsers,
@@ -112,4 +112,81 @@ it("refuses production and development env files that resolve to the same deploy
   });
   expect(result.exitCode).toBe(1);
   expect(new TextDecoder().decode(result.stderr)).toContain("same env file");
+});
+
+it.each([
+  ["production token with dev name", "CONVEX_DEPLOYMENT=prod:one",
+    "CONVEX_DEPLOYMENT=dev:ok\nCONVEX_DEPLOYMENT_TOKEN=prod:sample|secret"],
+  ["colon production token", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOYMENT_TOKEN: prod:sample|secret"],
+  ["shadowed production token", "CONVEX_DEPLOYMENT=prod:one",
+    "CONVEX_DEPLOYMENT_TOKEN=prod:sample|secret\nCONVEX_DEPLOYMENT_TOKEN: dev:ok|secret"],
+  ["production token behind key", "CONVEX_DEPLOYMENT=prod:one",
+    "CONVEX_DEPLOY_KEY=dev:ok|secret\nCONVEX_DEPLOYMENT_TOKEN=prod:sample|secret"],
+  ["copied token", "CONVEX_DEPLOYMENT_TOKEN=dev:foo|secret", "CONVEX_DEPLOYMENT_TOKEN=dev:foo|secret"],
+  ["key and rotated token", "CONVEX_DEPLOY_KEY=prod:foo|secret", "CONVEX_DEPLOYMENT_TOKEN=dev:foo|rotated"],
+  ["token and URL", "CONVEX_DEPLOYMENT_TOKEN=prod:foo|secret", "CONVEX_URL=https://foo.convex.cloud"],
+  ["token and name", "CONVEX_DEPLOYMENT_TOKEN=prod:foo|secret", "CONVEX_DEPLOYMENT=dev:foo"],
+  ["opaque token", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOYMENT=dev:ok\nCONVEX_DEPLOYMENT_TOKEN=opaque-secret"],
+  ["legacy token", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOYMENT_TOKEN=sample|secret"],
+  ["project key", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOY_KEY=project:team:project|secret"],
+  ["colon production key", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOY_KEY: prod:sample|example"],
+  ["colon deployment", "CONVEX_URL=https://same.convex.cloud", "CONVEX_DEPLOYMENT: dev:same"],
+  ["shadowed production key", "CONVEX_DEPLOYMENT=prod:one",
+    "CONVEX_DEPLOY_KEY=prod:sample|secret\nCONVEX_DEPLOY_KEY: dev:two|secret"],
+  ["effective production key", "CONVEX_DEPLOYMENT=prod:one",
+    "CONVEX_DEPLOY_KEY=dev:two|secret\nCONVEX_DEPLOY_KEY: prod:sample|secret"],
+  ["last source assignment", "CONVEX_DEPLOYMENT=prod:one\nCONVEX_DEPLOYMENT: prod:two", "CONVEX_DEPLOYMENT=dev:two"],
+  ["multiline quoted key", 'CONVEX_DEPLOY_KEY="opaque#secret\nsecond"', 'export CONVEX_DEPLOY_KEY: "opaque#secret\nsecond" # key'],
+  ["empty destination", "CONVEX_DEPLOYMENT=prod:one", ""],
+  ["empty source", "", "CONVEX_DEPLOYMENT=dev:two"],
+  ["unknown destination", "CONVEX_DEPLOYMENT=prod:one", "OTHER=secret\nCONVEX_URL="],
+  ["admin key alone", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_SELF_HOSTED_ADMIN_KEY: secret"],
+  ["public URL alone", "PUBLIC_CONVEX_URL=https://one.convex.cloud", "CONVEX_DEPLOYMENT=dev:two"],
+  ["copied production key", "CONVEX_DEPLOY_KEY=prod:foo|secret", "CONVEX_DEPLOY_KEY=prod:foo|secret"],
+  ["copied opaque key", "CONVEX_DEPLOY_KEY=opaque-secret\nCONVEX_URL=https://one.convex.cloud",
+    "CONVEX_DEPLOY_KEY=opaque-secret\nCONVEX_URL=https://two.convex.cloud"],
+  ["quoted hash in key", 'export CONVEX_DEPLOY_KEY="opaque#secret" # source',
+    "CONVEX_DEPLOY_KEY='opaque#secret'   "],
+  ["inline team comment", "CONVEX_DEPLOYMENT=dev:foo # team: bar   ", "export CONVEX_DEPLOYMENT = dev:foo  "],
+  ["key and URL", "CONVEX_DEPLOY_KEY=prod:foo|secret", "CONVEX_URL=https://foo.convex.cloud/"],
+  ["key and name", "CONVEX_DEPLOY_KEY=prod:foo|secret", "CONVEX_DEPLOYMENT=dev:foo"],
+  ["name and key", "CONVEX_DEPLOYMENT=foo", "CONVEX_DEPLOY_KEY=dev:foo|secret"],
+  ["rotated keys", "CONVEX_DEPLOY_KEY=dev:foo|secret", "CONVEX_DEPLOY_KEY=dev:foo|rotated"],
+  ["self-hosted and public URLs", "CONVEX_SELF_HOSTED_URL=https://example.org/",
+    "CONVEX_DEPLOYMENT=dev:two\nPUBLIC_CONVEX_URL=https://example.org # local"],
+  ["self-hosted default HTTPS port", "CONVEX_SELF_HOSTED_URL=https://racing.example.org",
+    "CONVEX_SELF_HOSTED_URL=https://racing.example.org:443/"],
+  ["self-hosted default HTTP port and hostname casing", "CONVEX_SELF_HOSTED_URL=http://Racing.Example.ORG:80/",
+    "CONVEX_SELF_HOSTED_URL=HTTP://racing.example.org"],
+  ["self-hosted URL differing only by fragment", "CONVEX_SELF_HOSTED_URL='https://racing.example.org/#prod'",
+    "CONVEX_SELF_HOSTED_URL='https://racing.example.org/#dev'"],
+  ["self-hosted URL differing only by path on same origin", "CONVEX_SELF_HOSTED_URL=https://racing.example.org",
+    "CONVEX_SELF_HOSTED_URL=https://racing.example.org/dev"],
+  ["cloud URL with default port, casing, and path", "CONVEX_DEPLOY_KEY=prod:foo|secret",
+    "CONVEX_URL=HTTPS://FOO.CONVEX.CLOUD:443/dev"],
+  ["unrelated production key", "CONVEX_DEPLOYMENT=prod:one", "export CONVEX_DEPLOY_KEY='prod:two|secret' # key"],
+  ["unrelated production name", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOYMENT=prod:two"],
+])("refuses %s before invoking Convex", async (_, production, development) => {
+  const root = await mkdtemp(join(tmpdir(), "stewardsync-sync-guard-"));
+  temporaryDirectories.push(root);
+  const prodEnv = join(root, "prod.env");
+  const devEnv = join(root, "dev.env");
+  await writeFile(prodEnv, production);
+  await writeFile(devEnv, development);
+  await writeFile(join(root, "bun"), `#!/bin/sh
+if [ "$1" = "-e" ]; then exec "$REAL_BUN" "$@"; fi
+touch "$CALL_MARKER"
+exit 99
+`, { mode: 0o755 });
+  const result = Bun.spawnSync(["bash", "scripts/sync-prod-data-to-dev.sh", "--yes"], {
+    env: {
+      ...process.env, PATH: `${root}:${process.env["PATH"]}`, CALL_MARKER: join(root, "called"),
+      REAL_BUN: process.execPath,
+      PROD_ENV_FILE: prodEnv, DEV_ENV_FILE: devEnv, EXPORT_DIR: join(root, "exports"),
+    },
+  });
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr.toString()).toContain("Refusing to sync");
+  expect(result.stdout.toString() + result.stderr.toString()).not.toMatch(/secret|example\b/);
+  expect(await readdir(root)).not.toContain("called");
 });

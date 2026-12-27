@@ -1,4 +1,4 @@
-import { Component, ChangeDetectionStrategy, computed, effect, input, output, signal } from "@angular/core";
+import { Component, ChangeDetectionStrategy, computed, effect, input, output, signal, untracked } from "@angular/core";
 import { ModalComponent } from "@shared/components/modal/modal.component";
 
 interface ChangelogRelease {
@@ -81,7 +81,7 @@ export class ChangelogFlyoutComponent {
     effect(() => {
       if (
         this.isOpen() &&
-        !this.isLoading() &&
+        !untracked(this.isLoading) &&
         !ChangelogFlyoutComponent.cachedReleases
       ) {
         void this.loadChangelog();

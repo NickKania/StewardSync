@@ -29,6 +29,7 @@ async function createDriverUserDetail(options: {
 }) {
   const params$ = new BehaviorSubject<Record<string, string>>(options.params);
   const query = mock(options.queryImpl);
+  const mutation = mock(async () => undefined);
   const createReactiveQuery = mock(() => ({ unsubscribe: () => {} }));
 
   const app = await ɵinternalCreateApplication({
@@ -55,6 +56,9 @@ async function createDriverUserDetail(options: {
         useValue: {
           api: {
             drivers: {
+              updateNote: "drivers:updateNote",
+              updateDriverClass: "drivers:updateDriverClass",
+              updateDriverLicensePoints: "drivers:updateDriverLicensePoints",
               getUserProfile: "drivers:getUserProfile",
               getByIdWithUser: "drivers:getByIdWithUser",
               getDriverStats: "drivers:getDriverStats",
@@ -70,10 +74,12 @@ async function createDriverUserDetail(options: {
                 "driverSeriesPenalties:getDriverPenaltyDetails",
             },
             users: {
+              updateNote: "users:updateNote",
               list: "users:list",
             },
           },
           query,
+          mutation,
           createReactiveQuery,
         },
       },
@@ -105,7 +111,7 @@ async function createDriverUserDetail(options: {
     injector,
     () => new DriverUserDetailComponent(),
   );
-  return { component, query };
+  return { component, query, mutation };
 }
 
 async function initAndWaitForInitialLoad(component: DriverUserDetailComponent) {
@@ -209,8 +215,28 @@ describe("DriverUserDetailComponent", () => {
     });
   });
 
+  it("round-trips user and driver notes using the documented headers", async () => {
+    const { component, mutation } = await createDriverUserDetail({
+      params: { userId: "user-1" },
+      queryImpl: async () => ({
+        user: { note: "User note" },
+        profiles: [{ driverId: "abc", note: "Driver note" }],
+      }),
+    });
+    component.userId = "user-1";
+    await initAndWaitForInitialLoad(component);
+    expect(component.staffNotePlaceholder()).toContain("[[USER_NOTE]]");
+    expect(component.staffNotePlaceholder()).toContain("[[DRIVER_NOTE_ID:...]]");
+    expect(component.staffNoteDraft()).toBe("[[USER_NOTE]]\nUser note\n\n[[DRIVER_NOTE_ID:abc]]\nDriver note");
+    await component.saveStaffNote();
+    expect(mutation.mock.calls).toEqual([
+      ["users:updateNote", { userId: "user-1", note: "User note", currentUserId: "manager-1" }],
+      ["drivers:updateNote", { driverId: "abc", note: "Driver note", currentUserId: "manager-1" }],
+    ]);
+  });
+
   it("shows standalone driver stats in driver mode", async () => {
-    const { component, query } = await createDriverUserDetail({
+    const { component, query, mutation } = await createDriverUserDetail({
       params: { id: "driver-series-b" },
       queryImpl: async (endpoint) => {
         if (endpoint === "drivers:getByIdWithUser") {
@@ -246,6 +272,8 @@ describe("DriverUserDetailComponent", () => {
     await initAndWaitForInitialLoad(component);
 
     expect(component.isDriverMode()).toBe(true);
+    const { driverId } = component.profilesToShow()[0];
+    expect(driverId).toBe("driver-series-b");
     expect(
       query.mock.calls.filter(([endpoint]) => endpoint === "drivers:getDriverStats"),
     ).toHaveLength(1);
@@ -257,5 +285,11 @@ describe("DriverUserDetailComponent", () => {
       accumulatedLicensePoints: 6,
       isActive: true,
     });
+    component.setPendingDriverClass(driverId, "class");
+    await component.saveInlineDriverClass(driverId);
+    component.setPendingLicensePoints(driverId, 3);
+    await component.saveInlineLicensePoints(driverId);
+    expect(mutation).toHaveBeenCalledWith("drivers:updateDriverClass", expect.objectContaining({ driverId }));
+    expect(mutation).toHaveBeenCalledWith("drivers:updateDriverLicensePoints", expect.objectContaining({ driverId }));
   });
 });

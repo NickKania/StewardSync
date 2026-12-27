@@ -70,22 +70,92 @@ if [ "$(realpath "$PROD_ENV_FILE")" = "$(realpath "$DEV_ENV_FILE")" ]; then
   exit 1
 fi
 
-read_env_value() {
-  local file="$1"
-  local key="$2"
-  sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=[[:space:]]*//p" "$file" \
-    | head -n 1 \
-    | sed -E "s/^[\"']//; s/[\"']$//; s:/*$::"
+# Keep credentials inside Bun. Convex --env-file uses dotenv.parse (last assignment wins).
+bun -e '
+import { readFileSync } from "node:fs";
+import { parse } from "dotenv";
+
+function refuse(reason) {
+  console.error("Refusing to sync because " + reason + ".");
+  process.exit(1);
 }
 
-for deployment_key in CONVEX_DEPLOYMENT PUBLIC_CONVEX_URL CONVEX_URL CONVEX_SELF_HOSTED_URL; do
-  production_value="$(read_env_value "$PROD_ENV_FILE" "$deployment_key")"
-  development_value="$(read_env_value "$DEV_ENV_FILE" "$deployment_key")"
-  if [ -n "$production_value" ] && [ "$production_value" = "$development_value" ]; then
-    echo "Refusing to sync because production and development resolve to the same deployment ($deployment_key)." >&2
-    exit 1
-  fi
-done
+function target(value) {
+  const name = value?.trim().split("|", 1)[0].replace(/\/+$/, "");
+  if (!name) return "";
+  if (/^https?:\/\//i.test(name)) {
+    try {
+      const url = new URL(name);
+      const cloud = url.hostname.match(/^([^.]+)\.convex\.cloud$/i);
+      return cloud && !url.port ? cloud[1].toLowerCase() : url.origin;
+    } catch {
+      // Fall through to raw string normalization.
+    }
+  }
+  return name.replace(/^(prod|dev|preview|local):/, "").toLowerCase();
+}
+
+function deployment(path, role) {
+  let contents;
+  try {
+    contents = readFileSync(path, "utf8");
+  } catch {
+    refuse("the " + role + " env file could not be read");
+  }
+  const env = parse(contents);
+  const keyNames = ["CONVEX_DEPLOY_KEY", "CONVEX_DEPLOYMENT_TOKEN"];
+  const selectors = [...keyNames, "CONVEX_DEPLOYMENT", "CONVEX_URL", "CONVEX_SELF_HOSTED_URL"];
+  const targets = new Set(selectors.map(key => target(env[key])).filter(Boolean));
+  // A self-hosted admin key is a credential, never a deployment identifier.
+  if (!targets.size) {
+    if (env.CONVEX_SELF_HOSTED_ADMIN_KEY) {
+      refuse("the " + role + " env file has a self-hosted admin key but no deployment selector");
+    }
+    refuse("the " + role + " env file has no identifiable deployment");
+  }
+  if (env.PUBLIC_CONVEX_URL) targets.add(target(env.PUBLIC_CONVEX_URL));
+
+  if (role === "development") {
+    // Give duplicate keys distinct names for a second full dotenv pass. This
+    // preserves multiline quoting while exposing shadowed production values.
+    const assignments = new Map();
+    const prefix = "SYNC_" + crypto.randomUUID() + "_";
+    const numbered = contents.replace(/\bCONVEX_DEPLOY(?:_KEY|MENT_TOKEN|MENT)\b(?=\s*(?:=|:\s))/g, key => {
+      const id = prefix + assignments.size;
+      assignments.set(id, key);
+      return id;
+    });
+    for (const [id, value] of Object.entries(parse(numbered))) {
+      const key = assignments.get(id);
+      if (!key || !value) continue;
+      if (value.trim().startsWith("prod:")) {
+        refuse("development selects a production deployment");
+      }
+      // Convex defaults legacy unprefixed keys to production. Project and
+      // preview-project credentials do not identify a single destination.
+      if (keyNames.includes(key) && !/^(dev|local|preview):[\w-]+\|[^\s|]+$/.test(value)) {
+        refuse("development has a deploy key without a verifiable non-production target");
+      }
+      targets.add(target(value));
+    }
+    if (selectors.some(key => env[key]?.trim().startsWith("prod:"))) {
+      refuse("development selects a production deployment");
+    }
+  }
+  return { keys: keyNames.map(key => env[key]).filter(Boolean), targets };
+}
+
+const production = deployment(process.argv[1], "production");
+const development = deployment(process.argv[2], "development");
+if (production.keys.some(key => development.keys.includes(key))) {
+  refuse("production and development use the same deploy key");
+}
+for (const name of development.targets) {
+  if (name && production.targets.has(name)) {
+    refuse("production and development resolve to the same deployment");
+  }
+}
+' -- "$PROD_ENV_FILE" "$DEV_ENV_FILE"
 
 if command -v nvm >/dev/null 2>&1; then
   nvm use 20

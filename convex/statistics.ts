@@ -62,6 +62,15 @@ async function getEventReportsByRace(
   return byRace;
 }
 
+function getCachedPenalty(
+  ctx: QueryCtx,
+  get: ReturnType<typeof cacheQueryDocuments>,
+  value: string | undefined,
+) {
+  const id = value && ctx.db.normalizeId("penalties", value);
+  return id ? get(id) : null;
+}
+
 async function getSeriesPoints(
   ctx: QueryCtx,
   seriesId: Id<"series">,
@@ -83,9 +92,7 @@ async function getSeriesPoints(
   for (const report of reportsByEvent.flat()) {
     const driverId = report.atFaultDriverId;
     if (report.isNoDriverAtFault || !driverId || !driverIds.has(driverId)) continue;
-    const penalty = report.appliedPenalty
-      ? await get(report.appliedPenalty as Id<"penalties">)
-      : null;
+    const penalty = await getCachedPenalty(ctx, get, report.appliedPenalty);
     const earned = getEffectiveLicensePoints(penalty, report.isSelfReport);
     points.set(driverId, (points.get(driverId) ?? 0) + earned);
   }
@@ -138,7 +145,9 @@ const getEventRundownHandler = async (ctx: QueryCtx, args: { eventId: Id<"events
 
             const atFaultDriverId = isNoDriverAtFault
               ? null
-              : report.atFaultDriverId;
+              : report.status === "reviewed"
+                ? review?.atFaultDriverId ?? report.atFaultDriverId ?? report.reportedDriverId
+                : report.atFaultDriverId;
             const reportedDriver = atFaultDriverId
               ? await get(atFaultDriverId)
               : null;
@@ -168,13 +177,11 @@ const getEventRundownHandler = async (ctx: QueryCtx, args: { eventId: Id<"events
             let recommendedPenaltyObj: Doc<"penalties"> | null = null;
 
             if (report.status === "finalized" && report.appliedPenalty) {
-              appliedPenalty = await get(report.appliedPenalty as Id<"penalties">);
+              appliedPenalty = await getCachedPenalty(ctx, get, report.appliedPenalty);
             }
 
             if (report.status === "reviewed" && review?.recommendedPenalty) {
-              recommendedPenaltyObj = await get(
-                review.recommendedPenalty as Id<"penalties">,
-              );
+              recommendedPenaltyObj = await getCachedPenalty(ctx, get, review.recommendedPenalty);
             }
 
             let penaltyName: string | null = null;
@@ -747,7 +754,7 @@ const getEventTimePenaltySummaryHandler = async (ctx: QueryCtx, args: { eventId:
 
           let appliedPenalty: Doc<"penalties"> | null = null;
           if (report.appliedPenalty) {
-            appliedPenalty = await get(report.appliedPenalty as Id<"penalties">);
+            appliedPenalty = await getCachedPenalty(ctx, get, report.appliedPenalty);
           }
 
           if (!appliedPenalty) {

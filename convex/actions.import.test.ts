@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "bun:test";
 import { getFunctionName, type FunctionReference } from "convex/server";
-import { runDriverImport } from "./actions";
+import { importDriversFromSimGrid, runDriverImport } from "./actions";
 import { importOrUpdateDriver } from "./drivers";
 
 const csv = `Username,Real Name,Car Class
@@ -86,4 +86,28 @@ it("resolves the current class inside each driver write, including after deletio
   currentClass = undefined;
   await mutation._handler(ctx, driver);
   expect(assignments).toEqual(["class-1", "class-1", "class-2"]);
+});
+
+it("rejects nonnumeric championship IDs before dispatch or authenticated fetch", async () => {
+  process.env["SIMGRID_API_KEY"] = "test-key";
+  let requests = 0;
+  globalThis.fetch = (async () => {
+    requests++;
+    return new Response(csv);
+  }) as typeof fetch;
+  const ctx = {
+    runQuery: async () => {},
+    runAction: async () => { requests++; },
+  };
+  type ImportAction = {
+    _handler(context: typeof ctx, args: Record<string, string>): Promise<unknown>;
+  };
+  for (const simgridChampionshipId of ["", "../1", "1/2", "1?x", "1#x", " 1", "1\n", "1%2F2", "1a"]) {
+    const args = { currentUserId: "manager", sessionToken: "token", championshipId: "series", simgridChampionshipId };
+    for (const action of [importDriversFromSimGrid, runDriverImport]) {
+      await expect((action as unknown as ImportAction)._handler(ctx, args))
+        .rejects.toThrow("SimGrid championship ID must contain only digits");
+    }
+  }
+  expect(requests).toBe(0);
 });

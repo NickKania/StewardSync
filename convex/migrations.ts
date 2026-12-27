@@ -2,7 +2,7 @@ import { internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import {
-  getEffectiveLicensePoints,
+  getSeriesLicensePointTotals,
   recalculateSeriesLicensePoints,
   sameId,
 } from "./lib/penalties";
@@ -81,10 +81,7 @@ export const assignPenaltiesForSeries = internalMutation({
     // 2. Threshold must have driverClassIds array with at least one entry (run migrateDriverClasses migration)
     // 3. Driver's driverClassId must be in threshold's driverClassIds
     // If these requirements are not met, check the returned diagnostic arrays for details
-    const events = await ctx.db
-      .query("events")
-      .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
-      .collect();
+    const pointTotals = await getSeriesLicensePointTotals(ctx, args.seriesId);
 
     const drivers = await ctx.db
       .query("drivers")
@@ -92,43 +89,6 @@ export const assignPenaltiesForSeries = internalMutation({
         q.eq("championshipId", args.seriesId),
       )
       .collect();
-
-    const penaltyAccumulator: Record<string, number> = {};
-
-    for (const event of events) {
-      const reports = await ctx.db
-        .query("reports")
-        .withIndex("by_event", (q) => q.eq("eventId", event._id))
-        .collect();
-
-      const finalizedReports = reports.filter((r) => r.status === "finalized");
-
-      for (const report of finalizedReports) {
-        let penalty: any = null;
-        if (report.appliedPenalty) {
-          penalty = await ctx.db.get(report.appliedPenalty as any);
-        }
-
-        const points = getEffectiveLicensePoints(penalty, report.isSelfReport);
-        const driverId =
-          report.atFaultDriverId?.toString() ||
-          report.reportedDriverId.toString();
-
-        // Verify the driver belongs to this series before accumulating points
-        const driver = await ctx.db.get(
-          report.atFaultDriverId || report.reportedDriverId,
-        );
-
-        // Only accumulate points if the driver's championship matches the current series
-        if (driver && driver.championshipId === args.seriesId) {
-          if (penaltyAccumulator[driverId]) {
-            penaltyAccumulator[driverId] += points;
-          } else {
-            penaltyAccumulator[driverId] = points;
-          }
-        }
-      }
-    }
 
     const seriesPenalties = await ctx.db
       .query("seriesPenalties")
@@ -144,7 +104,7 @@ export const assignPenaltiesForSeries = internalMutation({
 
     for (const driver of drivers) {
       const driverId = driver._id.toString();
-      const totalPoints = penaltyAccumulator[driverId] ?? 0;
+      const totalPoints = pointTotals.get(driverId) ?? 0;
       const driverClassId = driver.driverClassId || null;
 
       const existingDriverSeriesPenalties = await ctx.db
@@ -154,10 +114,9 @@ export const assignPenaltiesForSeries = internalMutation({
         )
         .collect();
 
-      const assignedThresholdIds = new Set(
-        existingDriverSeriesPenalties.map(
-          (dsp) => dsp.seriesPenaltyThresholdId,
-        ),
+      // Prefer an outstanding assignment, then the most recent, as in recalculation.
+      existingDriverSeriesPenalties.sort((a, b) =>
+        Number(a.isServed) - Number(b.isServed) || b.assignedAt - a.assignedAt,
       );
 
       for (const seriesPenalty of seriesPenalties) {
@@ -168,6 +127,8 @@ export const assignPenaltiesForSeries = internalMutation({
           )
           .collect();
 
+        thresholds.sort((a, b) => b.threshold - a.threshold);
+        let matched = false;
         for (const threshold of thresholds) {
           const hasDriverClass = !!driverClassId;
           const hasThresholdClasses =
@@ -214,7 +175,23 @@ export const assignPenaltiesForSeries = internalMutation({
           }
 
           if (appliesToDriver && totalPoints >= threshold.threshold) {
-            if (assignedThresholdIds.has(threshold._id)) {
+            if (matched) continue;
+            matched = true;
+            const existing = existingDriverSeriesPenalties.find(
+              (row) => row.seriesPenaltyId === seriesPenalty._id,
+            );
+            if (existing) {
+              if (!existing.isServed && (
+                existing.seriesPenaltyThresholdId !== threshold._id ||
+                existing.pointsAtAssignment !== totalPoints
+              )) {
+                await ctx.db.patch(existing._id, {
+                  seriesPenaltyThresholdId: threshold._id,
+                  requiresReview: threshold.requiresReview ?? false,
+                  pointsAtAssignment: totalPoints,
+                  assignedAt: Date.now(),
+                });
+              }
               existingPenalties.push({
                 driverId: driver._id,
                 driverName: driver.driverName,

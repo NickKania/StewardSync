@@ -1,13 +1,17 @@
 import { expect, it, mock } from "bun:test";
-import { getById, getQueueCounts, list } from "./reports";
+import type { Id } from "./_generated/dataModel";
+import { getById, getEventExportData, getQueueCounts, list } from "./reports";
 import { getEventRundown, getEventTimePenaltySummary } from "./statistics";
 import { asActor } from "../tests/session";
 
-const report = { _id: "report", eventId: "event", raceId: "race", status: "pending",
+const eventId = "event" as Id<"events">;
+const report = { _id: "report", eventId, raceId: "race", status: "pending",
   reportingDriverId: "driver", reportedDriverId: "driver", atFaultDriverId: "driver" };
 
 it("uses the compound index and limits reports before hydrating shared documents", async () => {
-  const range = { eq: mock((_field: string, _value: string) => range) };
+  const eq = mock((_field: string, _value: string): RangeBuilder => range);
+  interface RangeBuilder { eq: typeof eq }
+  const range: RangeBuilder = { eq };
   const take = mock(async () => [report, { ...report, _id: "report2" }]);
   const withIndex = mock((index: string, bound: (q: typeof range) => unknown) => {
     bound(range);
@@ -16,7 +20,7 @@ it("uses the compound index and limits reports before hydrating shared documents
   const get = mock(async (id: string) => id === "driver" ? { _id: id } : null);
   const query = mock((_table: string) => ({ withIndex }));
   const result = await asActor(list)._handler({ db: { query, get } }, {
-    eventId: "event", status: "pending", limit: 2,
+    eventId, status: "pending", limit: 2,
   });
 
   expect(withIndex.mock.calls[0][0]).toBe("by_event_and_status");
@@ -51,10 +55,10 @@ it("reads event reports once and keeps each rundown row with its race", async ()
   }));
   const result = await asActor(getEventRundown)._handler({
     db: { get: async () => ({ _id: "event" }), query },
-  }, { eventId: "event" });
+  }, { eventId });
 
   expect(query.mock.calls).toEqual([["races"], ["reports"]]);
-  expect(result.map((race: { reports: { reportId: number }[] }) =>
+  expect(result.map((race) =>
     race.reports.map((row) => row.reportId))).toEqual([[7], []]);
 });
 
@@ -76,7 +80,7 @@ it("filters driver report access and never returns staff notes or reviews throug
       return { withIndex: () => ({ collect: async () => [{ _id: "my-driver" }] }) };
     },
   } };
-  const read = (reportId: string) => asActor(getById, "self", "driver")._handler(ctx, { reportId });
+  const read = (reportId: string) => asActor(getById, "self", "driver")._handler(ctx, { reportId: reportId as Id<"reports"> });
   expect(await read("other")).toBeNull();
   expect(await read("mine")).toMatchObject({ description: "My report", reviews: [] });
   const linked = await read("linked");
@@ -120,16 +124,52 @@ it("collects only finalized event reports for the time penalty summary", async (
     ? { withIndex: () => ({ collect: async () => [{ _id: "race", raceNumber: 1 }] }) }
     : { withIndex };
   const result = await asActor(getEventTimePenaltySummary)._handler({
-    db: { query, get: async (id: string) => documents.get(id) },
-  }, { eventId: "event" });
+    db: { query, get: async (id: string) => documents.get(id), normalizeId: (_table: string, id: string) => id },
+  }, { eventId });
 
   expect(result).toEqual([{
-    raceId: "race", raceNumber: 1, raceName: "Race 1",
+    raceId: "race" as Id<"races">, raceNumber: 1, raceName: "Race 1",
     driverPenalties: [{
-      driverId: "driver", driverName: "Alex", driverClass: "", carNumber: 9,
+      driverId: "driver" as Id<"drivers">, driverName: "Alex", driverClass: "", carNumber: 9,
       totalTimePenaltySeconds: 5,
     }],
   }]);
   expect(reads).toEqual(["finalized"]);
   expect(withIndex.mock.calls[0][0]).toBe("by_event_and_status");
 });
+
+for (const [name, status, reportDriver, reviewDriver, expected] of [
+  ["latest current review", "reviewed", "original", "alternate", "alternate"],
+  ["report fallback", "reviewed", "original", undefined, "original"],
+  ["reported driver fallback", "reviewed", undefined, undefined, "driver"],
+  ["final ruling", "finalized", "original", "alternate", "original"],
+  ["no fault review", "reviewed", "original", "alternate", null],
+  ["no fault ruling", "finalized", "original", "alternate", null],
+] as const) {
+  it(`exports event penalties according to the ${name}`, async () => {
+    const tables: Record<string, object[]> = {
+      reports: [{ ...report, status, atFaultDriverId: reportDriver, appliedPenalty: "penalty",
+        isNoDriverAtFault: name === "no fault ruling" }],
+      reviews: [
+        { reviewDate: 1, recommendedPenalty: "penalty", atFaultDriverId: "older" },
+        { reviewDate: 2, recommendedPenalty: "penalty", atFaultDriverId: reviewDriver,
+          isNoDriverAtFault: name === "no fault review" },
+        { reviewDate: 3, assessedReportedDriverId: "previous", atFaultDriverId: "stale" },
+      ],
+      races: [],
+    };
+    const db = {
+      query: (table: string) => ({ withIndex: () => ({ collect: async () => tables[table] }) }),
+      normalizeId: (_table: string, id: string) => id,
+      get: async (id: string) => {
+        if (id === "event") return { seriesId: "series" };
+        if (id === "penalty") return { timePenalty: 5 };
+        return { championshipId: "series", driverName: id };
+      },
+    };
+    const rows = await asActor(getEventExportData)._handler({ db }, { eventId });
+    expect(rows).toEqual(expected === null ? [] : [
+      expect.objectContaining({ driverName: expected, timePenaltySeconds: 5 }),
+    ]);
+  });
+}
