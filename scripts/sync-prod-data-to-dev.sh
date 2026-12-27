@@ -87,10 +87,7 @@ function target(value) {
     try {
       const url = new URL(name);
       const cloud = url.hostname.match(/^([^.]+)\.convex\.cloud$/i);
-      if (cloud && !url.port && (url.pathname === "/" || url.pathname === "")) {
-        return cloud[1].toLowerCase();
-      }
-      return url.origin + url.pathname.replace(/\/+$/, "");
+      return cloud && !url.port ? cloud[1].toLowerCase() : url.origin;
     } catch {
       // Fall through to raw string normalization.
     }

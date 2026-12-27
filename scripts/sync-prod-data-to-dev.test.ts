@@ -160,8 +160,10 @@ it.each([
     "CONVEX_SELF_HOSTED_URL=HTTP://racing.example.org"],
   ["self-hosted URL differing only by fragment", "CONVEX_SELF_HOSTED_URL='https://racing.example.org/#prod'",
     "CONVEX_SELF_HOSTED_URL='https://racing.example.org/#dev'"],
-  ["cloud URL with default port and casing", "CONVEX_DEPLOY_KEY=prod:foo|secret",
-    "CONVEX_URL=HTTPS://FOO.CONVEX.CLOUD:443/"],
+  ["self-hosted URL differing only by path on same origin", "CONVEX_SELF_HOSTED_URL=https://racing.example.org",
+    "CONVEX_SELF_HOSTED_URL=https://racing.example.org/dev"],
+  ["cloud URL with default port, casing, and path", "CONVEX_DEPLOY_KEY=prod:foo|secret",
+    "CONVEX_URL=HTTPS://FOO.CONVEX.CLOUD:443/dev"],
   ["unrelated production key", "CONVEX_DEPLOYMENT=prod:one", "export CONVEX_DEPLOY_KEY='prod:two|secret' # key"],
   ["unrelated production name", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOYMENT=prod:two"],
 ])("refuses %s before invoking Convex", async (_, production, development) => {
