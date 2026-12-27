@@ -1,104 +1,18 @@
 import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
-import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { create, getPendingForReview, getReadyForFinalization, updateFinalizedDetailsVerified } from "./reports";
 import { getDriverRequirement, listPendingRequests } from "./raceBanReviews";
 import { recalculateSeriesLicensePoints } from "./lib/penalties";
-import { reportCounter } from "./reportCounter";
+import { createInMemoryDb, useTestMode } from "../tests/inMemoryDb";
 import {
   authenticateAs, ensureTestUsers, getState, getStatus, listTestUsers, reset, resolveTestSession, stageCustom, stageScenario,
 } from "./testMode";
 
-type Row = { _id: string; _creationTime: number } & Record<string, unknown>;
-type Predicate = (row: Row) => boolean;
-
 function fixture() {
-  let nextId = 0;
-  let reportNumber = 0;
-  const rows = new Map<string, Row>();
-  const tableOf = (id: string) => id.split(":")[0];
-  const get = async (id: string) => rows.get(id) ?? null;
-  const insert = async (table: string, data: Record<string, unknown>) => {
-    const _creationTime = ++nextId;
-    const _id = `${table}:${nextId}`;
-    rows.set(_id, { ...data, _id, _creationTime });
-    return _id;
-  };
-  const patch = async (id: string, changes: Record<string, unknown>) => { Object.assign(rows.get(id)!, changes); };
-  const remove = spyOn({ run: async (id: string) => { rows.delete(id); } }, "run");
-  const cancel = spyOn({ run: async (_id: string) => {} }, "run");
-  const query = (table: string) => {
-    const predicates: Predicate[] = [];
-    let direction = "asc";
-    const current = () => {
-      const matching = Array.from(rows.values()).filter(
-        (row) => tableOf(row._id) === table && predicates.every((predicate) => predicate(row)),
-      );
-      return direction === "desc" ? matching.reverse() : matching;
-    };
-    const selection = {
-      withIndex(_index: string, configure: (index: unknown) => void) {
-        const index = {
-          eq(field: string, value: unknown) {
-            predicates.push((row) => row[field] === value);
-            return index;
-          },
-        };
-        configure(index);
-        return selection;
-      },
-      filter(configure: (filter: unknown) => Predicate) {
-        predicates.push(configure({
-          field: (key: string) => (row: Row) => row[key],
-          eq: (field: (row: Row) => unknown, value: unknown) => (row: Row) => field(row) === value,
-          lte: (field: (row: Row) => number, value: number) => (row: Row) => field(row) <= value,
-          or: (...options: Predicate[]) => (row: Row) => options.some((predicate) => predicate(row)),
-        }));
-        return selection;
-      },
-      order(sort: string) { direction = sort; return selection; },
-      collect: async () => current(),
-      first: async () => current()[0] ?? null,
-      unique: async () => {
-        const matches = current();
-        if (matches.length > 1) throw new Error("Expected unique index");
-        return matches[0] ?? null;
-      },
-    };
-    return selection;
-  };
-  const ctx = {
-    db: {
-      get, insert, patch, delete: remove, query,
-      normalizeId: (table: string, id: string) => tableOf(id) === table ? id : null,
-      system: { get: (_table: string, id: string) => get(id) },
-    },
-    scheduler: { cancel },
-  } as unknown as MutationCtx;
-  spyOn(reportCounter, "inc").mockImplementation(async () => { reportNumber++; });
-  spyOn(reportCounter, "count").mockImplementation(async () => reportNumber);
-  return {
-    ctx, rows, patch, remove, cancel,
-    get: get as <Table extends TableNames>(id: Id<Table>) => Promise<Doc<Table> | null>,
-    insert: insert as <Table extends TableNames>(table: Table, data: Omit<Doc<Table>, "_id" | "_creationTime">) => Promise<Id<Table>>,
-    query,
-  };
+  return createInMemoryDb((operation) => spyOn({ run: operation }, "run"));
 }
 
-const originalTestMode = process.env["STEWARDSYNC_TEST_MODE"];
-const originalCloudUrl = process.env["CONVEX_CLOUD_URL"];
-beforeEach(() => {
-  process.env["STEWARDSYNC_TEST_MODE"] = "true";
-  process.env["CONVEX_CLOUD_URL"] = "http://127.0.0.1:3210";
-});
-afterEach(() => {
-  if (originalCloudUrl === undefined) delete process.env["CONVEX_CLOUD_URL"];
-  else process.env["CONVEX_CLOUD_URL"] = originalCloudUrl;
-  if (originalTestMode === undefined) delete process.env["STEWARDSYNC_TEST_MODE"];
-  else process.env["STEWARDSYNC_TEST_MODE"] = originalTestMode;
-  spyOn(reportCounter, "inc").mockRestore();
-  spyOn(reportCounter, "count").mockRestore();
-});
+useTestMode(beforeEach, afterEach);
 
 it("fails closed on every endpoint with the flag absent or different from true", async () => {
   const ctx = new Proxy({}, {

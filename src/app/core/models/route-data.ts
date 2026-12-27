@@ -7,6 +7,11 @@ export interface RouteWithFallbackData {
   fallbackCommands?: readonly string[];
 }
 
+export interface RouteWithRedirectData {
+  redirectCommands: readonly string[];
+  legacyTabMap?: Readonly<Record<string, readonly string[]>>;
+}
+
 export const REPORT_TABS = {
   MY: "my_reports",
   FINALIZED: "finalized_reports",

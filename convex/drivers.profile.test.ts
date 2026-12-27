@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { Doc } from "./_generated/dataModel";
-import { createInMemoryDb, useTestMode } from "./testUtils/inMemoryDb";
+import { createInMemoryDb, useTestMode } from "../tests/inMemoryDb";
 import { getDriverStats, getUserProfile, getById } from "./drivers";
 import { stageScenario } from "./testMode";
 import { asActor } from "../tests/session";

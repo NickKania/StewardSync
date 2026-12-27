@@ -3,6 +3,7 @@ import { Routes } from "@angular/router";
 import { agentAccessGuard } from "@core/guards/agent-access.guard";
 import { authGuard } from "@core/guards/auth.guard";
 import { roleGuard } from "@core/guards/role.guard";
+import { RouteRedirectComponent } from "@core/components/route-redirect/route-redirect.component";
 import { localTestModeRoutes } from "@core/test-mode/test-mode.entry";
 
 export const routes: Routes = [
@@ -51,7 +52,15 @@ export const routes: Routes = [
       {
         path: "",
         pathMatch: "full",
-        redirectTo: "/reports/my",
+        component: RouteRedirectComponent,
+        data: {
+          redirectCommands: ["/reports", "my"],
+          legacyTabMap: {
+            my_reports: ["/reports", "my"],
+            finalized_reports: ["/reports", "finalized"],
+            all_reports: ["/reports", "all"],
+          },
+        },
       },
       {
         path: "my",
@@ -112,7 +121,16 @@ export const routes: Routes = [
       {
         path: "",
         pathMatch: "full",
-        redirectTo: "/reviews/queue",
+        component: RouteRedirectComponent,
+        data: {
+          redirectCommands: ["/reviews", "queue"],
+          legacyTabMap: {
+            queue: ["/reviews", "queue"],
+            "my-reviews": ["/reviews", "my-reviews"],
+            search: ["/reviews", "search"],
+            finalization: ["/reviews", "finalization"],
+          },
+        },
       },
       {
         path: "steward-incident",
@@ -185,7 +203,10 @@ export const routes: Routes = [
       {
         path: "",
         pathMatch: "full",
-        redirectTo: "/reviews/finalization",
+        component: RouteRedirectComponent,
+        data: {
+          redirectCommands: ["/reviews", "finalization"],
+        },
       },
       {
         path: ":reportId",
@@ -254,7 +275,15 @@ export const routes: Routes = [
       {
         path: "",
         pathMatch: "full",
-        redirectTo: "/statistics/event-rundown",
+        component: RouteRedirectComponent,
+        data: {
+          redirectCommands: ["/statistics", "event-rundown"],
+          legacyTabMap: {
+            event_rundown: ["/statistics", "event-rundown"],
+            series_overview: ["/statistics", "series-overview"],
+            time_penalty_summary: ["/statistics", "time-penalty-summary"],
+          },
+        },
       },
       {
         path: "event-rundown",

@@ -174,8 +174,9 @@ function readTestModeConfig(deps: StartupDependencies): TestModeBackendConfig | 
   const path = join(deps.cwd, TEST_MODE_CONFIG);
   if (!deps.fs.existsSync(path)) return undefined;
   const raw = readConfig(deps.fs, path);
-  const cloud = raw.preferredPorts?.cloud;
-  const site = raw.preferredPorts?.site;
+  const rawPorts = raw.preferredPorts ?? raw.ports;
+  const cloud = rawPorts?.cloud;
+  const site = rawPorts?.site;
   if (
     typeof raw.deploymentName !== 'string' ||
     !raw.deploymentName.startsWith('anonymous-') ||

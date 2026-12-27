@@ -1134,9 +1134,14 @@ export class DriverUserDetailComponent implements OnInit {
     for (const line of lines) {
       const trimmedLine = line.trim();
       const driverIdMatch = trimmedLine.match(/^\[\[DRIVER_NOTE_ID:([^\]]+)\]\]$/);
-      if (trimmedLine === "[[USER_NOTE]]" || driverIdMatch) {
+      const legacyDriverMatch = trimmedLine.match(/^\[\[DRIVER_NOTE:(\d+):(.+)\]\]$/);
+      if (trimmedLine === "[[USER_NOTE]]" || driverIdMatch || legacyDriverMatch) {
         flushNote();
-        currentDriverKey = driverIdMatch?.[1] ?? null;
+        currentDriverKey = driverIdMatch
+          ? driverIdMatch[1]
+          : legacyDriverMatch
+            ? `${legacyDriverMatch[1]}-${legacyDriverMatch[2].trim()}`
+            : null;
       } else {
         currentNote.push(line);
       }
@@ -1183,7 +1188,11 @@ export class DriverUserDetailComponent implements OnInit {
 
         const profiles = this.profile()?.profiles || [];
         for (const profile of profiles) {
-          const driverNote = driverNotes.get(profile.driverId) ?? "";
+          const legacyDriverKey = `${profile.driverNumber}-${profile.seriesName}`;
+          const driverNote =
+            driverNotes.get(profile.driverId) ??
+            driverNotes.get(legacyDriverKey) ??
+            "";
 
           mutations.push(
             this.convex.mutation(this.convex.api.drivers.updateNote, {

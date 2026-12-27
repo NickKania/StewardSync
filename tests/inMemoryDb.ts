@@ -1,6 +1,6 @@
-import type { Doc, Id, TableNames } from "../_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { reportCounter } from "../reportCounter";
+import type { Doc, Id, TableNames } from "../convex/_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "../convex/_generated/server";
+import { reportCounter } from "../convex/reportCounter";
 
 type TestHook = (callback: () => void) => void;
 
@@ -15,7 +15,9 @@ export function useTestMode(beforeEach: TestHook, afterEach: TestHook) {
 function enableTestMode() {
   const { inc, count } = reportCounter;
   let reportNumber = 0;
-  reportCounter.inc = async () => { reportNumber++; };
+  reportCounter.inc = async () => {
+    reportNumber++;
+  };
   reportCounter.count = async () => reportNumber;
 
   const originalTestMode = process.env["STEWARDSYNC_TEST_MODE"];
@@ -38,8 +40,13 @@ type Predicate = (row: Row) => boolean;
 
 type DbOperation = (id: string) => Promise<void>;
 
-export function createInMemoryDb(mock: (operation: DbOperation) => DbOperation = (operation) => operation) {
+export function createInMemoryDb<T extends DbOperation = DbOperation>(
+  wrap: (operation: DbOperation) => T = ((operation: DbOperation) => operation) as (
+    operation: DbOperation,
+  ) => T,
+) {
   let nextId = 0;
+  let reportNumber = 0;
   const rows = new Map<string, Row>();
   const tableOf = (id: string) => id.split(":")[0];
 
@@ -53,10 +60,10 @@ export function createInMemoryDb(mock: (operation: DbOperation) => DbOperation =
   const patch = async (id: string, changes: Record<string, unknown>) => {
     Object.assign(rows.get(id)!, changes);
   };
-  const remove = mock(async (id) => {
+  const remove = wrap(async (id) => {
     rows.delete(id);
   });
-  const cancel = mock(async () => {});
+  const cancel = wrap(async () => {});
 
   const query = (table: string) => {
     const predicates: Predicate[] = [];
@@ -113,6 +120,11 @@ export function createInMemoryDb(mock: (operation: DbOperation) => DbOperation =
     return selection;
   };
 
+  reportCounter.inc = async () => {
+    reportNumber++;
+  };
+  reportCounter.count = async () => reportNumber;
+
   const ctx = {
     db: {
       get,
@@ -128,7 +140,12 @@ export function createInMemoryDb(mock: (operation: DbOperation) => DbOperation =
   } as unknown as MutationCtx & QueryCtx;
 
   return {
-    ctx, rows, patch, remove, cancel, query,
+    ctx,
+    rows,
+    patch,
+    remove,
+    cancel,
+    query,
     get: get as <Table extends TableNames>(id: Id<Table>) => Promise<Doc<Table> | null>,
     insert: insert as <Table extends TableNames>(
       table: Table,
