@@ -454,7 +454,18 @@ import { TimeAgoPipe } from "@shared/pipes/date-format.pipe";
                       )
                     }}
                   </th>
-                  <th class="px-6 py-3 font-medium">Status</th>
+                  <th
+                    class="px-6 py-3 font-medium cursor-pointer hover:text-gray-700 dark:hover:text-gray-300"
+                    (click)="sortReviewed('status')"
+                  >
+                    Status{{
+                      getSortArrow(
+                        "status",
+                        reviewedSortColumn(),
+                        reviewedSortDirection()
+                      )
+                    }}
+                  </th>
                   <th class="px-6 py-3 font-medium"></th>
                 </tr>
               </thead>
@@ -735,6 +746,8 @@ export class ReviewDashboardComponent implements OnInit, OnDestroy {
         return new Date(report.reportDate || 0);
       case "reviews":
         return report.reviewCount || 0;
+      case "status":
+        return "Reviewed";
       default:
         return "";
     }
