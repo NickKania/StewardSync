@@ -70,62 +70,68 @@ if [ "$(realpath "$PROD_ENV_FILE")" = "$(realpath "$DEV_ENV_FILE")" ]; then
   exit 1
 fi
 
-read_env_value() {
-  # Parse without sourcing the file. As in dotenv, the last assignment wins.
-  awk -v key="$2" '
-    sub("^[[:space:]]*(export[[:space:]]+)?" key "[[:space:]]*=[[:space:]]*", "") {
-      if (match($0, /^"([^"\\]|\\.)*"|^\047([^\047\\]|\\.)*\047|^`[^`]*`/)) {
-        value = substr($0, 2, RLENGTH - 2)
-      } else {
-        sub(/#.*/, "")
-        value = $0
-      }
-      sub(/[[:space:]]+$/, "", value)
+# Keep credentials inside Bun. Convex --env-file uses dotenv.parse (last assignment wins).
+bun -e '
+import { readFileSync } from "node:fs";
+import { parse } from "dotenv";
+
+function refuse(reason) {
+  console.error("Refusing to sync because " + reason + ".");
+  process.exit(1);
+}
+
+function target(value) {
+  const name = value?.trim().split("|", 1)[0].replace(/\/+$/, "");
+  if (!name) return "";
+  const cloud = name.match(/^https?:\/\/([^/]+)\.convex\.cloud$/i);
+  return cloud ? cloud[1].toLowerCase() : name.replace(/^(prod|dev|preview|local):/, "");
+}
+
+function deployment(path, role) {
+  let contents;
+  try {
+    contents = readFileSync(path, "utf8");
+  } catch {
+    refuse("the " + role + " env file could not be read");
+  }
+  const env = parse(contents);
+  const selectors = ["CONVEX_DEPLOY_KEY", "CONVEX_DEPLOYMENT", "CONVEX_URL", "CONVEX_SELF_HOSTED_URL"];
+  const targets = new Set(selectors.map(key => target(env[key])).filter(Boolean));
+  // A self-hosted admin key is a credential, never a deployment identifier.
+  if (!targets.size) {
+    if (env.CONVEX_SELF_HOSTED_ADMIN_KEY) {
+      refuse("the " + role + " env file has a self-hosted admin key but no deployment selector");
     }
-    END { print value }
-  ' "$1"
+    refuse("the " + role + " env file has no identifiable deployment");
+  }
+  if (env.PUBLIC_CONVEX_URL) targets.add(target(env.PUBLIC_CONVEX_URL));
+
+  if (role === "development") {
+    // Give duplicate keys distinct names for a second full dotenv pass. This
+    // preserves multiline quoting while exposing shadowed production values.
+    let index = 0;
+    const numbered = contents.replace(/\bCONVEX_DEPLOY(?:_KEY|MENT)\b/g, key => key + "_" + index++);
+    const shadowedProduction = Object.entries(parse(numbered)).some(([key, value]) =>
+      /^CONVEX_DEPLOY(?:_KEY|MENT)_\d+$/.test(key) && value.trim().startsWith("prod:")
+    );
+    if (shadowedProduction || selectors.some(key => env[key]?.trim().startsWith("prod:"))) {
+      refuse("development selects a production deployment");
+    }
+  }
+  return { key: env.CONVEX_DEPLOY_KEY, targets };
 }
 
-deployment_target() {
-  local target="${1%%|*}"
-  while [[ "$target" == */ ]]; do target="${target%/}"; done
-  case "$target" in
-    prod:*|dev:*|preview:*|local:*) target="${target#*:}" ;;
-    https://*.convex.cloud|http://*.convex.cloud)
-      target="${target#*://}"
-      target="${target%.convex.cloud}"
-      ;;
-  esac
-  printf '%s' "$target"
+const production = deployment(process.argv[1], "production");
+const development = deployment(process.argv[2], "development");
+if (production.key && production.key === development.key) {
+  refuse("production and development use the same deploy key");
 }
-
-selectors=(CONVEX_DEPLOY_KEY CONVEX_DEPLOYMENT CONVEX_URL CONVEX_SELF_HOSTED_URL PUBLIC_CONVEX_URL)
-production_targets=()
-for selector in "${selectors[@]}"; do
-  value="$(read_env_value "$PROD_ENV_FILE" "$selector")"
-  if [[ "$selector" == CONVEX_DEPLOY_KEY ]]; then production_key="$value"; fi
-  production_targets+=("$(deployment_target "$value")")
-done
-
-for selector in "${selectors[@]}"; do
-  value="$(read_env_value "$DEV_ENV_FILE" "$selector")"
-  [[ -n "$value" ]] || continue
-  if [[ "$value" == prod:* ]]; then
-    echo "Refusing to sync because development selects a production deployment ($selector)." >&2
-    exit 1
-  fi
-  if [[ "$selector" == CONVEX_DEPLOY_KEY && "$value" == "$production_key" ]]; then
-    echo "Refusing to sync because production and development use the same deploy key." >&2
-    exit 1
-  fi
-  target="$(deployment_target "$value")"
-  for production_target in "${production_targets[@]}"; do
-    if [[ -n "$target" && "$target" == "$production_target" ]]; then
-      echo "Refusing to sync because production and development resolve to the same deployment ($selector)." >&2
-      exit 1
-    fi
-  done
-done
+for (const name of development.targets) {
+  if (name && production.targets.has(name)) {
+    refuse("production and development resolve to the same deployment");
+  }
+}
+' -- "$PROD_ENV_FILE" "$DEV_ENV_FILE"
 
 if command -v nvm >/dev/null 2>&1; then
   nvm use 20

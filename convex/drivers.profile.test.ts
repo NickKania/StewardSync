@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { Doc } from "./_generated/dataModel";
 import { createInMemoryDb, useTestMode } from "../tests/inMemoryDb";
-import { getDriverStats, getUserProfile, getById, getPenaltyHistory } from "./drivers";
+import { getDriverStats, getUserProfile, getById, getPenaltyHistory, updateUserAssociation } from "./drivers";
 import { stageScenario } from "./testMode";
 import { asActor, testHandler } from "../tests/session";
 
@@ -416,4 +416,32 @@ describe("grouped driver profile report counts", () => {
       expect(profile!.profiles[0].penalties).toMatchObject(expected);
     }
   });
+});
+
+describe("Steam moderation during driver reassignment", () => {
+  for (const moderation of [
+    { isBanned: true, note: "Suspended" },
+    { isBanned: true },
+    { isBanned: false, note: "Warning" },
+  ]) {
+    it(`blocks unlink and preserves ${JSON.stringify(moderation)} on relink`, async () => {
+      const state = createInMemoryDb();
+      const createdAt = Date.now();
+      const roleId = await state.insert("roles", { name: "league_manager", displayName: "Manager" });
+      const userId = await state.insert("users", { name: "Manager", roleId, createdAt });
+      const newUserId = await state.insert("users", { name: "New owner", roleId, createdAt });
+      const steamId = "steam-1";
+      const driverId = await state.insert("drivers", { driverName: "Driver", steamId, userId, createdAt });
+      const mappingId = await state.insert("steamUserMappings", { steamId, userId, createdAt, ...moderation });
+      const associate = asActor(updateUserAssociation, userId)._handler;
+
+      await expect(associate(state.ctx, { userId, driverId })).rejects.toThrow("Cannot unlink");
+      expect(await state.get(driverId)).toMatchObject({ userId });
+      expect(await state.get(mappingId)).toMatchObject({ userId, ...moderation });
+
+      await associate(state.ctx, { userId, driverId, newUserId });
+      expect(await state.get(driverId)).toMatchObject({ userId: newUserId });
+      expect(await state.get(mappingId)).toMatchObject({ userId: newUserId, ...moderation });
+    });
+  }
 });

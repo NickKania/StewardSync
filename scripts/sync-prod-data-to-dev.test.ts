@@ -52,7 +52,7 @@ if [ "\${1:-}" = "x" ] && [ "\${2:-}" = "convex" ] && [ "\${3:-}" = "export" ]; 
   cp "$FIXTURE_ZIP" "$path"
   exit 0
 fi
-if [ "\${1:-}" = "scripts/sanitize-convex-export.ts" ]; then
+if [ "\${1:-}" = "-e" ] || [ "\${1:-}" = "scripts/sanitize-convex-export.ts" ]; then
   exec "$REAL_BUN" "$@"
 fi
 if [ "\${1:-}" = "x" ] && [ "\${2:-}" = "convex" ] && [ "\${3:-}" = "import" ]; then
@@ -68,13 +68,13 @@ exit 1
   const prodEnv = join(root, "production.env");
   const devEnv = join(root, "development.env");
   await writeFile(prodEnv, "CONVEX_DEPLOY_KEY=prod:one|secret\nCONVEX_URL=https://one.convex.cloud\nPUBLIC_CONVEX_URL='https://example.org/#one'\n");
-  await writeFile(devEnv, "CONVEX_DEPLOY_KEY=dev:two|secret\nCONVEX_DEPLOYMENT=dev:two # team: bar\nPUBLIC_CONVEX_URL='https://example.org/#two'\n");
+  await writeFile(devEnv, "NOTES=\"first\nCONVEX_DEPLOY_KEY=prod:ignored|secret\nlast\"\nCONVEX_DEPLOY_KEY=dev:two|secret\nCONVEX_DEPLOYMENT=dev:two # team: bar\nPUBLIC_CONVEX_URL='https://example.org/#two'\n");
 
   const result = Bun.spawnSync(["bash", "scripts/sync-prod-data-to-dev.sh", "--yes"], {
     cwd: process.cwd(),
     env: {
       ...process.env,
-      PATH: `${fakeBin}:${process.env.PATH}`,
+      PATH: `${fakeBin}:${process.env["PATH"]}`,
       FIXTURE_ZIP: fixtureZip,
       IMPORT_LIST: importList,
       IMPORTED_USERS: importedUsers,
@@ -115,6 +115,19 @@ it("refuses production and development env files that resolve to the same deploy
 });
 
 it.each([
+  ["colon production key", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOY_KEY: prod:sample|example"],
+  ["colon deployment", "CONVEX_URL=https://same.convex.cloud", "CONVEX_DEPLOYMENT: dev:same"],
+  ["shadowed production key", "CONVEX_DEPLOYMENT=prod:one",
+    "CONVEX_DEPLOY_KEY=prod:sample|secret\nCONVEX_DEPLOY_KEY: dev:two|secret"],
+  ["effective production key", "CONVEX_DEPLOYMENT=prod:one",
+    "CONVEX_DEPLOY_KEY=dev:two|secret\nCONVEX_DEPLOY_KEY: prod:sample|secret"],
+  ["last source assignment", "CONVEX_DEPLOYMENT=prod:one\nCONVEX_DEPLOYMENT: prod:two", "CONVEX_DEPLOYMENT=dev:two"],
+  ["multiline quoted key", 'CONVEX_DEPLOY_KEY="opaque#secret\nsecond"', 'export CONVEX_DEPLOY_KEY: "opaque#secret\nsecond" # key'],
+  ["empty destination", "CONVEX_DEPLOYMENT=prod:one", ""],
+  ["empty source", "", "CONVEX_DEPLOYMENT=dev:two"],
+  ["unknown destination", "CONVEX_DEPLOYMENT=prod:one", "OTHER=secret\nCONVEX_URL="],
+  ["admin key alone", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_SELF_HOSTED_ADMIN_KEY: secret"],
+  ["public URL alone", "PUBLIC_CONVEX_URL=https://one.convex.cloud", "CONVEX_DEPLOYMENT=dev:two"],
   ["copied production key", "CONVEX_DEPLOY_KEY=prod:foo|secret", "CONVEX_DEPLOY_KEY=prod:foo|secret"],
   ["copied opaque key", "CONVEX_DEPLOY_KEY=opaque-secret\nCONVEX_URL=https://one.convex.cloud",
     "CONVEX_DEPLOY_KEY=opaque-secret\nCONVEX_URL=https://two.convex.cloud"],
@@ -126,7 +139,7 @@ it.each([
   ["name and key", "CONVEX_DEPLOYMENT=foo", "CONVEX_DEPLOY_KEY=dev:foo|secret"],
   ["rotated keys", "CONVEX_DEPLOY_KEY=dev:foo|secret", "CONVEX_DEPLOY_KEY=dev:foo|rotated"],
   ["self-hosted and public URLs", "CONVEX_SELF_HOSTED_URL=https://example.org/",
-    "PUBLIC_CONVEX_URL=https://example.org # local"],
+    "CONVEX_DEPLOYMENT=dev:two\nPUBLIC_CONVEX_URL=https://example.org # local"],
   ["unrelated production key", "CONVEX_DEPLOYMENT=prod:one", "export CONVEX_DEPLOY_KEY='prod:two|secret' # key"],
   ["unrelated production name", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOYMENT=prod:two"],
 ])("refuses %s before invoking Convex", async (_, production, development) => {
@@ -136,15 +149,20 @@ it.each([
   const devEnv = join(root, "dev.env");
   await writeFile(prodEnv, production);
   await writeFile(devEnv, development);
-  await writeFile(join(root, "bun"), '#!/bin/sh\ntouch "$CALL_MARKER"\nexit 99\n', { mode: 0o755 });
+  await writeFile(join(root, "bun"), `#!/bin/sh
+if [ "$1" = "-e" ]; then exec "$REAL_BUN" "$@"; fi
+touch "$CALL_MARKER"
+exit 99
+`, { mode: 0o755 });
   const result = Bun.spawnSync(["bash", "scripts/sync-prod-data-to-dev.sh", "--yes"], {
     env: {
-      ...process.env, PATH: `${root}:${process.env.PATH}`, CALL_MARKER: join(root, "called"),
+      ...process.env, PATH: `${root}:${process.env["PATH"]}`, CALL_MARKER: join(root, "called"),
+      REAL_BUN: process.execPath,
       PROD_ENV_FILE: prodEnv, DEV_ENV_FILE: devEnv, EXPORT_DIR: join(root, "exports"),
     },
   });
   expect(result.exitCode).toBe(1);
   expect(result.stderr.toString()).toContain("Refusing to sync");
-  expect(result.stderr.toString()).not.toContain("secret");
+  expect(result.stdout.toString() + result.stderr.toString()).not.toMatch(/secret|example\b/);
   expect(await readdir(root)).not.toContain("called");
 });

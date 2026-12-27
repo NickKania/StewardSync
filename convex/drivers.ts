@@ -964,6 +964,12 @@ export const updateUserAssociation = protectedMutation("userId")({
           });
         }
       } else if (mapping && mapping.userId === driver.userId) {
+        // A Steam mapping requires an owner, even when only its moderation history remains.
+        if (mapping.isBanned || mapping.note) {
+          throw new UserFacingError(
+            "Cannot unlink a Steam account with a ban or moderation note. Reassign it directly to another user.",
+          );
+        }
         await ctx.db.delete(mapping._id);
       }
     }

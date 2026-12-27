@@ -3,7 +3,7 @@ import { create, update, updateWithSecondSteward } from "./reviews";
 import { asActor } from "../tests/session";
 
 const roleFor = (id: string) => id === "headSteward" ? "head_steward" : "steward";
-const createHandler = (ctx: any, args: any) => asActor(create as any, args.userId, roleFor(args.userId))._handler(ctx, args);
+const createHandler = (ctx: any, args: any) => asActor(create, args.userId, roleFor(args.userId))._handler(ctx, args);
 const updateHandler = (ctx: any, args: any) => asActor(update as any, args.userId, roleFor(args.userId))._handler(ctx, args);
 const updateSecondHandler = (ctx: any, args: any) => asActor(updateWithSecondSteward as any, args.userId, roleFor(args.userId))._handler(ctx, args);
 
@@ -141,7 +141,7 @@ describe("review provenance after a reported-driver change", () => {
       atFaultDriverId: "dNew",
     });
 
-    expect(result.success).toBe(true);
+    if (!result.success) throw new Error(result.error);
     expect(byId.get("rep1").status).toBe("reviewed");
     expect(byId.get(result.data).assessedReportedDriverId).toBe("dNew");
   });
@@ -303,7 +303,7 @@ describe("second steward validation and relinking", () => {
         ...assessment, userId: primary.userId, reportId: primary.reportId, secondStewardId,
       });
       expect(created).toMatchObject({ success: false, error: expect.stringContaining(message) });
-      expect(tables.reviews).toHaveLength(0);
+      expect(tables["reviews"]).toHaveLength(0);
       expect(byId.get("rep1").status).toBe("pending");
 
       const reviewId = await ctx.db.insert("reviews", { userId: primary.userId, reportId: "rep1" });
@@ -311,8 +311,8 @@ describe("second steward validation and relinking", () => {
         ...assessment, userId: "headSteward", reviewId, secondStewardId,
       });
       expect(updated).toMatchObject({ success: false, error: expect.stringContaining(message) });
-      expect(tables.reviews).toEqual([{ ...primary, _id: reviewId }]);
-      expect(tables.changeHistory).toHaveLength(0);
+      expect(tables["reviews"]).toEqual([{ ...primary, _id: reviewId }]);
+      expect(tables["changeHistory"]).toHaveLength(0);
     });
   }
 
@@ -322,14 +322,94 @@ describe("second steward validation and relinking", () => {
       const result = await createHandler(ctx, {
         ...assessment, userId: primary.userId, reportId: primary.reportId, secondStewardId,
       });
-      expect(result.success).toBe(true);
-      expect(tables.reviews).toHaveLength(2);
+      if (!result.success) throw new Error(result.error);
+      expect(tables["reviews"]).toHaveLength(2);
       expect(byId.get(byId.get(result.data).linkedReviewId)).toMatchObject({
         userId: secondStewardId, linkedReviewId: result.data,
       });
       expect(byId.get("rep1").status).toBe("reviewed");
     });
   }
+
+  for (const paired of [false, true]) {
+    it(`requires elevated access to adopt a ${paired ? "paired" : "solo"} assessment`, async () => {
+      const { ctx, tables, byId } = makeDb(seedBase([
+        { ...primary },
+        { _id: "b", reportId: "rep1", userId: "stewardB", reviewNotes: "original",
+          linkedReviewId: paired ? "c" : undefined },
+        ...(paired ? [{ _id: "c", reportId: "rep1", userId: "head", linkedReviewId: "b" }] : []),
+      ]));
+      const before = structuredClone(tables);
+      const args = { ...assessment, reviewId: "a", secondStewardId: "stewardB" };
+      await expect(updateSecondHandler(ctx, { ...args, userId: primary.userId })).rejects.toThrow("Unauthorized");
+      expect(tables).toEqual(before);
+
+      await updateSecondHandler(ctx, { ...args, userId: "headSteward" });
+      expect(byId.get("a").linkedReviewId).toBe("b");
+      expect(byId.get("b")).toMatchObject({ ...assessment, linkedReviewId: "a" });
+      if (paired) expect(byId.get("c").linkedReviewId).toBeUndefined();
+    });
+  }
+
+  for (const owner of ["stewardA", "stewardB"]) {
+    it(`rejects a third-party at-fault driver owned by ${owner} on create and both updates`, async () => {
+      const { ctx, tables, byId } = makeDb(seedBase([]));
+      byId.get("dOld").userId = owner;
+      const joint = { ...assessment, secondStewardId: "stewardB" };
+      const conflict = { success: false, error: expect.stringContaining("at-fault driver") };
+      expect(await createHandler(ctx, {
+        ...joint, reportId: "rep1", userId: primary.userId, atFaultDriverId: "dOld",
+      })).toMatchObject(conflict);
+      expect(tables["reviews"]).toHaveLength(0);
+
+      const reviewId = await ctx.db.insert("reviews", {
+        reportId: "rep1", userId: primary.userId, atFaultDriverId: "dOld",
+      });
+      const args = { reviewId, userId: "headSteward" };
+      const before = structuredClone(tables);
+      expect(await updateSecondHandler(ctx, { ...joint, ...args })).toMatchObject(conflict);
+      expect(tables).toEqual(before);
+
+      const linkedReviewId = await ctx.db.insert("reviews", {
+        reportId: "rep1", userId: "stewardB", linkedReviewId: reviewId,
+      });
+      await ctx.db.patch(reviewId, { linkedReviewId });
+      const linkedBefore = structuredClone(tables);
+      expect(await updateHandler(ctx, { ...args, atFaultDriverId: "dOld" })).toMatchObject(conflict);
+      expect(tables).toEqual(linkedBefore);
+    });
+  }
+
+  it("checks a partner's retained driver before reassigning a joint review", async () => {
+    const { ctx, tables, byId } = makeDb(seedBase([
+      { ...primary, linkedReviewId: "b" },
+      { _id: "b", userId: "head", reportId: "rep1", linkedReviewId: "a", atFaultDriverId: "dOld" },
+    ]));
+    byId.get("dOld").userId = "stewardB";
+    const before = structuredClone(tables);
+    const result = await updateSecondHandler(ctx, {
+      ...assessment, userId: primary.userId, reviewId: "a", secondStewardId: "stewardB",
+    });
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining("at-fault driver") });
+    expect(tables).toEqual(before);
+  });
+
+  it("ignores an at-fault driver when no driver is at fault", async () => {
+    const { ctx, tables, byId } = makeDb(seedBase([]));
+    byId.get("dOld").userId = primary.userId;
+    const args = { ...assessment, userId: primary.userId, atFaultDriverId: "dOld", isNoDriverAtFault: true };
+    const result = await createHandler(ctx, { ...args, reportId: "rep1" });
+    if (!result.success) throw new Error(result.error);
+    const reviewId = result.data;
+    expect(byId.get(reviewId).atFaultDriverId).toBeUndefined();
+    expect(await updateHandler(ctx, { ...args, reviewId })).toBe(reviewId);
+    await updateSecondHandler(ctx, { ...args, reviewId, secondStewardId: "stewardB" });
+    expect(tables["reviews"]).toHaveLength(2);
+    for (const review of tables["reviews"]) {
+      expect(review.isNoDriverAtFault).toBeTrue();
+      expect(review.atFaultDriverId).toBeUndefined();
+    }
+  });
 
   for (const linked of [false, true]) {
     it(`relinks a previously ${linked ? "paired" : "solo"} review without orphaning either partner`, async () => {
@@ -340,7 +420,7 @@ describe("second steward validation and relinking", () => {
         { _id: "d", userId: "manager", reportId: "rep1", linkedReviewId: "c" },
       ]));
       await updateSecondHandler(ctx, {
-        ...assessment, reviewId: "a", userId: primary.userId, secondStewardId: "head",
+        ...assessment, reviewId: "a", userId: "headSteward", secondStewardId: "head",
       });
       expect(byId.get("a").linkedReviewId).toBe("c");
       expect(byId.get("c")).toMatchObject({ linkedReviewId: "a", ...assessment });
@@ -349,7 +429,7 @@ describe("second steward validation and relinking", () => {
         expect(byId.get("b").linkedReviewId).toBeUndefined();
         expect(byId.get("b").userId).toBe("stewardB");
       }
-      expect(tables.reviews).toHaveLength(linked ? 4 : 3);
+      expect(tables["reviews"]).toHaveLength(linked ? 4 : 3);
     });
   }
 });
