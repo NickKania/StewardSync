@@ -83,8 +83,19 @@ function refuse(reason) {
 function target(value) {
   const name = value?.trim().split("|", 1)[0].replace(/\/+$/, "");
   if (!name) return "";
-  const cloud = name.match(/^https?:\/\/([^/]+)\.convex\.cloud$/i);
-  return cloud ? cloud[1].toLowerCase() : name.replace(/^(prod|dev|preview|local):/, "");
+  if (/^https?:\/\//i.test(name)) {
+    try {
+      const url = new URL(name);
+      const cloud = url.hostname.match(/^([^.]+)\.convex\.cloud$/i);
+      if (cloud && !url.port && (url.pathname === "/" || url.pathname === "")) {
+        return cloud[1].toLowerCase();
+      }
+      return url.origin + url.pathname.replace(/\/+$/, "");
+    } catch {
+      // Fall through to raw string normalization.
+    }
+  }
+  return name.replace(/^(prod|dev|preview|local):/, "").toLowerCase();
 }
 
 function deployment(path, role) {

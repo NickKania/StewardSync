@@ -67,8 +67,8 @@ exit 1
   await chmod(fakeBun, 0o755);
   const prodEnv = join(root, "production.env");
   const devEnv = join(root, "development.env");
-  await writeFile(prodEnv, "CONVEX_DEPLOY_KEY=prod:one|secret\nCONVEX_URL=https://one.convex.cloud\nPUBLIC_CONVEX_URL='https://example.org/#one'\n");
-  await writeFile(devEnv, "NOTES=\"first\nCONVEX_DEPLOY_KEY=prod:ignored|secret\nlast\"\nCONVEX_DEPLOYMENT_TOKEN=dev:two|secret\nPUBLIC_CONVEX_URL='https://example.org/#two'\n");
+  await writeFile(prodEnv, "CONVEX_DEPLOY_KEY=prod:one|secret\nCONVEX_URL=https://one.convex.cloud\nPUBLIC_CONVEX_URL='https://prod.example.org/#one'\n");
+  await writeFile(devEnv, "NOTES=\"first\nCONVEX_DEPLOY_KEY=prod:ignored|secret\nlast\"\nCONVEX_DEPLOYMENT_TOKEN=dev:two|secret\nPUBLIC_CONVEX_URL='https://dev.example.org/#two'\n");
 
   const result = Bun.spawnSync(["bash", "scripts/sync-prod-data-to-dev.sh", "--yes"], {
     cwd: process.cwd(),
@@ -154,6 +154,14 @@ it.each([
   ["rotated keys", "CONVEX_DEPLOY_KEY=dev:foo|secret", "CONVEX_DEPLOY_KEY=dev:foo|rotated"],
   ["self-hosted and public URLs", "CONVEX_SELF_HOSTED_URL=https://example.org/",
     "CONVEX_DEPLOYMENT=dev:two\nPUBLIC_CONVEX_URL=https://example.org # local"],
+  ["self-hosted default HTTPS port", "CONVEX_SELF_HOSTED_URL=https://racing.example.org",
+    "CONVEX_SELF_HOSTED_URL=https://racing.example.org:443/"],
+  ["self-hosted default HTTP port and hostname casing", "CONVEX_SELF_HOSTED_URL=http://Racing.Example.ORG:80/",
+    "CONVEX_SELF_HOSTED_URL=HTTP://racing.example.org"],
+  ["self-hosted URL differing only by fragment", "CONVEX_SELF_HOSTED_URL='https://racing.example.org/#prod'",
+    "CONVEX_SELF_HOSTED_URL='https://racing.example.org/#dev'"],
+  ["cloud URL with default port and casing", "CONVEX_DEPLOY_KEY=prod:foo|secret",
+    "CONVEX_URL=HTTPS://FOO.CONVEX.CLOUD:443/"],
   ["unrelated production key", "CONVEX_DEPLOYMENT=prod:one", "export CONVEX_DEPLOY_KEY='prod:two|secret' # key"],
   ["unrelated production name", "CONVEX_DEPLOYMENT=prod:one", "CONVEX_DEPLOYMENT=prod:two"],
 ])("refuses %s before invoking Convex", async (_, production, development) => {
