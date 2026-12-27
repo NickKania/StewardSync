@@ -1311,6 +1311,67 @@ export const listDashboard = query({
   },
 });
 
+export const getDriverFinalizedReports = query({
+  args: {
+    driverId: v.id("drivers"),
+    limit: v.optional(v.number()),
+    skip: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const actor = ctx.actor;
+    if (!isStaff(ctx)) {
+      const driver = await ctx.db.get(args.driverId);
+      if (!driver || driver.userId !== actor.userId) throw new UserFacingError("Report not found");
+    }
+    let reports = await ctx.db
+      .query("reports")
+      .withIndex("by_reporting_driver", (q) =>
+        q.eq("reportingDriverId", args.driverId),
+      )
+      .filter((q) => q.eq(q.field("status"), "finalized"))
+      .order("desc")
+      .collect();
+
+    const total = reports.length;
+
+    if (args.skip) {
+      reports = reports.slice(args.skip);
+    }
+    if (args.limit) {
+      reports = reports.slice(0, args.limit);
+    }
+
+    const populatedReports = await Promise.all(
+      reports.map(async (report) => {
+        const reportingDriver = report.reportingDriverId
+          ? await ctx.db.get(report.reportingDriverId)
+          : null;
+        const reportedDriver = report.reportedDriverId
+          ? await ctx.db.get(report.reportedDriverId)
+          : null;
+        const event = report.eventId ? await ctx.db.get(report.eventId) : null;
+        const race = report.raceId ? await ctx.db.get(report.raceId) : null;
+
+        let appliedPenaltyObj = null;
+        if (report.appliedPenalty) {
+          appliedPenaltyObj = await getPenalty(ctx, report.appliedPenalty);
+        }
+
+        return {
+          ...visibleReport(ctx, report),
+          reportingDriver: publicDriver(reportingDriver, isStaff(ctx)),
+          reportedDriver: publicDriver(reportedDriver, isStaff(ctx)),
+          event,
+          race,
+          appliedPenalty: appliedPenaltyObj,
+        };
+      }),
+    );
+
+    return { reports: populatedReports, total };
+  },
+});
+
 export const getDriverIndividualPenalties = query({
   args: { driverId: v.id("drivers") },
   handler: async (ctx, args) => {

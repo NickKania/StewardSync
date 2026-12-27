@@ -3,7 +3,7 @@ import type { Doc } from "./_generated/dataModel";
 import { createInMemoryDb, useTestMode } from "../tests/inMemoryDb";
 import { getDriverStats, getUserProfile, getById } from "./drivers";
 import { stageScenario } from "./testMode";
-import { asActor } from "../tests/session";
+import { asActor, testHandler } from "../tests/session";
 
 describe("grouped driver profile report counts", () => {
   useTestMode(beforeEach, afterEach);
@@ -297,12 +297,12 @@ describe("grouped driver profile report counts", () => {
 
   it("matches grouped and standalone counts across staged review_workflow and race_ban_review fixtures", async () => {
     const state = createInMemoryDb();
-    const review = await stageScenario._handler(state.ctx, {
+    const review = await testHandler(stageScenario)(state.ctx, {
       scenario: "review_workflow",
       scenarioId: "profile-check-review",
       resetScenario: false,
     });
-    const raceBan = await stageScenario._handler(state.ctx, {
+    const raceBan = await testHandler(stageScenario)(state.ctx, {
       scenario: "race_ban_review",
       scenarioId: "profile-check-race-ban",
       resetScenario: false,

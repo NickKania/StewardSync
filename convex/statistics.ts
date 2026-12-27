@@ -298,6 +298,115 @@ export const getEventRundownInternal = internalQuery({
   handler: getEventRundownHandler,
 });
 
+/**
+ * Debug function to identify driver mismatches in Event Rundown.
+ *
+ * Use this to investigate cases where a driver appears to be
+ * pulling in data from the wrong event/series.
+ */
+export const debugEventRundownDriverMismatches = query({
+  args: { eventId: v.id("events") },
+  handler: async (ctx, args) => {
+    requireStaff(ctx);
+    const get = cacheQueryDocuments(ctx.db);
+    const event = await get(args.eventId);
+    if (!event) {
+      return { error: "Event not found" };
+    }
+
+    const races = await ctx.db
+      .query("races")
+      .withIndex("by_event", (q) => q.eq("eventId", args.eventId))
+      .collect();
+
+    const eventSeriesId = event.seriesId;
+    const driversInSeries = await ctx.db
+      .query("drivers")
+      .withIndex("by_championship", (q) => q.eq("championshipId", eventSeriesId))
+      .collect();
+
+    const mismatches: any[] = [];
+    const correct: any[] = [];
+
+    const reportsByRace = await getEventReportsByRace(ctx, args.eventId);
+    for (const race of races) {
+      const raceReports = reportsByRace.get(race._id) ?? [];
+
+      for (const report of raceReports) {
+        if (report.status !== "finalized" && report.status !== "reviewed") {
+          continue;
+        }
+
+        const atFaultDriverId = report.atFaultDriverId;
+        if (!atFaultDriverId) {
+          continue;
+        }
+        const driver = await get(atFaultDriverId);
+
+        if (!driver) {
+          continue;
+        }
+
+        const isMismatch = driver.championshipId !== eventSeriesId;
+
+        // Get driver class display name for debug
+        let driverClassDisplayName = "N/A";
+        if (driver.driverClassId) {
+          const driverClass = await get(driver.driverClassId);
+          driverClassDisplayName = driverClass?.displayName || "N/A";
+        }
+
+        const entry = {
+          reportId: report._id.toString(),
+          reportStatus: report.status,
+          driverId: driver._id.toString(),
+          driverName: driver.driverName,
+          driverClass: driverClassDisplayName,
+          driverChampionshipId: driver.championshipId?.toString() || "None",
+          eventSeriesId: eventSeriesId.toString(),
+          eventId: args.eventId.toString(),
+          eventSeriesName: (await get(eventSeriesId))?.name ?? "Unknown",
+          raceNumber: race.raceNumber,
+          reason: isMismatch
+            ? "Driver belongs to different series than event"
+            : "Correct",
+        };
+
+        if (isMismatch) {
+          mismatches.push(entry);
+        } else {
+          correct.push(entry);
+        }
+      }
+    }
+
+    // Build drivers in series with class display names
+    const driversInSeriesWithClass = await Promise.all(
+      driversInSeries.map(async (d) => {
+        const driverClass = d.driverClassId ? await get(d.driverClassId) : null;
+        return {
+          driverId: d._id.toString(),
+          driverName: d.driverName,
+          driverClass: driverClass?.displayName || "N/A",
+          championshipId: d.championshipId?.toString() || "None",
+        };
+      })
+    );
+
+    return {
+      eventId: args.eventId.toString(),
+      eventName: event.trackName,
+      eventSeriesId: eventSeriesId.toString(),
+      driversInSeries: driversInSeriesWithClass,
+      mismatches,
+      correct,
+      totalReportsInEvent: correct.length + mismatches.length,
+      mismatchCount: mismatches.length,
+      correctCount: correct.length,
+    };
+  },
+});
+
 export const getSeriesLicensePoints = query({
   args: { seriesId: v.id("series") },
   handler: async (ctx, args) => {
@@ -504,6 +613,89 @@ export const getSeriesOverview = query({
       })),
     );
     return { points, legend };
+  },
+});
+
+/**
+ * Debug function to identify driver series mismatches in statistics.
+ *
+ * Use this to investigate cases where a driver appears to be
+ * pulling in data from the wrong series.
+ */
+export const debugSeriesDriverMismatches = query({
+  args: { seriesId: v.id("series") },
+  handler: async (ctx, args) => {
+    requireStaff(ctx);
+    const get = cacheQueryDocuments(ctx.db);
+    const drivers = await ctx.db
+      .query("drivers")
+      .withIndex("by_championship", (q) =>
+        q.eq("championshipId", args.seriesId),
+      )
+      .collect();
+
+    const allDriverSeriesPenalties = await ctx.db
+      .query("driverSeriesPenalties")
+      .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
+      .collect();
+
+    const mismatches: any[] = [];
+    const correct: any[] = [];
+
+    for (const dsp of allDriverSeriesPenalties) {
+      const driver = await get(dsp.driverId);
+      const seriesPenalty = await get(dsp.seriesPenaltyId);
+
+      const isMismatch = !driver || driver.championshipId !== args.seriesId;
+
+      // Get driver class display name
+      const driverClassDbg = driver?.driverClassId ? await get(driver.driverClassId) : null;
+
+      const entry = {
+        driverSeriesPenaltyId: dsp._id.toString(),
+        driverId: dsp.driverId.toString(),
+        driverName: driver?.driverName || "Driver not found",
+        driverClass: driverClassDbg?.displayName || "N/A",
+        driverChampionshipId: driver?.championshipId?.toString() || "None",
+        seriesId: dsp.seriesId.toString(),
+        penaltyName: seriesPenalty?.penaltyName || "Unknown",
+        isServed: dsp.isServed,
+        reason: isMismatch
+          ? !driver
+            ? "Driver not found"
+            : "Driver championship does not match series"
+          : "Correct",
+      };
+
+      if (isMismatch) {
+        mismatches.push(entry);
+      } else {
+        correct.push(entry);
+      }
+    }
+
+    // Build drivers in series with class display names
+    const driversInSeriesWithClass = await Promise.all(
+      drivers.map(async (d) => {
+        const driverClass = d.driverClassId ? await get(d.driverClassId) : null;
+        return {
+          driverId: d._id.toString(),
+          driverName: d.driverName,
+          driverClass: driverClass?.displayName || "N/A",
+          championshipId: d.championshipId?.toString() || "None",
+        };
+      })
+    );
+
+    return {
+      querySeriesId: args.seriesId.toString(),
+      driversInSeries: driversInSeriesWithClass,
+      mismatches,
+      correct,
+      totalDriverSeriesPenalties: allDriverSeriesPenalties.length,
+      mismatchCount: mismatches.length,
+      correctCount: correct.length,
+    };
   },
 });
 

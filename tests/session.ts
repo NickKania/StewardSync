@@ -1,4 +1,5 @@
 import type { RegisteredMutation, RegisteredQuery } from "convex/server";
+import type { MutationCtx } from "../convex/_generated/server";
 
 export const SESSION_TOKEN = "ss_sess_" + "ab".repeat(32);
 const SESSION_ROLE = "fixture-session-role";
@@ -33,14 +34,31 @@ export function withSession<Ctx extends { db: object }>(ctx: Ctx, userId = "acto
   return { ...ctx, db };
 }
 
-export function asActor<A extends Record<string, unknown>, R>(
-  endpoint: RegisteredQuery<"public", A, R> | RegisteredMutation<"public", A, R>,
+/** Convex exposes _handler at runtime but omits it from the published declarations. */
+type Endpoint = { isQuery: true } | { isMutation: true };
+type Handler<T> = T extends RegisteredQuery<infer _Visibility, infer A, infer R>
+  ? (ctx: MutationCtx, args: A) => R
+  : T extends RegisteredMutation<infer _Visibility, infer A, infer R>
+    ? (ctx: MutationCtx, args: A) => R
+    : never;
+
+export function testHandler<T extends Endpoint>(endpoint: T): Handler<T> {
+  return (endpoint as unknown as { _handler: Handler<T> })._handler;
+}
+
+export function asActor<T extends Endpoint & { isPublic: true }>(
+  endpoint: T,
   userId = "actor",
   role = "league_manager",
 ) {
+  type Args = Omit<Parameters<Handler<T>>[1], "sessionToken">;
   return {
-    _handler(ctx: { db: object }, args: Omit<A, "sessionToken">) {
-      return endpoint._handler(withSession(ctx, userId, role) as never, { ...args, sessionToken: SESSION_TOKEN } as A);
+    _handler(ctx: { db: object }, args: Args) {
+      const session = withSession(ctx, userId, role) as MutationCtx;
+      return testHandler(endpoint)(session, {
+        ...args,
+        sessionToken: SESSION_TOKEN,
+      }) as ReturnType<Handler<T>>;
     },
   };
 }

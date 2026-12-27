@@ -35,6 +35,23 @@ const publicDriver = (driver: Doc<"drivers"> | null) => driver ? {
   isActive: driver.isActive,
 } : null;
 
+const publicReview = (review: Doc<"raceBanReviews"> | null) => review ? {
+  _id: review._id,
+  driverSeriesPenaltyId: review.driverSeriesPenaltyId,
+  driverId: review.driverId,
+  userId: review.userId,
+  seriesId: review.seriesId,
+  seriesPenaltyId: review.seriesPenaltyId,
+  seriesPenaltyThresholdId: review.seriesPenaltyThresholdId,
+  status: review.status,
+  selectedMeetingStartAt: review.selectedMeetingStartAt,
+  selectedMeetingEndAt: review.selectedMeetingEndAt,
+  completedAt: review.completedAt,
+  manuallyCompleted: review.manuallyCompleted,
+  createdAt: review.createdAt,
+  updatedAt: review.updatedAt,
+} : null;
+
 const isPenaltyStillActive = (dsp: any, linkedReview: any): boolean => {
   if (!dsp.isServed) {
     return true;
@@ -77,6 +94,104 @@ export const markAsServed = protectedMutation("servedBy")({
       servedBy: args.servedBy,
     });
     return args.id;
+  },
+});
+
+export const getByDriverAndSeries = protectedQuery({
+  args: {
+    driverId: v.id("drivers"),
+    seriesId: v.id("series"),
+  },
+  handler: async (ctx, args) => {
+    const driverOwner = await ctx.db.get(args.driverId);
+    if (!driverOwner || (driverOwner.userId !== ctx.actor.userId && !["steward", "head_steward", "event_manager", "league_manager"].includes(ctx.actor.role))) {
+      throw new UserFacingError("Unauthorized");
+    }
+    const driverSeriesPenalties = await ctx.db
+      .query("driverSeriesPenalties")
+      .withIndex("by_driver_and_series", (q) =>
+        q.eq("driverId", args.driverId).eq("seriesId", args.seriesId),
+      )
+      .collect();
+
+    const driverSeriesPenaltiesWithDetails = await Promise.all(
+      driverSeriesPenalties.map(async (dsp) => {
+        const driver = await ctx.db.get(dsp.driverId);
+        const series = await ctx.db.get(dsp.seriesId);
+        const seriesPenalty = await ctx.db.get(dsp.seriesPenaltyId);
+        const seriesPenaltyThreshold = await ctx.db.get(
+          dsp.seriesPenaltyThresholdId,
+        );
+        const raceBanReview = await getLinkedRaceBanReview(ctx, dsp);
+        const servedByUser = dsp.servedBy
+          ? await ctx.db.get(dsp.servedBy)
+          : null;
+
+        return {
+          ...dsp,
+          requiresReview:
+            dsp.requiresReview ??
+            (seriesPenaltyThreshold as any)?.requiresReview ??
+            false,
+          raceBanReview: publicReview(raceBanReview),
+          driver: publicDriver(driver),
+          series,
+          seriesPenalty,
+          seriesPenaltyThreshold,
+          servedByUser: servedByUser ? {
+            _id: servedByUser._id,
+            name: servedByUser.name,
+            officialName: servedByUser.officialName,
+          } : null,
+        };
+      }),
+    );
+
+    return driverSeriesPenaltiesWithDetails;
+  },
+});
+
+export const getBySeries = protectedQuery({
+  args: { seriesId: v.id("series") },
+  handler: async (ctx, args) => {
+    if (!["steward", "head_steward", "event_manager", "league_manager"].includes(ctx.actor.role)) {
+      throw new UserFacingError("Unauthorized");
+    }
+    const driverSeriesPenalties = await ctx.db
+      .query("driverSeriesPenalties")
+      .withIndex("by_series", (q) => q.eq("seriesId", args.seriesId))
+      .collect();
+
+    const driverSeriesPenaltiesWithDetails = await Promise.all(
+      driverSeriesPenalties.map(async (dsp) => {
+        const driver = await ctx.db.get(dsp.driverId);
+        const series = await ctx.db.get(dsp.seriesId);
+        const seriesPenalty = await ctx.db.get(dsp.seriesPenaltyId);
+        const seriesPenaltyThreshold = await ctx.db.get(
+          dsp.seriesPenaltyThresholdId,
+        );
+        const raceBanReview = await getLinkedRaceBanReview(ctx, dsp);
+        const servedByUser = dsp.servedBy
+          ? await ctx.db.get(dsp.servedBy)
+          : null;
+
+        return {
+          ...dsp,
+          requiresReview:
+            dsp.requiresReview ??
+            (seriesPenaltyThreshold as any)?.requiresReview ??
+            false,
+          raceBanReview: publicReview(raceBanReview),
+          driver: publicDriver(driver),
+          series,
+          seriesPenalty,
+          seriesPenaltyThreshold,
+          servedByUser: servedByUser && { _id: servedByUser._id, name: servedByUser.name, officialName: servedByUser.officialName },
+        };
+      }),
+    );
+
+    return driverSeriesPenaltiesWithDetails;
   },
 });
 

@@ -28,6 +28,29 @@ export const list = protectedQuery({
   },
 });
 
+export const getById = protectedQuery({
+  args: { userId: v.id("users") },
+  handler: async (ctx, args) => {
+    if (ctx.actor.userId !== args.userId && ctx.actor.role !== "league_manager" &&
+        !["event_manager", "head_steward", "steward"].includes(ctx.actor.role)) {
+      throw new UserFacingError("Unauthorized");
+    }
+    const user = await ctx.db.get(args.userId);
+    if (!user) return null;
+
+    const role = await ctx.db.get(user.roleId);
+    return {
+      _id: user._id,
+      name: user.name,
+      avatarUrl: user.avatarUrl,
+      roleId: user.roleId,
+      officialName: user.officialName,
+      createdAt: user.createdAt,
+      role,
+    };
+  },
+});
+
 export const updateRole = protectedMutation("currentUserId")({
   args: {
     userId: v.id("users"),

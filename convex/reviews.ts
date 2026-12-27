@@ -51,6 +51,79 @@ function assertCurrentIncident(
   }
 }
 
+export const list = query({
+  args: {},
+  handler: async (ctx) => {
+    requireStaff(ctx);
+    const reviews = await ctx.db.query("reviews").order("desc").collect();
+
+    const populatedReviews = await Promise.all(
+      reviews.map(async (review) => {
+        const [user, report, linkedReview] = await Promise.all([
+          ctx.db.get(review.userId),
+          ctx.db.get(review.reportId),
+          review.linkedReviewId ? ctx.db.get(review.linkedReviewId) : null,
+        ]);
+
+        const linkedReviewWithReviewer = linkedReview
+          ? {
+              ...linkedReview,
+              reviewer: linkedReview.userId
+                ? publicUser(await ctx.db.get(linkedReview.userId))
+                : null,
+            }
+          : null;
+
+        return {
+          ...review,
+          reviewer: publicUser(user),
+          report: report ? publicReport(report) : null,
+          linkedReview: linkedReviewWithReviewer,
+        };
+      }),
+    );
+
+    return populatedReviews;
+  },
+});
+
+export const getByReport = query({
+  args: { reportId: v.id("reports") },
+  handler: async (ctx, args) => {
+    requireStaff(ctx);
+    const reviews = await ctx.db
+      .query("reviews")
+      .withIndex("by_report", (q) => q.eq("reportId", args.reportId))
+      .collect();
+
+    const populatedReviews = await Promise.all(
+      reviews.map(async (review) => {
+        const [user, linkedReview] = await Promise.all([
+          ctx.db.get(review.userId),
+          review.linkedReviewId ? ctx.db.get(review.linkedReviewId) : null,
+        ]);
+
+        const linkedReviewWithReviewer = linkedReview
+          ? {
+              ...linkedReview,
+              reviewer: linkedReview.userId
+                ? publicUser(await ctx.db.get(linkedReview.userId))
+                : null,
+            }
+          : null;
+
+        return {
+          ...review,
+          reviewer: publicUser(user),
+          linkedReview: linkedReviewWithReviewer,
+        };
+      }),
+    );
+
+    return populatedReviews;
+  },
+});
+
 export const getByUser = query({
   args: { userId: v.id("users") },
   handler: async (ctx, args) => {
@@ -76,6 +149,37 @@ export const getByUser = query({
     );
 
     return populatedReviews;
+  },
+});
+
+export const getById = query({
+  args: { reviewId: v.id("reviews") },
+  handler: async (ctx, args) => {
+    requireStaff(ctx);
+    const review = await ctx.db.get(args.reviewId);
+    if (!review) return null;
+
+    const [user, report, linkedReview] = await Promise.all([
+      ctx.db.get(review.userId),
+      ctx.db.get(review.reportId),
+      review.linkedReviewId ? ctx.db.get(review.linkedReviewId) : null,
+    ]);
+
+    const linkedReviewWithReviewer = linkedReview
+      ? {
+          ...linkedReview,
+          reviewer: linkedReview.userId
+            ? publicUser(await ctx.db.get(linkedReview.userId))
+            : null,
+        }
+      : null;
+
+    return {
+      ...review,
+      reviewer: publicUser(user),
+      report: report ? publicReport(report) : null,
+      linkedReview: linkedReviewWithReviewer,
+    };
   },
 });
 

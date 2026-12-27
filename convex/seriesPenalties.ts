@@ -86,6 +86,42 @@ export const listBySeries = query({
   },
 });
 
+export const getById = query({
+  args: { id: v.id("seriesPenalties") },
+  handler: async (ctx, args) => {
+    const seriesPenalty = await ctx.db.get(args.id);
+    if (!seriesPenalty) {
+      return null;
+    }
+
+    const series = await ctx.db.get(seriesPenalty.seriesId);
+    const thresholds = await ctx.db
+      .query("seriesPenaltyThresholds")
+      .withIndex("by_series_penalty", (q) => q.eq("seriesPenaltyId", args.id))
+      .collect();
+
+    // Populate driverClassObjects for each threshold
+    const thresholdsWithDriverClasses = await Promise.all(
+      thresholds.map(async (t) => {
+        const driverClassObjects = await Promise.all(
+          t.driverClassIds.map(async (id) => await ctx.db.get(id)),
+        ).then((classes) => classes.filter(Boolean));
+
+        return {
+          ...t,
+          driverClassObjects,
+        };
+      }),
+    );
+
+    return {
+      ...seriesPenalty,
+      series,
+      thresholds: thresholdsWithDriverClasses,
+    };
+  },
+});
+
 export const create = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),

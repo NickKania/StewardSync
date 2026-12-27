@@ -1,6 +1,7 @@
 import { withSession, SESSION_TOKEN } from "../tests/session";
 import { describe, expect, it } from "bun:test";
 import { authorizeSimGridImport } from "./actions";
+import { create as createDriver } from "./drivers";
 import { createDriverMeetingThread } from "./driverMeetingThreads";
 import { create, createBySteward, finalize, markAsReviewed, reject, updateFinalizedDecision } from "./reports";
 import { create as createReview, remove, update, updateWithSecondSteward } from "./reviews";
@@ -50,7 +51,7 @@ describe("mutation and import authorization", () => {
 
   for (const [name, endpoint] of Object.entries({
     createBySteward, finalize, markAsReviewed, reject, createReview, remove,
-    update, updateWithSecondSteward, scheduleImport,
+    update, updateWithSecondSteward, createDriver, scheduleImport,
     cancelScheduledImport, updateScheduleWithNewDates, authorizeSimGridImport,
   })) {
     it(`rejects a driver calling ${name} before writing`, async () => {
@@ -82,12 +83,14 @@ describe("mutation and import authorization", () => {
     expect(writes).toEqual(["report", "review"]);
   });
 
-  it("allows an event manager to authorize imports and cancel scheduled imports", async () => {
+  it("allows an event manager to authorize imports and create a driver", async () => {
     const { ctx, writes } = fixture("event_manager");
     await invoke(authorizeSimGridImport, ctx, actorArgs);
+    await expect(invoke(createDriver, ctx, { ...actorArgs, driverName: "Test Driver" }))
+      .resolves.toBe("new-driver");
     await expect(invoke(cancelScheduledImport, ctx, { ...actorArgs, seriesId: "series" }))
       .resolves.toEqual({ success: true });
-    expect(writes).toEqual(["series"]);
+    expect(writes).toEqual(["drivers", "series"]);
   });
 
   for (const [name, endpoint] of Object.entries({

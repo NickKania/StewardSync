@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { asActor } from "../tests/session";
-import { listDashboardLinks } from "./drivers";
+import { list, listDashboardLinks } from "./drivers";
 
 test.each(["driver", "steward"])(
   "%s dashboard reads only session links in creation order, including repeated and missing series",
@@ -52,6 +52,9 @@ test.each(["driver", "steward"])(
       },
     };
 
+    const before = await asActor(list, userId, role)._handler(ctx, {});
+    expect(reads).toBe(role === "driver" ? 4 : 1000);
+    reads = 0;
     const links = await asActor(listDashboardLinks, userId, role)._handler(
       ctx,
       {},
@@ -63,6 +66,8 @@ test.each(["driver", "steward"])(
       { _id: "drivers:50" },
       { _id: "drivers:100", championshipId: "series:2" },
     ]);
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+    expect(bytes(links)).toBeLessThan(bytes(before));
 
     reads = 0;
     expect(

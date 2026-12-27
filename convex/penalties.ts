@@ -30,6 +30,17 @@ export const getBySeries = query({
   },
 });
 
+export const getById = query({
+  args: { id: v.id("penalties") },
+  handler: async (ctx, args) => {
+    const penalty = await ctx.db.get(args.id);
+    if (!penalty) return null;
+
+    const series = await ctx.db.get(penalty.seriesId);
+    return { ...penalty, series };
+  },
+});
+
 export const create = protectedMutation("currentUserId")({
   args: {
     currentUserId: v.id("users"),

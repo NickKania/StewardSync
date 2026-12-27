@@ -23,7 +23,7 @@ it("requires a credential validator on every public Convex database operation an
       checked++;
     }
   }
-  expect(checked).toBeGreaterThan(130);
+  expect(checked).toBeGreaterThan(140);
   expect(missing).toEqual([]);
 });
 
