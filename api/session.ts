@@ -26,12 +26,18 @@ export async function POST(request: Request): Promise<Response> {
   const cookie = request.headers.get("Cookie")?.split(";").map(c => c.trim())
     .find(c => /^__Host-ss-device=[a-f0-9]{64}$/.test(c));
   let upstream: Response;
+  let responseBody: string | null = null;
   try {
     upstream = await fetch(new URL("/api/session", target), {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
       headers: { "Content-Type": "application/json", "X-StewardSync": "session", ...(cookie ? { Cookie: cookie } : {}) },
       body,
     });
+    if (upstream.ok && upstream.status !== 204) {
+      responseBody = await upstream.text();
+    } else {
+      void upstream.body?.cancel().catch(() => undefined);
+    }
   } catch {
     return new Response(null, { status: 503, headers });
   }
@@ -41,5 +47,5 @@ export async function POST(request: Request): Promise<Response> {
     return new Response(null, { status: upstream.status, headers });
   }
   headers.set("Content-Type", "application/json");
-  return new Response(await upstream.text(), { status: upstream.status, headers });
+  return new Response(responseBody, { status: upstream.status, headers });
 }

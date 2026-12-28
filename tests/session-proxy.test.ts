@@ -1,8 +1,8 @@
 import { expect, it, spyOn } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import ts from "typescript";
 import { POST } from "../api/session";
 
@@ -111,30 +111,44 @@ it("matches HTTPS browser origins behind Vercel's HTTP serverless proxy and acce
   },
 ));
 
-it("returns 503 when upstream fetch fails", withEnv(
+it("returns 503 when upstream fetch or response body stream fails", withEnv(
   { CONVEX_SITE_URL: "https://backend.example" },
   async () => {
-    const upstream = spyOn(globalThis, "fetch").mockRejectedValue(new Error("network down"));
+    const request = () => new Request("https://app.example/api/session", {
+      method: "POST",
+      headers: {
+        Origin: "https://app.example",
+        "X-StewardSync": "session",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ operation: "refresh" }),
+    });
+    const upstream = spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("network down"));
     try {
-      const request = new Request("https://app.example/api/session", {
-        method: "POST",
-        headers: {
-          Origin: "https://app.example",
-          "X-StewardSync": "session",
-          "Content-Type": "application/json",
+      const networkError = await POST(request());
+      expect(networkError.status).toBe(503);
+      expect(networkError.headers.get("Cache-Control")).toContain("no-store");
+
+      const failingStream = new ReadableStream({
+        pull(controller) {
+          controller.error(new Error("stream aborted"));
         },
-        body: JSON.stringify({ operation: "refresh" }),
       });
-      const response = await POST(request);
-      expect(response.status).toBe(503);
-      expect(response.headers.get("Cache-Control")).toContain("no-store");
+      upstream.mockResolvedValueOnce(new Response(failingStream, {
+        status: 200,
+        headers: { "Set-Cookie": `__Host-ss-device=${"ef".repeat(32)}; Path=/; Secure; HttpOnly; SameSite=Strict` },
+      }));
+      const streamError = await POST(request());
+      expect(streamError.status).toBe(503);
+      expect(streamError.headers.get("Set-Cookie")).toBeNull();
+      expect(streamError.headers.get("Cache-Control")).toContain("no-store");
     } finally {
       upstream.mockRestore();
     }
   },
 ));
 
-it("compiles api/session.ts as CommonJS loadable by Node without package.json type=module", async () => {
+it("compiles api/session.ts as CommonJS loadable by Node without package.json type=module", () => {
   const entry = resolve(import.meta.dir, "../api/session.ts");
   const configPath = ts.findConfigFile(entry, ts.sys.fileExists);
   expect(configPath).toBe(resolve(import.meta.dir, "../api/tsconfig.json"));
@@ -150,16 +164,24 @@ it("compiles api/session.ts as CommonJS loadable by Node without package.json ty
 
   const dir = mkdtempSync(join(tmpdir(), "ss-api-session-"));
   try {
+    writeFileSync(join(dir, "package.json"), "{}");
     const compiledFile = join(dir, "session.js");
     writeFileSync(compiledFile, transpiled.outputText);
-    // Match @vercel/node serverless-handler.mts dynamic import + default unwrapping.
-    let mod: Record<string, unknown> = await import(pathToFileURL(compiledFile).href);
-    for (let i = 0; i < 5; i++) {
-      if (mod["default"] && typeof mod["default"] === "object") {
-        mod = mod["default"] as Record<string, unknown>;
-      }
-    }
-    expect(typeof mod["POST"]).toBe("function");
+    // Execute in actual Node.js (matching @vercel/node serverless-handler.mts dynamic import + default unwrap).
+    const probe = `
+      const { pathToFileURL } = require("node:url");
+      (async () => {
+        let mod = await import(pathToFileURL(process.argv[1]).href);
+        for (let i = 0; i < 5; i++) {
+          if (mod && mod.default && typeof mod.default === "object") mod = mod.default;
+        }
+        if (typeof mod.POST !== "function") process.exit(2);
+        const res = await mod.POST(new Request("http://steward-sync.vercel.app/api/session", { method: "POST" }));
+        process.stdout.write(String(res.status));
+      })().catch((err) => { console.error(err); process.exit(1); });
+    `;
+    const status = execFileSync("node", ["-e", probe, compiledFile], { encoding: "utf8" });
+    expect(status).toBe("403");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
