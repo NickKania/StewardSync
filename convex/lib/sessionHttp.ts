@@ -51,9 +51,11 @@ export async function handleSessionRequest(ctx: ActionCtx, request: Request): Pr
     if (!row) return empty(401);
     return Response.json(await issueAccess(row.sessionId, row.userId, row.expiresAt), { headers });
   } catch (error) {
-    if (!(error instanceof UserFacingError)) {
-      console.error("Session request failed:", error instanceof Error ? error.message : "Unknown error");
+    if (error instanceof UserFacingError) {
+      console.warn("Session request rejected:", error.message);
+      return empty(401);
     }
-    return empty(error instanceof UserFacingError ? 401 : 503);
+    console.error("Session request failed:", error instanceof Error ? error.message : "Unknown error");
+    return empty(503);
   }
 }

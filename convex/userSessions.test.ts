@@ -124,12 +124,13 @@ it("never exchanges test or StewardSync tokens, denied OAuth, or incomplete prof
   expect(rows.size).toBe(0);
 });
 
-it("rejects wrong-app grants, malformed scopes, expired grants and legacy profiles", async () => {
+it("rejects wrong-app grants, malformed or unexpected scopes, expired grants and legacy profiles", async () => {
   const { login, rows } = fixture();
   const discord = spyOn(globalThis, "fetch");
   const valid = await discordAuthorization().json();
   for (const invalid of [
-    { ...valid, application: { id: "other" } }, { ...valid, scopes: ["identify", "email"] },
+    { ...valid, application: { id: "other" } }, { ...valid, scopes: ["identify", "guilds"] },
+    { ...valid, scopes: ["email"] }, { ...valid, scopes: [] },
     { ...valid, scopes: ["identify", null] }, { ...valid, expires: "invalid" },
     { ...valid, expires: new Date(0).toISOString() }, valid.user,
   ]) {
@@ -137,6 +138,18 @@ it("rejects wrong-app grants, malformed scopes, expired grants and legacy profil
     await expect(login()).rejects.toThrow();
   }
   expect(rows.size).toBe(0);
+});
+
+it("accepts returning-user grants where Discord retains the legacy email scope without storing email", async () => {
+  const { login, rows } = fixture();
+  const valid = await discordAuthorization({ id: "123", username: "pilot", global_name: "Pilot", email: "pilot@example.com" }).json();
+  spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
+    ...valid,
+    scopes: ["email", "identify"],
+  }));
+  const session = await login();
+  expect(session.sessionToken).toMatch(/^ss_sess_[0-9a-f]{64}$/);
+  expect(rows.get(session.userId)).not.toHaveProperty("email");
 });
 
 it("fails closed without a configured client", async () => {
