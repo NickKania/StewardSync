@@ -8,7 +8,7 @@ export interface BrowserSession {
   deviceExpiresAt: number;
 }
 
-export async function requestSession(operation: 'login' | 'refresh' | 'logout', discordAccessToken?: string, idle = false): Promise<BrowserSession | null> {
+export async function requestSession(operation: 'login' | 'restore' | 'refresh' | 'logout', discordAccessToken?: string, idle = false): Promise<BrowserSession | null> {
   const response = await fetch('/api/session', {
     method: 'POST',
     credentials: 'same-origin',
@@ -16,10 +16,13 @@ export async function requestSession(operation: 'login' | 'refresh' | 'logout', 
     cache: 'no-store',
     redirect: 'error',
     headers: { 'Content-Type': 'application/json', 'X-StewardSync': 'session' },
-    body: JSON.stringify({ operation, discordAccessToken, idle }),
+    body: JSON.stringify(operation === 'restore'
+      ? { operation: 'refresh', restore: true }
+      : { operation, discordAccessToken, idle }),
     signal: AbortSignal.timeout(15_000),
   });
-  if (response.status === 401 && operation === 'refresh') return null;
+  if (operation === 'restore' && response.status === 204) return null;
+  if (response.status === 401 && (operation === 'refresh' || operation === 'restore')) return null;
   if (!response.ok) throw new Error('Unable to verify your session. Please try again.');
   if (operation === 'logout') return null;
   const session: BrowserSession = await response.json();

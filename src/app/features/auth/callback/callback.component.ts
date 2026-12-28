@@ -1,6 +1,9 @@
-import { Component, OnInit } from '@angular/core';
-import { ActivatedRoute } from '@angular/router';
-import { take } from 'rxjs';
+import { Component, inject, OnInit } from '@angular/core';
+import { ActivatedRoute, Router } from '@angular/router';
+
+import { AuthService } from '@core/services/auth.service';
+import { REDIRECT_PREFIX } from '@core/services/discord-login';
+import { ToastService } from '@core/services/toast.service';
 
 const DISCORD_AUTH_SUCCESS = 'discord-auth-success';
 const DISCORD_AUTH_ERROR = 'discord-auth-error';
@@ -18,58 +21,35 @@ const DISCORD_AUTH_ERROR = 'discord-auth-error';
   `
 })
 export class CallbackComponent implements OnInit {
-  constructor(
-    private route: ActivatedRoute
-  ) {}
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly auth = inject(AuthService);
+  private readonly toast = inject(ToastService);
 
-  ngOnInit(): void {
-    this.route.queryParams.pipe(take(1)).subscribe((params) => {
-      const code = params['code'];
-      const state = params['state'];
-      const error = params['error'];
-      const errorDescription = params['error_description'];
-      if (error) {
-        this.handleAuthError(errorDescription || error);
-        return;
-      }
+  async ngOnInit(): Promise<void> {
+    // The authenticated layout can remount this outlet while navigating home.
+    if (this.auth.isAuthenticated()) return;
+    const params = this.route.snapshot.queryParamMap;
+    const code = params.get('code');
+    const state = params.get('state');
+    const error = params.get('error');
+    window.history.replaceState(window.history.state, '', window.location.pathname);
 
-      if (!code) {
-        this.handleAuthError('No authorization code received');
-        return;
-      }
-
+    // A tab opened from another site can still have an opener after a full-page redirect.
+    if (state?.startsWith(REDIRECT_PREFIX) || !window.opener) {
       try {
-        window.history.replaceState({}, document.title, window.location.pathname);
-        if (window.opener) {
-          window.opener.postMessage(
-            {
-              type: DISCORD_AUTH_SUCCESS,
-              code,
-              state,
-            },
-            window.location.origin
-          );
-          window.close();
-        } else {
-          this.handleAuthError('Authentication window was opened without a login page');
-        }
-      } catch {
-        this.handleAuthError('Failed to complete authentication');
+        await this.auth.completeDiscordRedirect(error ? undefined : code ?? undefined, state ?? undefined);
+      } catch (failure) {
+        this.toast.error(failure instanceof Error ? failure.message : 'Failed to sign in with Discord');
+        await this.router.navigateByUrl('/login', { replaceUrl: true });
       }
-    });
-  }
-
-  private handleAuthError(error: string): void {
-    window.history.replaceState({}, document.title, window.location.pathname);
-    if (window.opener) {
-      window.opener.postMessage(
-        {
-          type: DISCORD_AUTH_ERROR,
-          error: error,
-        },
-        window.location.origin
-      );
+      return;
     }
+
+    const message = error || !code
+      ? { type: DISCORD_AUTH_ERROR, error: params.get('error_description') || error || 'No authorization code received' }
+      : { type: DISCORD_AUTH_SUCCESS, code, state };
+    window.opener.postMessage(message, window.location.origin);
     window.close();
   }
 }
