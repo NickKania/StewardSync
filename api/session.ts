@@ -25,6 +25,18 @@ export async function POST(request: Request): Promise<Response> {
   if (body.length > 4096) return new Response(null, { status: 413, headers });
   const cookie = request.headers.get("Cookie")?.split(";").map(c => c.trim())
     .find(c => /^__Host-ss-device=[a-f0-9]{64}$/.test(c));
+  // A signed-out page load has nothing to restore. A live session renewal still
+  // goes to Convex so a missing or revoked device is treated as unauthorized.
+  if (!cookie) {
+    try {
+      const payload = JSON.parse(body);
+      if (payload?.operation === "refresh" && payload.restore === true) {
+        return new Response(null, { status: 204, headers });
+      }
+    } catch {
+      return new Response(null, { status: 400, headers });
+    }
+  }
   let upstream: Response;
   let responseBody: string | null = null;
   try {

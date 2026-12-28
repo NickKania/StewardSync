@@ -2,7 +2,7 @@ import "@angular/compiler";
 import { DOCUMENT, PlatformLocation } from "@angular/common";
 import { MockPlatformLocation, provideLocationMocks } from "@angular/common/testing";
 import {
-  Component, ErrorHandler, ɵIMAGE_CONFIG, InjectionToken, NgZone, RendererFactory2, createComponent, inject,
+  Component, ErrorHandler, ɵIMAGE_CONFIG, InjectionToken, NgZone, RendererFactory2, createComponent, inject, runInInjectionContext,
   type ApplicationRef, type OnDestroy, type OnInit,
   ɵINJECTOR_SCOPE, ɵNoopNgZone, ɵinternalCreateApplication,
 } from "@angular/core";
@@ -16,6 +16,7 @@ import type { RoleName } from "@core/models";
 import { AuthService, getUserStorageKey } from "@core/services/auth.service";
 import { ConvexService } from "@core/services/convex.service";
 import { DISCORD_SESSION_KEY, getDiscordSessionKey, storeDiscordSession } from "@core/utils/discord-session";
+import { CallbackComponent } from "../../features/auth/callback/callback.component";
 import { routes } from "../../app.routes";
 import { resolveAuthorizedDestination } from "./route-access";
 import { provideLocalTestMode } from "./test-mode.entry.local";
@@ -279,10 +280,11 @@ describe("verified StewardSync sessions", () => {
       const originalFetch = globalThis.fetch;
       const clientId = appRuntimeConfig.discordClientId;
       const origin = "https://app.example";
-      const popup = { closed: false };
-      const browser = Object.assign(new EventTarget(), {
-        location: { origin },
-        open(url: string) {
+      let inClick = false;
+      const popup = {
+        closed: false,
+        close: mock(() => {}),
+        location: { replace(url: string) {
           const params = new URL(url).searchParams;
           expect(params.get("scope")).toBe("identify");
           expect(params.get("code_challenge_method")).toBe("S256");
@@ -296,8 +298,12 @@ describe("verified StewardSync sessions", () => {
             callback(popup, "https://other.example", "ignore-wrong-origin");
             callback(popup, origin, mode === "wrong-state" ? "invalid" : params.get("state"));
           });
-          return popup;
-        },
+        } },
+      };
+      const browser = Object.assign(new EventTarget(), {
+        location: { origin },
+        // Simulate a browser that loses user activation at the first await.
+        open: () => inClick ? popup : null,
       });
       const exchange = mock(async () => Response.json({ access_token: "discord", expires_in: 300 }));
       const calls: string[] = [];
@@ -316,7 +322,10 @@ describe("verified StewardSync sessions", () => {
             expect(body.discordAccessToken).toBe("discord");
             signedIn = true;
           }
-          if (!signedIn) return new Response(null, { status: 401 });
+          if (!signedIn) {
+            expect(body.restore).toBe(true);
+            return new Response(null, { status: 204 });
+          }
           return Response.json({
             userId: manager._id, sessionToken: "ss_sess_v2.verified", sessionId: "device",
             expiresAt: Date.now() + 900_000, deviceExpiresAt: Date.now() + 86_400_000,
@@ -326,13 +335,16 @@ describe("verified StewardSync sessions", () => {
         Object.assign(appRuntimeConfig, { convexUrl: "https://example.convex.cloud", discordClientId: "123" });
         const { auth, action, mutation, setSessionToken } = await setup();
         await auth.whenInitialized();
+        inClick = true;
+        const login = auth.loginWithDiscord();
+        inClick = false;
         if (mode === "wrong-state") {
-          await expect(auth.loginWithDiscord()).rejects.toThrow("state mismatch");
+          await expect(login).rejects.toThrow("state mismatch");
           expect(exchange).not.toHaveBeenCalled();
           expect(action).not.toHaveBeenCalled();
           return;
         }
-        await auth.loginWithDiscord();
+        await login;
         expect(calls).toEqual(["refresh", "login"]);
         expect(setSessionToken).toHaveBeenLastCalledWith("ss_sess_v2.verified");
         expect(auth.user()).toEqual(manager);
@@ -363,6 +375,95 @@ describe("verified StewardSync sessions", () => {
           expect(reload.auth.user()).toBeNull();
           expect(calls.at(-1)).toBe("logout");
         }
+      } finally {
+        globalThis.fetch = originalFetch;
+        Object.assign(appRuntimeConfig, { discordClientId: clientId });
+        if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+        else Reflect.deleteProperty(globalThis, "window");
+      }
+    },
+  );
+
+  test.each(["success", "throws", "wrong-state", "expired", "denied", "storage-blocked"])(
+    "continues in the same tab when popups are blocked (%s)", async mode => {
+      const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+      const originalFetch = globalThis.fetch;
+      const clientId = appRuntimeConfig.discordClientId;
+      const origin = "https://app.example";
+      const assign = mock((_url: string) => {});
+      const browser = Object.assign(new EventTarget(), {
+        location: { origin, pathname: "/login", assign },
+        open() {
+          if (mode === "throws") throw new DOMException("Blocked", "SecurityError");
+          return null;
+        },
+        history: { replaceState: mock(() => {}) },
+        opener: { postMessage: mock(() => {}) },
+      });
+      const exchange = mock(async (body: URLSearchParams) => {
+        const bytes = new TextEncoder().encode(body.get("code_verifier")!);
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        const challenge = Buffer.from(digest).toString("base64url");
+        expect(challenge).toBe(new URL(assign.mock.calls[0][0]).searchParams.get("code_challenge"));
+        expect(body.get("code")).toBe("code");
+        expect(sessionStorage.length).toBe(0);
+        return Response.json({ access_token: "discord" });
+      });
+      try {
+        Object.defineProperty(globalThis, "window", { configurable: true, value: browser });
+        Object.assign(appRuntimeConfig, { convexUrl: "https://example.convex.cloud", discordClientId: "123" });
+        globalThis.fetch = (async (url: string, init: RequestInit) => {
+          if (url !== "/api/session") return exchange(init.body as URLSearchParams);
+          const body = JSON.parse(String(init.body));
+          if (body.operation === "refresh") return new Response(null, { status: 401 });
+          expect(body.discordAccessToken).toBe("discord");
+          return Response.json({
+            userId: manager._id, sessionToken: "ss_sess_v2.verified", sessionId: "device",
+            expiresAt: Date.now() + 900_000, deviceExpiresAt: Date.now() + 86_400_000,
+          });
+        }) as unknown as typeof fetch;
+        const { auth } = await setup();
+        await auth.whenInitialized();
+        if (mode === "storage-blocked") {
+          sessionStorage.setItem = () => { throw new Error("blocked"); };
+          await expect(auth.loginWithDiscord()).rejects.toThrow(/allow popups/i);
+          expect(assign).not.toHaveBeenCalled();
+          return;
+        }
+        await auth.loginWithDiscord();
+        expect(assign).toHaveBeenCalledTimes(1);
+        const url = new URL(assign.mock.calls[0][0]);
+        expect(url.origin).toBe("https://discord.com");
+        expect(url.searchParams.get("redirect_uri")).toBe(origin + "/auth/callback");
+        expect(localStorage.length).toBe(0);
+        expect(sessionStorage.length).toBe(1);
+        const state = url.searchParams.get("state")!;
+        if (mode === "expired") {
+          const key = sessionStorage.key(0)!;
+          const pending = JSON.parse(sessionStorage.getItem(key)!);
+          sessionStorage.setItem(key, JSON.stringify({ ...pending, expiresAt: Date.now() - 1 }));
+        }
+        browser.location.pathname = "/auth/callback";
+        const { auth: callback, app, router } = await setup();
+        await callback.whenInitialized();
+        if (mode === "success" || mode === "throws") {
+          await router.navigateByUrl("/auth/callback?code=code&state=" + encodeURIComponent(state));
+          const component = runInInjectionContext(app.injector, () => new CallbackComponent());
+          await component.ngOnInit();
+          expect(browser.history.replaceState).toHaveBeenCalledWith(undefined, "", "/auth/callback");
+          expect(browser.opener.postMessage).not.toHaveBeenCalled();
+          expect(callback.user()).toEqual(manager);
+          expect(exchange).toHaveBeenCalledTimes(1);
+        } else {
+          await expect(callback.completeDiscordRedirect(mode === "denied" ? undefined : "code",
+            mode === "wrong-state" ? "redirect.invalid" : state)).rejects.toThrow();
+          expect(exchange).not.toHaveBeenCalled();
+          expect(callback.user()).toBeNull();
+        }
+        expect(sessionStorage.length).toBe(0);
+        expect(localStorage.length).toBe(0);
+        await expect(callback.completeDiscordRedirect("code", state)).rejects.toThrow();
+        expect(exchange).toHaveBeenCalledTimes(mode === "success" || mode === "throws" ? 1 : 0);
       } finally {
         globalThis.fetch = originalFetch;
         Object.assign(appRuntimeConfig, { discordClientId: clientId });

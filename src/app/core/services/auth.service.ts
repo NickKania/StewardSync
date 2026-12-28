@@ -9,10 +9,10 @@ import { Id } from "@convex/_generated/dataModel";
 import { environment } from "../../../environments/environment";
 import { appRuntimeConfig } from '@core/config/runtime-config';
 import { getDiscordSessionKey, normalizeDeploymentScope, readDiscordAccessToken, storeDiscordSession } from '@core/utils/discord-session';
+import { beginDiscordLogin, consumeDiscordRedirect, clearDiscordRedirect } from "./discord-login";
+
 const DISCORD_STATE_KEY = "steward_sync_discord_state";
 const DISCORD_VERIFIER_KEY = "steward_sync_discord_verifier";
-const DISCORD_AUTH_SUCCESS = "discord-auth-success";
-const DISCORD_AUTH_ERROR = "discord-auth-error";
 const SIGN_OUT_EVENT_KEY = "steward_sync_sign_out";
 const LEGACY_STORAGE_PREFIXES = [
   "steward_sync_user",
@@ -189,12 +189,13 @@ export class AuthService implements OnDestroy {
     this.clearLegacyBrowserCredentials();
     if (IS_LOCAL_TEST_MODE || typeof window === "undefined" || !window.location ||
         window.location.pathname === "/auth/callback") return;
+    clearDiscordRedirect();
     if (this.logoutPending()) {
       await requestSession("logout");
       this.setLogoutPending(false);
       return;
     }
-    const session = await requestSession("refresh");
+    const session = await requestSession("restore");
     if (session && restoreEpoch === this._authEpoch) await this.acceptSession(session, restoreEpoch);
   }
 
@@ -326,116 +327,23 @@ export class AuthService implements OnDestroy {
 
   async loginWithDiscord(): Promise<void> {
     const clientId = environment.discordClientId || appRuntimeConfig.discordClientId;
-    if (!clientId) {
-      throw new Error("Discord client ID not configured");
-    }
-
+    if (!clientId) throw new Error("Discord client ID not configured");
     const loginEpoch = ++this._authEpoch;
     const redirectUri = `${window.location.origin}/auth/callback`;
-    const state = this.generateRandomString(32);
-    const codeVerifier = this.generateRandomString(64);
-    const codeChallenge = await this.generateCodeChallenge(codeVerifier);
+    const result = await beginDiscordLogin(clientId, redirectUri);
+    if (result) await this.finishDiscordLogin(result.code, result.codeVerifier, clientId, loginEpoch);
+  }
 
-    const authUrl = new URL("https://discord.com/api/oauth2/authorize");
-    authUrl.search = new URLSearchParams({
-      client_id: clientId,
-      response_type: "code",
-      redirect_uri: redirectUri,
-      scope: "identify",
-      state,
-      code_challenge: codeChallenge,
-      code_challenge_method: "S256",
-    }).toString();
+  async completeDiscordRedirect(code?: string, state?: string): Promise<void> {
+    const clientId = environment.discordClientId || appRuntimeConfig.discordClientId;
+    const codeVerifier = consumeDiscordRedirect(state, clientId);
+    if (!code) throw new Error("Discord sign-in was cancelled. Please try again.");
+    await this.finishDiscordLogin(code, codeVerifier, clientId, ++this._authEpoch);
+  }
 
-    const popup = window.open(
-      authUrl.toString(),
-      "discord_oauth",
-      "width=500,height=700,menubar=no,location=no,resizable=no,scrollbars=yes,status=no",
-    );
-
-    if (!popup) {
-      throw new Error("Failed to open Discord login window");
-    }
-
-    const { code, state: returnedState } = await new Promise<{
-      code: string;
-      state: string;
-    }>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        cleanup();
-        popup.close();
-        reject(new Error("Discord login timed out. Please try again."));
-      }, 5 * 60_000);
-
-      const popupPoll = setInterval(() => {
-        try {
-          if (popup.closed) {
-            cleanup();
-            reject(new Error("Discord login window closed"));
-            return;
-          }
-
-          const callbackUrl = new URL(popup.location.href);
-          const expectedUrl = new URL(redirectUri);
-          if (callbackUrl.origin !== expectedUrl.origin ||
-              callbackUrl.pathname !== expectedUrl.pathname) return;
-
-          const code = callbackUrl.searchParams.get("code");
-          const state = callbackUrl.searchParams.get("state");
-          const error = callbackUrl.searchParams.get("error");
-          const errorDescription = callbackUrl.searchParams.get(
-            "error_description",
-          );
-
-          cleanup();
-          popup.close();
-
-          if (error) {
-            reject(new Error(errorDescription || error));
-            return;
-          }
-
-          if (!code) {
-            reject(new Error("No authorization code received"));
-            return;
-          }
-
-          resolve({ code, state: state ?? "" });
-        } catch {
-          // Cross-origin while on Discord domain; ignore until redirected back.
-        }
-      }, 250);
-
-      const cleanup = () => {
-        window.removeEventListener("message", handleMessage);
-        clearTimeout(timeout);
-        clearInterval(popupPoll);
-      };
-
-      const handleMessage = (event: MessageEvent) => {
-        if (event.origin !== window.location.origin) return;
-        if (event.source !== popup) return;
-        const data = event.data || {};
-
-        if (data.type === DISCORD_AUTH_SUCCESS && data.code) {
-          cleanup();
-          resolve({ code: data.code, state: data.state });
-        }
-
-        if (data.type === DISCORD_AUTH_ERROR) {
-          cleanup();
-          reject(new Error(data.error || "Discord authentication failed"));
-        }
-      };
-
-      window.addEventListener("message", handleMessage);
-    });
-
-    if (state !== returnedState || loginEpoch !== this._authEpoch) {
-      throw new Error("Discord login state mismatch");
-    }
-
-    // PKCE state and verifier live only in this invocation, including on cancellation.
+  private async finishDiscordLogin(code: string, codeVerifier: string, clientId: string, loginEpoch: number): Promise<void> {
+    if (loginEpoch !== this._authEpoch) throw new Error("Sign-in was cancelled");
+    const redirectUri = `${window.location.origin}/auth/callback`;
     const tokenData = await this.exchangeDiscordCodeForToken(code, codeVerifier, redirectUri, clientId);
     if (loginEpoch !== this._authEpoch) throw new Error("Sign-in was cancelled");
     const session = await requestSession("login", tokenData.access_token);
@@ -449,7 +357,7 @@ export class AuthService implements OnDestroy {
     this.setLogoutPending(false);
     this._externalAuthEpoch += 1;
     this.bumpSessionVersion();
-    this.router.navigate(["/"]);
+    this.router.navigate(["/"], { replaceUrl: true });
   }
 
   async logout(): Promise<boolean> {
@@ -648,34 +556,6 @@ export class AuthService implements OnDestroy {
     const requiredIndex = roleHierarchy.indexOf(minimumRole);
 
     return currentIndex >= requiredIndex;
-  }
-
-  private generateRandomString(length: number): string {
-    const charset =
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
-    const values = new Uint8Array(length);
-    crypto.getRandomValues(values);
-    return Array.from(values)
-      .map((value) => charset[value % charset.length])
-      .join("");
-  }
-
-  private async generateCodeChallenge(verifier: string): Promise<string> {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(verifier);
-    const digest = await crypto.subtle.digest("SHA-256", data);
-    return this.base64UrlEncode(new Uint8Array(digest));
-  }
-
-  private base64UrlEncode(data: Uint8Array): string {
-    let binary = "";
-    data.forEach((byte) => {
-      binary += String.fromCharCode(byte);
-    });
-    return btoa(binary)
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_")
-      .replace(/=+$/, "");
   }
 
   private async exchangeDiscordCodeForToken(

@@ -65,6 +65,34 @@ it("relays only the browser session cookie and refuses cross-origin requests", w
   },
 ));
 
+it("skips Convex only for an initial restore without a device cookie", withEnv(
+  { CONVEX_SITE_URL: "https://backend.example" },
+  async () => {
+    const upstream = spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 401 }));
+    const post = (body: object, cookie = "") => POST(new Request("https://app.example/api/session", {
+      method: "POST",
+      headers: {
+        Origin: "https://app.example", "X-StewardSync": "session", "Content-Type": "application/json", Cookie: cookie,
+      },
+      body: JSON.stringify(body),
+    }));
+    try {
+      const restore = { operation: "refresh", restore: true };
+      const anonymous = await post(restore, "unrelated=private");
+      expect(anonymous.status).toBe(204);
+      expect(anonymous.headers.get("Cache-Control")).toContain("no-store");
+      expect(anonymous.body).toBeNull();
+      expect(upstream).not.toHaveBeenCalled();
+      expect((await post(restore, "__Host-ss-device=" + "ab".repeat(32))).status).toBe(401);
+      expect((await post({ operation: "refresh" })).status).toBe(401);
+      expect((await post({ operation: "login", restore: true })).status).toBe(401);
+      expect(upstream).toHaveBeenCalledTimes(3);
+    } finally {
+      upstream.mockRestore();
+    }
+  },
+));
+
 it("matches HTTPS browser origins behind Vercel's HTTP serverless proxy and accepts charset content types", withEnv(
   { CONVEX_SITE_URL: undefined, PUBLIC_CONVEX_URL: "https://example-123.convex.cloud" },
   async () => {
